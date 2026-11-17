@@ -1493,7 +1493,7 @@ Leitor somente leitura de **uma pasta do OneDrive do usuário que entrou**, pelo
 - **Tokens** ficam na memória durante a varredura e nunca vão para disco, log, relatório ou achado.
 - **Sem segredo:** o modo delegado não tem nenhum. O client ID não é segredo e fica no YAML; guarde a configuração do cliente (com o tenant e o client ID) fora de qualquer repositório, e use placeholders como `<APP_CLIENT_ID>` e `<TENANT_ID>` em documentos e chamados.
 - **Achados** vão para a planilha **Filesystem findings** com caminhos como `onedrive:/DataBoar-Sintetico/sub/a.txt` (sem id de item, nome de conta nem URL).
-- Passos do operador (registro do aplicativo, consentimento, revogação, evidência): [M365_GRAPH_DELEGATED_RUNBOOK.pt_BR.md](ops/M365_GRAPH_DELEGATED_RUNBOOK.pt_BR.md). Piloto do administrador do cliente: [M365_GRAPH_CUSTOMER_PILOT.pt_BR.md](ops/M365_GRAPH_CUSTOMER_PILOT.pt_BR.md). Registro no Entra, consentimento e o limite do publicador não verificado: [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md#microsoft-365-via-graph).
+- Passos do operador (registro do aplicativo, consentimento, revogação, evidência): [M365_GRAPH_DELEGATED_RUNBOOK.pt_BR.md](ops/M365_GRAPH_DELEGATED_RUNBOOK.pt_BR.md). Piloto do administrador do cliente: [M365_GRAPH_CUSTOMER_PILOT.pt_BR.md](ops/M365_GRAPH_CUSTOMER_PILOT.pt_BR.md). Registro no Entra, consentimento e o limite do publicador não verificado: [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md#microsoft-365-via-graph). Governança (responsabilidade do cliente, avaliação de impacto, modelos opcionais de aviso): [M365_GRAPH_GOVERNANCE.pt_BR.md](ops/M365_GRAPH_GOVERNANCE.pt_BR.md).
 
 ---
 

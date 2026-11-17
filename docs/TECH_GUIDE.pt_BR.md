@@ -805,6 +805,10 @@ A conferência no Windows lê a ACL como identificadores de segurança (SIDs), n
 
 Varreduras sem pessoa de um tenant de trabalho usariam acesso **app-only** com credencial de **certificado** e a permissão `Sites.Selected`, que limita o aplicativo aos conjuntos de sites (e, segundo a Microsoft, listas, pastas ou arquivos) que um administrador concede explicitamente ([visão geral das permissões Selected](https://learn.microsoft.com/en-us/graph/permissions-selected-overview)). Isso está **planejado** na [#2262](https://github.com/DataBoar/data-boar/issues/2262): **não entregue e não validado**. Hoje `auth.mode: app_only` falha com `config_error`.
 
+### Governança (responsabilidade do cliente)
+
+O cliente é o **controlador**. A finalidade, a base legal, o escopo, a retenção dos resultados e qualquer aviso aos colaboradores são decisões do CISO, do DPO e do jurídico do cliente, e não da ferramenta. O leitor só lê, grava achados sem conteúdo e não decide nada sobre os dados. O texto completo, com as fontes oficiais e os passos da avaliação de impacto (LGPD art. 38 e GDPR art. 35), está em [M365_GRAPH_GOVERNANCE.pt_BR.md](ops/M365_GRAPH_GOVERNANCE.pt_BR.md). Nada ali promete conformidade; é evidência técnica, não aconselhamento jurídico.
+
 ## Adicionando novos conectores
 
 Para suportar uma nova fonte de dados (ex.: outro driver de banco ou API), veja **[ADDING_CONNECTORS.md](ADDING_CONNECTORS.md)** (inglês) ou **[ADDING_CONNECTORS.pt_BR.md](ADDING_CONNECTORS.pt_BR.md)** (Português – Brasil). O guia descreve o contrato do conector, como registrar um novo tipo (ou driver), dependências opcionais e inclui instruções passo a passo e exemplos (estilo banco e estilo API).

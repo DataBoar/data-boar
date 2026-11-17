@@ -805,6 +805,10 @@ The Windows check reads the ACL as security identifiers, not as display names, s
 
 Unattended scans of a work tenant would use **app-only** access with a **certificate** credential and the `Sites.Selected` permission, which limits the app to site collections (and, per Microsoft, lists, folders or files) that an administrator grants explicitly ([selected permissions overview](https://learn.microsoft.com/en-us/graph/permissions-selected-overview)). This is **planned** in [#2262](https://github.com/DataBoar/data-boar/issues/2262): **not delivered and not validated**. Today `auth.mode: app_only` fails with `config_error`.
 
+### Governance (customer responsibility)
+
+The customer is the **controller**. The purpose, the legal basis, the scope, the retention of results and any notice to employees are decisions of the customer's CISO, DPO and legal team, not of the tool. The reader only reads, writes findings without content, and decides nothing about the data. The full text, with the official sources and the steps for the impact assessment (LGPD art. 38 and GDPR art. 35), is in [M365_GRAPH_GOVERNANCE.md](ops/M365_GRAPH_GOVERNANCE.md). Nothing in it promises compliance; it is technical evidence, not legal advice.
+
 ## Adding new connectors
 
 To support a new data source (e.g. another database driver or API), see **[ADDING_CONNECTORS.md](ADDING_CONNECTORS.md)** (English) or **[ADDING_CONNECTORS.pt_BR.md](ADDING_CONNECTORS.pt_BR.md)** (Português – Brasil). The guide describes the connector contract, how to register a new type (or driver), optional dependencies, and includes step-by-step instructions plus examples (database-style and API-style).
