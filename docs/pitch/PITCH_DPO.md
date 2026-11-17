@@ -51,6 +51,15 @@ Operator guide: [MINOR_DETECTION.md](../MINOR_DETECTION.md).
 - **Shared responsibility:** your office owns legal basis and interpretation; the platform owns configured technical reads and structured outputs.
 - **No overclaim:** passing a scan does not prove compliance; it produces **prioritized technical signals**.
 
+## Microsoft 365: responsibility sits with the controller
+
+The decision to inform employees, the legal basis and the notice at policy level belong to the controller, with the DPO and legal. The tool gives the controller a controllable scope, data minimisation (findings without content) and evidence, plus optional templates. This is technical evidence; the legal assessment belongs to the customer.
+
+- **Delivered today (pilot, delegated mode, proven only on a personal OneDrive test account):** the scope is set in the configuration by folder (`root_folder`), file names (`include_names`) and depth (`max_depth`). Findings carry no content, and the reader makes read-only requests. It has **not** been tested on a work tenant.
+- **Roadmap (app-only, [#2262](https://github.com/DataBoar/data-boar/issues/2262): planned, not validated, no tenant):** scope per site, granted by the administrator through `Sites.Selected`, and the audit-log record of the application's access, to be confirmed on a real tenant.
+- **Impact assessment and templates:** the steps for the RIPD (LGPD art. 38) and the DPIA (GDPR art. 35), the optional notice and FAQ for employees, and who to inform and when: [M365_GRAPH_GOVERNANCE.md](../ops/M365_GRAPH_GOVERNANCE.md).
+- **Data subject requests:** the tool can help locate where a data type was found. The answer, and its deadlines, belong to the controller (see the DSAR section above).
+
 ## Next step
 
 - **Executive summary:** [PITCH_STAKEHOLDER.md](PITCH_STAKEHOLDER.md)

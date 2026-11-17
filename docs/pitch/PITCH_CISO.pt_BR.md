@@ -56,6 +56,16 @@ Git e VCS semelhantes são um caminho de evidência **emergente** (dogfood do co
 - Quais achados exigem revisão **jurídica** antes do ticket?
 - Colunas relacionadas a **menores** entram neste sprint?
 
+## Microsoft 365: descoberta sem agente
+
+Dois estados, separados de propósito. Não apresente o segundo como se fosse o primeiro.
+
+**Entregue hoje (piloto, modo delegado, provado só em uma conta de teste de OneDrive pessoal).** Um leitor somente leitura, executado como uma varredura única a partir de um terminal, por um usuário que entra na própria conta. Ele encontra dados pessoais em arquivos do OneDrive sem instalar agente em nenhum computador e sem alterar nem marcar os arquivos. Os achados trazem localização, tipo de dado e contagens, não o conteúdo. Tier Enterprise. **Não** foi testado em tenant de trabalho nem no SharePoint Online.
+
+**Roadmap (app-only, [#2262](https://github.com/DataBoar/data-boar/issues/2262): planejado, não validado, sem tenant).** Acesso concedido pelo administrador do tenant a um aplicativo, para varreduras agendadas sem login interativo. O desenho aplica menor privilégio (permissões mínimas; escopo limitado por site por meio de `Sites.Selected`, quando o tenant permitir), identidade do aplicativo por certificado com rotação e revogação, e zero trust (verificar explicitamente, supor violação, limitar o acesso no tempo e no escopo). O acesso do aplicativo deve aparecer no registro de auditoria do tenant, sob controle do administrador. Esse é o comportamento esperado da plataforma; precisa ser confirmado em tenant real antes de ser afirmado.
+
+Texto completo de governança, para a sua equipe e o seu DPO: [M365_GRAPH_GOVERNANCE.pt_BR.md](../ops/M365_GRAPH_GOVERNANCE.pt_BR.md).
+
 ## Próximo passo
 
 - **Narrativa para conselho:** [PITCH_STAKEHOLDER.pt_BR.md](PITCH_STAKEHOLDER.pt_BR.md)
