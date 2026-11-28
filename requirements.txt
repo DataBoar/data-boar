@@ -1487,7 +1487,7 @@ mdurl==0.1.2 \
     --hash=sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8 \
     --hash=sha256:bb413d29f5eea38f31dd4754dd7377d4465116fb207585f97bf925588687c1ba
     # via markdown-it-py
-msoffcrypto-tool==6.1.0 ; platform_python_implementation != 'PyPy' or (sys_platform != 'darwin' and sys_platform != 'win32') \
+msoffcrypto-tool==6.1.0 ; (platform_python_implementation != 'PyPy' and sys_platform == 'darwin') or (platform_python_implementation != 'PyPy' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32') \
     --hash=sha256:32ced1299858018e6c1ca3d0007127335dbcff90e777a77eb52f92d5112869f8 \
     --hash=sha256:e2d7dfca6ff69cf3da0a7225329e6c26febb4360f329db4937d6ee527fdd2569
     # via oletools

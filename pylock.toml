@@ -2100,7 +2100,7 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/43/e3/7d92a15f894aa0c
 [[packages]]
 name = "msoffcrypto-tool"
 version = "6.1.0"
-marker = "platform_python_implementation != 'PyPy' or (sys_platform != 'darwin' and sys_platform != 'win32')"
+marker = "(platform_python_implementation != 'PyPy' and sys_platform == 'darwin') or (platform_python_implementation != 'PyPy' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32')"
 index = "https://pypi.org/simple"
 sdist = { url = "https://files.pythonhosted.org/packages/09/f3/4256235af3e868097dc270627159c672a8d00573833c91669526d025c810/msoffcrypto_tool-6.1.0.tar.gz", upload-time = 2026-11-03T18:19:38Z, size = 41025, hashes = { sha256 = "e2d7dfca6ff69cf3da0a7225329e6c26febb4360f329db4937d6ee527fdd2569" } }
 wheels = [{ url = "https://files.pythonhosted.org/packages/95/9e/d6a7b1e343d8cea4ac63a1b672ca7eed491ef5fce1813308942d96fca8e1/msoffcrypto_tool-6.1.0-py3-none-any.whl", upload-time = 2026-11-03T18:19:39Z, size = 49366, hashes = { sha256 = "32ced1299858018e6c1ca3d0007127335dbcff90e777a77eb52f92d5112869f8" } }]
@@ -2290,7 +2290,7 @@ wheels = [
 [[packages]]
 name = "nvidia-cuda-cupti"
 version = "13.2.86"
-marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'"
+marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')"
 index = "https://pypi.org/simple"
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e1/ab/52414925ea803a5f86b994ae97d951e5943ed27a6f1da4a5c4ac09e308af/nvidia_cuda_cupti-13.2.86-py3-none-manylinux_2_25_aarch64.whl", upload-time = 2026-07-16T09:35:34Z, size = 11760263, hashes = { sha256 = "d9a5c133f73fcb9013f3ada0da6fb54d4117618d81f3f5a0419417ea6ee829d4" } },
@@ -2310,7 +2310,7 @@ wheels = [
 [[packages]]
 name = "nvidia-cuda-runtime"
 version = "13.2.86"
-marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'"
+marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')"
 index = "https://pypi.org/simple"
 wheels = [
     { url = "https://files.pythonhosted.org/packages/89/d4/fa981071e3d9f29158ca16c69ee617831cd6df4dd47024149c16eec717f8/nvidia_cuda_runtime-13.2.86-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", upload-time = 2026-07-16T09:33:00Z, size = 2341433, hashes = { sha256 = "37844957894bfdecf90243568d21a2cb251b66106915b71459a23c8e6ef2da69" } },
@@ -2330,7 +2330,7 @@ wheels = [
 [[packages]]
 name = "nvidia-cufft"
 version = "12.2.0.57"
-marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'"
+marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')"
 index = "https://pypi.org/simple"
 wheels = [
     { url = "https://files.pythonhosted.org/packages/07/8d/f650e6d527f9d22b5ded906c000eaebb037721c06d4ecd906df62f300979/nvidia_cufft-12.2.0.57-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", upload-time = 2026-07-16T09:47:08Z, size = 218244742, hashes = { sha256 = "1ed438568ae1088ba2c25789d10205d4104b8b140b7bd942e39a787947a0fb74" } },
@@ -2340,7 +2340,7 @@ wheels = [
 [[packages]]
 name = "nvidia-cufile"
 version = "1.17.1.22"
-marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'"
+marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')"
 index = "https://pypi.org/simple"
 wheels = [
     { url = "https://files.pythonhosted.org/packages/fe/fd/4b4157512a131a51e1514d40d0199b1c5b7b10c6856db274ff22e5fe15be/nvidia_cufile-1.17.1.22-py3-none-manylinux_2_27_aarch64.whl", upload-time = 2026-04-13T09:52:40Z, size = 1226736, hashes = { sha256 = "bec33d7f1f12691dce330275246587569c2ed90b1ce43b0f94b3e1ce9268744b" } },
@@ -2350,7 +2350,7 @@ wheels = [
 [[packages]]
 name = "nvidia-cusolver"
 version = "12.2.0.11"
-marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'"
+marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')"
 index = "https://pypi.org/simple"
 wheels = [
     { url = "https://files.pythonhosted.org/packages/60/df/9e6b603f1d64040ce3e076e9bce1b78e2d588d0aabc9783f351cecd861ab/nvidia_cusolver-12.2.0.11-py3-none-manylinux_2_27_aarch64.whl", upload-time = 2026-07-16T09:50:16Z, size = 250383075, hashes = { sha256 = "8be097fca28de6be0990ab216ee9b804dd51077e1d1d83acf6c9850650bdc64d" } },
@@ -2360,7 +2360,7 @@ wheels = [
 [[packages]]
 name = "nvidia-cusparse"
 version = "12.7.10.12"
-marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'"
+marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')"
 index = "https://pypi.org/simple"
 wheels = [
     { url = "https://files.pythonhosted.org/packages/60/35/abbd278fb6d039fcfb5175efa10a21007a11878bec59920d84854b47d766/nvidia_cusparse-12.7.10.12-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", upload-time = 2026-07-16T09:51:37Z, size = 169043093, hashes = { sha256 = "597eff2cd83e3ab1d1e3a0dce9c9c879d77cf64ec2659bfdb5af6a5d02e7aaa9" } },
@@ -2390,7 +2390,7 @@ wheels = [
 [[packages]]
 name = "nvidia-nvjitlink"
 version = "13.5.37"
-marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'"
+marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')"
 index = "https://pypi.org/simple"
 wheels = [
     { url = "https://files.pythonhosted.org/packages/cc/1f/2321702b8d60b4b4dd18b957f61612dbac9cb1c07e940cf6582106b7c8b8/nvidia_nvjitlink-13.5.37-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl", upload-time = 2026-11-04T23:33:31Z, size = 46642491, hashes = { sha256 = "280d7cb9649704145f074b8dbde500de04ce02d0872e066e20a83c17bcaa93eb" } },
@@ -2410,7 +2410,7 @@ wheels = [
 [[packages]]
 name = "nvidia-nvtx"
 version = "13.2.86"
-marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'"
+marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')"
 index = "https://pypi.org/simple"
 wheels = [
     { url = "https://files.pythonhosted.org/packages/49/ee/16bde09927e7ffacd50b117cd7d1dc764d145f03249fc41fdf6dfba3301f/nvidia_nvtx-13.2.86-py3-none-manylinux1_x86_64.manylinux_2_5_x86_64.whl", upload-time = 2026-07-16T09:41:23Z, size = 153463, hashes = { sha256 = "968ce72baee2a01791c7d3254000eac81f24677b0b91c62d21b449a1f309c245" } },
