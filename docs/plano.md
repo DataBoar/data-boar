@@ -41,20 +41,21 @@ Legenda: [V] verificado (GitHub ou execução) · [H] hipótese ou não verifica
 
 Conferência: 249 + 31 + 10 + 467 = 757 fechadas; 303 + 11 + 1 = 315 abertas; total 1.072.
 
-## Fila atual do v1.8.1: recorte tático (26/nov/2026)
+## Fila atual do v1.8.1: recorte tático (28/nov/2026)
 
 Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de situação e sequência dos planos); se divergirem, vale o `PLANS_TODO` e este arquivo se corrige. A ordem abaixo ainda não foi confrontada linha a linha com ele. Estados conferidos no GitHub em 26/nov [V]: 33 issues fechadas e 34 abertas no v1.8.1 (49%; uma das abertas é a de registro, #2224). Os indicadores da seção 1 e as seções 2 a 6 seguem com a foto de 18/nov.
 
 | Ordem | Entrega | Issues e PRs | Estado | Quem |
 |---:|---|---|---|---|
 | 1 | Guia de integração (EN e pt-BR, linha 43) ainda diz que Azure Blob e GCS são Pro; são Enterprise. Conferir `docs/desenho/2306.md` e a ADR-0064. Na mesma PR: este plano, `operacao.md`, auditorias, visão e custos | #2306 (Refs) | Revisão pós-merge da #2381: corrigir | opencode; branch, commit e push com o operador |
-| 2 | Paridade do prefiltro: corrigir o estágio Rust sem estreitar o Python; teto de testes pulados sem subir; conferir 5 achados da segunda opinião | PR #2378 (#2186, #2246) | CI vermelho em `697e9a57` | opencode; Hermes revisa |
-| 3 | Correções de segurança (detalhe reservado): CI vermelho e revisão a refazer no SHA certo | PR #2379 (#2239, #2259, #2253) | CI vermelho em `cc287fa5` | opencode; Hermes revisa; merge do operador |
+| 2 | Paridade do prefiltro: corrigir o estágio Rust sem estreitar o Python; teto de testes pulados sem subir; conferir 5 achados da segunda opinião | PR #2378 (#2186, #2246) | Mesclada em 27/nov [V] | opencode; Hermes revisa |
+| 3 | Correções de segurança (detalhe reservado): CI vermelho e revisão a refazer no SHA certo | PR #2379 (#2239, #2259, #2253) | Mesclada em 28/nov [V] | opencode; Hermes revisa; merge do operador |
 | 4 | Dependências numa PR própria, com selo; Python 3.15 (#2314) vai para o v1.8.2 | PRs #2315 a #2318 | Não iniciada | operador autoriza |
 | 5 | Faxina de SMB, testes e CI; o que tocar gate vai em PR separada, com selo | #2238, #2305, #2249, #2267, #2295 | Não iniciada | opencode |
 | 6 | Invariantes do produto (P0); parte depende de decisão do operador | #2364 | Não iniciada | arquiteto, depois dev |
 | 7 | Limite por varredura; depois fechar o épico de object storage | #2313, #2306 | Não entregue | dev |
-| 8 | Empacotamento | #2189, #2156 | Não iniciada | dev |
+| 8 | Conferência de release: changelog, notas e docs contra o intervalo da tag anterior (skill `auditar-release` do PA); o PM chama antes do builder; relatório `READY|NOT READY` na issue da versão, evento `release-auditada` | PA FabioLeitao/projectAgents#167 | Bloqueada: skill ainda não existe (épico do PA, com o pa-pm) | auditor externo (Hermes/opencode), TUI no herdr |
+| 9 | Empacotamento | #2189, #2156 | Não iniciada | dev |
 
 **Depois do v1.8.1:** autenticação do Azure (#2369, #2368), logo depois de a demo ir para a VPS (estado não conferido [H]); arquitetura #2366, #2367, #2365; #2371; PostgreSQL e pgvector (#1731, #1732, #1734) e #2297.
 
