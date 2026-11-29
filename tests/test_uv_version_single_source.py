@@ -53,6 +53,7 @@ KNOWN_LINUX_X64_SHA256 = {
     "0.11.2": "7ac2ca0449c8d68dae9b99e635cd3bc9b22a4cb1de64b7c43716398447d42981",
     "0.12.0": "eaf842262aa1c418d8ecc5605f02ee1ebfd369124fa48548e85f9481a47831a9",
     "0.13.8": "5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91",
+    "0.13.10": "bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c",
 }
 
 # Official sha256 of every uv release asset the pinned-uv helpers may download, one flat key per
@@ -69,6 +70,12 @@ KNOWN_ASSET_SHA256 = {
     "0.11.2/uv-x86_64-unknown-linux-gnu.tar.gz": "7ac2ca0449c8d68dae9b99e635cd3bc9b22a4cb1de64b7c43716398447d42981",
     "0.12.0/uv-x86_64-unknown-linux-gnu.tar.gz": "eaf842262aa1c418d8ecc5605f02ee1ebfd369124fa48548e85f9481a47831a9",
     "0.13.8/uv-x86_64-unknown-linux-gnu.tar.gz": "5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91",
+    "0.13.10/uv-aarch64-apple-darwin.tar.gz": "e419bf07533bdbf48795fc793601c834dd79db57a8c49ce8e25cfe3a8639958d",
+    "0.13.10/uv-aarch64-pc-windows-msvc.zip": "f223bcd3fa010174ffeeb885cc1d5334bb81388640c65baa5b8b42b47017337e",
+    "0.13.10/uv-aarch64-unknown-linux-gnu.tar.gz": "14590f644805a6234ffe071154340669e38137f38e60aa9629690119704107d2",
+    "0.13.10/uv-x86_64-apple-darwin.tar.gz": "153e03197588204c04fc4c81cc4bafbfa4280222a385e4ee36a87aeec0ae63b4",
+    "0.13.10/uv-x86_64-pc-windows-msvc.zip": "297b3881fe1adfb922becc2c1613202abb41dc83ea5ff43d472aa087ca1f8683",
+    "0.13.10/uv-x86_64-unknown-linux-gnu.tar.gz": "bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c",
 }
 
 # Minimum number of pinned setup-uv steps per workflow (a removed pin must not pass silently).
@@ -269,7 +276,7 @@ def test_copy_of_repo_is_clean(tree: Path) -> None:
 
 
 def test_detects_workflow_setup_uv_drift(tree: Path) -> None:
-    _sub(tree, ".github/workflows/ci.yml", 'version: "0.11.2"', 'version: "0.12.0"')
+    _sub(tree, ".github/workflows/ci.yml", 'version: "0.13.10"', 'version: "0.12.0"')
     assert any("ci.yml" in p and "setup-uv" in p for p in check_uv_pins(tree))
 
 
@@ -277,14 +284,14 @@ def test_detects_removed_workflow_pin(tree: Path) -> None:
     _sub(
         tree,
         ".github/workflows/sbom.yml",
-        'version: "0.11.2"',
+        'version: "0.13.10"',
         "python-version: '3.12'",
     )
     assert any("sbom.yml" in p for p in check_uv_pins(tree))
 
 
 def test_detects_pip_fallback_drift(tree: Path) -> None:
-    _sub(tree, FALLBACK_FILE, "uv==0.11.2", "uv==0.12.0")
+    _sub(tree, FALLBACK_FILE, "uv==0.13.10", "uv==0.12.0")
     assert any(FALLBACK_FILE in p for p in check_uv_pins(tree))
 
 
@@ -294,7 +301,7 @@ def test_detects_source_file_change(tree: Path) -> None:
 
 
 def test_detects_prep_audit_sha_tamper(tree: Path) -> None:
-    good = KNOWN_LINUX_X64_SHA256["0.11.2"]
+    good = KNOWN_LINUX_X64_SHA256["0.13.10"]
     _sub(tree, PREP_AUDIT, good, "0" * 64)
     assert any(PREP_AUDIT in p and "SHA256" in p for p in check_uv_pins(tree))
 
