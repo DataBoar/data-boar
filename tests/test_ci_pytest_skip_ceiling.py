@@ -107,3 +107,57 @@ def test_default_ceiling_matches_ci_constant() -> None:
     assert DEFAULT_MAX_SKIPPED == 60
     text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert f"--max-skipped {DEFAULT_MAX_SKIPPED}" in text
+
+
+def test_typed_xfail_excluded_from_skip_count(tmp_path: Path) -> None:
+    """A typed pytest.xfail <skipped> is a declared pending, not a hidden skip (#2401)."""
+    report = tmp_path / "junit.xml"
+    report.write_text(
+        """<?xml version="1.0" encoding="utf-8"?>
+<testsuite name="pytest" tests="2" skipped="2" failures="0" errors="0">
+  <testcase classname="t" name="test_xfail"><skipped type="pytest.xfail" message="known failure"/></testcase>
+  <testcase classname="t" name="test_skip"><skipped type="pytest.skip" message="missing extra"/></testcase>
+</testsuite>
+""",
+        encoding="utf-8",
+    )
+    assert skipped_count(report) == 1
+
+
+def test_typed_skip_counts_toward_ceiling(tmp_path: Path) -> None:
+    """Typed pytest.skip still counts; only pytest.xfail is excluded (#2401)."""
+    report = tmp_path / "junit.xml"
+    report.write_text(
+        """<?xml version="1.0" encoding="utf-8"?>
+<testsuite name="pytest" tests="3" skipped="3" failures="0" errors="0">
+  <testcase classname="t" name="a"><skipped type="pytest.skip" message="x"/></testcase>
+  <testcase classname="t" name="b"><skipped type="pytest.skip" message="y"/></testcase>
+  <testcase classname="t" name="c"><skipped type="pytest.xfail" message="known"/></testcase>
+</testsuite>
+""",
+        encoding="utf-8",
+    )
+    assert skipped_count(report) == 2
+    assert main([str(report), "--max-skipped", "1"]) == 1
+
+
+def test_main_logs_declared_xfail_ids(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The log names each xfail as a declared pending (classname::name) (#2401)."""
+    report = tmp_path / "junit.xml"
+    report.write_text(
+        """<?xml version="1.0" encoding="utf-8"?>
+<testsuite name="pytest" tests="2" skipped="2" failures="0" errors="0">
+  <testcase classname="tests.test_a" name="test_one"><skipped type="pytest.xfail" message="known"/></testcase>
+  <testcase classname="tests.test_b" name="test_two"><skipped type="pytest.xfail" message="known"/></testcase>
+</testsuite>
+""",
+        encoding="utf-8",
+    )
+    assert main([str(report), "--max-skipped", "5"]) == 0
+    out = capsys.readouterr().out
+    xfail_lines = [line for line in out.splitlines() if "xfail" in line.lower()]
+    assert xfail_lines, out
+    assert "tests.test_a::test_one" in xfail_lines[0]
+    assert "tests.test_b::test_two" in xfail_lines[0]

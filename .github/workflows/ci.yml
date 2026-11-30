@@ -69,7 +69,7 @@ jobs:
         continue-on-error: true
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          version: "0.11.2"
+          version: "0.13.10"
 
       - name: Fallback install uv via pip if action failed
         if: steps.setup_uv.outcome != 'success'
@@ -167,7 +167,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          version: "0.11.2"
+          version: "0.13.10"
 
       - name: Install dependencies (optional extras coverage)
         # sql-all minus mariadb (3.13 SyntaxError in upstream 1.1.14).
@@ -221,7 +221,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          version: "0.11.2"
+          version: "0.13.10"
 
       - name: Install dependencies (dl extra)
         run: uv sync --extra dl --group dev
@@ -251,7 +251,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          version: "0.11.2"
+          version: "0.13.10"
 
       - name: Install dependencies
         run: uv sync --extra shares --group dev
@@ -300,7 +300,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          version: "0.11.2"
+          version: "0.13.10"
 
       - name: Install dependencies
         run: uv sync --extra shares --group dev
@@ -328,7 +328,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          version: "0.11.2"
+          version: "0.13.10"
 
       - name: Install dependencies
         run: uv sync --extra shares
@@ -396,7 +396,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          version: "0.11.2"
+          version: "0.13.10"
 
       - name: Install dependencies
         # shares: SMB/WebDAV extras (wheels on Windows; no libmariadb apt).
@@ -460,7 +460,7 @@ jobs:
         if: steps.sonar_token.outputs.present == 'true'
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          version: "0.11.2"
+          version: "0.13.10"
 
       - name: Install dependencies
         if: steps.sonar_token.outputs.present == 'true'
