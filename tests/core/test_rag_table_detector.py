@@ -347,3 +347,47 @@ def test_a2410_t1_5_review_2416_catalog_read_is_capped():
         f"processed more than the {max_rows}-row cap (got {len(rag_tables)} "
         "RAG tables); _fetch_columns must LIMIT the catalog read."
     )
+
+
+# ----------------------------------------------------------------------------
+# A2410-T1.5-REVIEW-2416-MEDIUM (Hermes finding: global lens mutation) —
+# every ``detect_rag_tables(exposure_lens=...)`` call overwrote the module
+# global, so concurrent scans could pick each other's lens. The injected lens
+# must be CALL-SCOPED: a call without the parameter always uses the canonical
+# default module, never the lens a previous call left behind.
+# ----------------------------------------------------------------------------
+
+
+class _CountingLens:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def correlate_exposure_for_table(self, connection, findings):
+        self.calls += 1
+        return findings
+
+
+def test_a2410_t1_5_review_2416_injected_lens_is_call_scoped():
+    """Review #2416: a later call without the parameter never reuses it."""
+    detector = _import_detector()
+
+    counting = _CountingLens()
+    conn = _columns(
+        [
+            ("public", "documents", "embedding", "vector"),
+            ("public", "documents", "content", "text"),
+        ]
+    )
+    detector.detect_rag_tables(conn, exposure_lens=counting)
+    assert counting.calls == 1, (
+        "T1.5 review #2416: the injected lens must be used by its own call."
+    )
+
+    # The next call WITHOUT the parameter must use the canonical default
+    # lens, not the lens left behind by the previous call.
+    detector.detect_rag_tables(conn)
+    assert counting.calls == 1, (
+        "T1.5 review #2416: a call without exposure_lens reused the lens "
+        "injected by a previous call — the module-level mutation leaks "
+        "between concurrent scans."
+    )

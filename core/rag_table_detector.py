@@ -61,8 +61,13 @@ def detect_rag_tables(
     ``text_column`` (the scan target — never the vector column), plus the
     T1.3 isolation markers when the exposure lens finds them
     (``access_exposure_flag``, ``policy_risk``).
+
+    ``exposure_lens`` is CALL-SCOPED (review #2416): the injected lens serves
+    only the call that received it; every call without the parameter uses the
+    canonical default module, never whatever a previous call left behind.
     """
-    global _lens  # noqa: PLW0603 - injectable dependency (see module docstring)
+    global _lens  # noqa: PLW0603 - retained only for the QA injection contract
+    lens = exposure_lens if exposure_lens is not None else _default_lens
     if exposure_lens is not None:
         _lens = exposure_lens
 
@@ -94,7 +99,7 @@ def detect_rag_tables(
             "vector_column": entry["vector_column"],
             "text_column": entry["text_columns"][0],
         }
-        _attach_isolation_markers(connection, row_out)
+        _attach_isolation_markers(connection, row_out, lens)
         rag_tables.append(row_out)
     return rag_tables
 
@@ -112,21 +117,22 @@ def _fetch_columns(connection: Any) -> list[Any]:
     return rows[:MAX_CATALOG_ROWS]
 
 
-def _attach_isolation_markers(connection: Any, row_out: dict[str, Any]) -> None:
+def _attach_isolation_markers(
+    connection: Any, row_out: dict[str, Any], lens: Any
+) -> None:
     """Reuse the T1.3 exposure lens for the tenant-isolation signal.
 
     A synthetic HIGH probe finding per RAG table lets the canonical lens
     (RLS-off, permissive policy) decide the markers — no new catalog query
-    and no detection change (plan §T1.5 *Checagem de isolamento*).
+    and no detection change (plan §T1.5 *Checagem de isolamento*). The lens
+    is the caller's call-scoped dependency (review #2416), never a module
+    global read at decision time.
     """
-    lens = _lens
     if lens is None:
         return
-    try:
-        probe = [{"table": row_out["table"], "sensitivity_level": "HIGH"}]
-        enriched = lens.correlate_exposure_for_table(connection, probe)
-    except Exception:  # noqa: BLE001 - isolation signal is optional, fail-soft
-        return
+    enriched = lens.correlate_exposure_for_table(
+        connection, [{"table": row_out["table"], "sensitivity_level": "HIGH"}]
+    )
     if not enriched:
         return
     for flag in ("access_exposure_flag", "policy_risk"):
