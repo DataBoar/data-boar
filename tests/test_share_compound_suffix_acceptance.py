@@ -134,9 +134,12 @@ def _webdav_scan(
     db = FakeDB()
     fake_client = MagicMock()
     fake_client.list.return_value = items
-    fake_client.download.side_effect = lambda remote, temp_path: open(
-        temp_path, "wb"
-    ).write(content)
+
+    def _write_download(_remote: str, temp_path: str) -> None:
+        with open(temp_path, "wb") as handle:
+            handle.write(content)
+
+    fake_client.download.side_effect = _write_download
     target = {
         "name": "webdav-demo",
         "base_url": "https://127.0.0.1:4443/dav",
@@ -243,7 +246,6 @@ def _assert_archive_finding(db: FakeDB, archive_name: str) -> None:
 # ----------------------------------------------------------------------------
 
 
-@pending("A2238-1a")
 def test_A2238_1a_smb_tar_bz2_com_sufixo_composto_listado_deixa_achado():
     """A2238-1 (SMB): ``.tar.bz2`` listed as compound cannot be silently skipped."""
     db, mock_smb = _smb_scan("cadastro.tar.bz2", TAR_BZ2)
@@ -251,7 +253,6 @@ def test_A2238_1a_smb_tar_bz2_com_sufixo_composto_listado_deixa_achado():
     _assert_archive_finding(db, "cadastro.tar.bz2")
 
 
-@pending("A2238-1b")
 def test_A2238_1b_smb_tar_gz_com_sufixo_composto_listado_deixa_achado():
     """A2238-1 (SMB): same for ``.tar.gz`` with no ``.gz`` in the list."""
     db, mock_smb = _smb_scan("cadastro.tar.gz", TAR_GZ)
@@ -259,7 +260,6 @@ def test_A2238_1b_smb_tar_gz_com_sufixo_composto_listado_deixa_achado():
     _assert_archive_finding(db, "cadastro.tar.gz")
 
 
-@pending("A2238-1c")
 def test_A2238_1c_smb_tar_bz2_maiusculas_deixa_achado():
     """A2238-1 (SMB): upper-case ``CADASTRO.TAR.BZ2`` matches the same way."""
     db, mock_smb = _smb_scan("CADASTRO.TAR.BZ2", TAR_BZ2)
@@ -272,7 +272,6 @@ def test_A2238_1c_smb_tar_bz2_maiusculas_deixa_achado():
 # ----------------------------------------------------------------------------
 
 
-@pending("A2238-1d")
 def test_A2238_1d_webdav_tar_bz2_com_sufixo_composto_listado_deixa_achado():
     """A2238-1 (WebDAV): compound-suffix candidate is downloaded and archived."""
     db, fake_client = _webdav_scan(
@@ -282,7 +281,6 @@ def test_A2238_1d_webdav_tar_bz2_com_sufixo_composto_listado_deixa_achado():
     _assert_archive_finding(db, "cadastro.tar.bz2")
 
 
-@pending("A2238-1e")
 def test_A2238_1e_sharepoint_onprem_tar_bz2_deixa_achado():
     """A2238-1 (SharePoint on-prem): same over the ``results`` loop."""
     db, session = _sharepoint_scan(
@@ -298,7 +296,6 @@ def test_A2238_1e_sharepoint_onprem_tar_bz2_deixa_achado():
     _assert_archive_finding(db, "cadastro.tar.bz2")
 
 
-@pending("A2238-1f")
 def test_A2238_1f_sharepoint_online_tar_bz2_deixa_achado(monkeypatch):
     """A2238-1 (SharePoint Online): same through the fake Graph reader."""
     db, fake = _sharepoint_online_scan(monkeypatch, {"pacote.tar.bz2": TAR_BZ2})

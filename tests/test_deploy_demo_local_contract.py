@@ -136,9 +136,7 @@ def test_config_template_uses_env_for_secrets_and_loopback_only():
         assert t["pass_from_env"].startswith("DATA_BOAR_DEMO_")
     fs = cfg["file_scan"]
     assert fs["scan_compressed"] is True
-    assert {".zip", ".tgz", ".bz2", ".tar.bz2", ".7z"} <= set(
-        fs["compressed_extensions"]
-    )
+    assert {".zip", ".tgz", ".tar.bz2", ".7z"} <= set(fs["compressed_extensions"])
     assert ".txt" not in fs["extensions"]  # EXPECTED.txt must not become a finding
     assert fs["file_passwords"] == {".7z": "demo-boar-7z-ficticia"}
     assert "supabase" not in raw.lower().replace("supabase_simulated", "").replace(

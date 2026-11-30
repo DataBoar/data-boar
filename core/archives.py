@@ -185,6 +185,18 @@ def path_has_compressed_extension(
     return suffixes[-1] in allowed
 
 
+def archive_temp_suffix(filename: str, ext: str, allowed: set[str]) -> str:
+    """Suffix for the temp copy of an archive: keep ``.tar.gz``-style compounds.
+
+    ``Path.suffix`` alone yields ``.gz``/``.bz2`` for ``x.tar.gz``/``x.tar.bz2``, so
+    the archive reader saw a single compressed stream instead of a tar archive.
+    """
+    suffixes = [s.lower() for s in Path(filename).suffixes]
+    if len(suffixes) >= 2 and "".join(suffixes[-2:]) in allowed:
+        return "".join(suffixes[-2:])
+    return ext
+
+
 def _extension_archive_label(path: Path, allowed: set[str]) -> str | None:
     """Label implied by the filename suffix when it is a configured archive extension."""
     suffixes = [s.lower() for s in path.suffixes]

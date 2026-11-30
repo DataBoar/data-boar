@@ -56,9 +56,11 @@ from connectors.filesystem_connector import (
 )
 from core.about import get_http_user_agent
 from core.archives import (
+    archive_temp_suffix,
     default_compressed_extensions,
     is_supported_archive,
     normalize_compressed_extensions,
+    path_has_compressed_extension,
 )
 from core.connector_registry import register
 from core.content_type import (
@@ -1464,7 +1466,10 @@ class SharePointOnlineConnector:
             return
         ext = Path(item.name).suffix.lower()
         if ext not in self.extensions and not (
-            self.scan_compressed and ext in self.compressed_extensions
+            self.scan_compressed
+            and path_has_compressed_extension(
+                Path(item.name), self.compressed_extensions
+            )
         ):
             return
         assert self._settings is not None
@@ -1519,14 +1524,14 @@ class SharePointOnlineConnector:
             resp = self._graph_get(client, content_url, where=where, stream=True)
             try:
                 if resp.status_code == 200:
-                    return self._write_body(resp, where, ext)
+                    return self._write_body(resp, where, ext, item.name)
                 if resp.status_code != 302:
                     raise _status_failure(resp.status_code, where)
                 location = resp.headers.get("location")
             finally:
                 resp.close()
             url, host, ips = self._approve_location(location, where)
-            status, path = self._fetch_download(url, host, ips, where, ext)
+            status, path = self._fetch_download(url, host, ips, where, ext, item.name)
             if path is not None:
                 return path
             if status in (401, 403, 404, 410) and attempt == 1:
@@ -1565,7 +1570,7 @@ class SharePointOnlineConnector:
         return url, host, ips
 
     def _fetch_download(
-        self, url: httpx.URL, host: str, ips: list[Any], where: str, ext: str
+        self, url: httpx.URL, host: str, ips: list[Any], where: str, ext: str, name: str
     ) -> tuple[int, str | None]:
         """GET the pre-authenticated URL with a separate client (no Authorization)."""
         assert self._settings is not None
@@ -1598,20 +1603,23 @@ class SharePointOnlineConnector:
             )
             try:
                 if resp.status_code == 200:
-                    return 200, self._write_body(resp, where, ext)
+                    return 200, self._write_body(resp, where, ext, name)
                 return resp.status_code, None
             finally:
                 resp.close()
         finally:
             downloader.close()
 
-    def _write_body(self, resp: httpx.Response, where: str, ext: str) -> str:
+    def _write_body(self, resp: httpx.Response, where: str, ext: str, name: str) -> str:
         """Stream the body into the temp dir, aborting above ``max_file_bytes``."""
         assert self._settings is not None and self._tmpdir is not None
         cap = self._settings.max_file_bytes
         total = 0
         with tempfile.NamedTemporaryFile(
-            dir=self._tmpdir, prefix="item-", suffix=ext, delete=False
+            dir=self._tmpdir,
+            prefix="item-",
+            suffix=archive_temp_suffix(name, ext, self.compressed_extensions),
+            delete=False,
         ) as handle:
             path = handle.name
             try:
@@ -1638,7 +1646,9 @@ class SharePointOnlineConnector:
         display = item.display_path
         if (
             self.scan_compressed
-            and ext in self.compressed_extensions
+            and path_has_compressed_extension(
+                Path(item.name), self.compressed_extensions
+            )
             and is_supported_archive(Path(temp_path), exts=self.compressed_extensions)
         ):
             scan_archive_at_path(

@@ -2388,6 +2388,7 @@ def test_D2206_1_64_download_with_the_real_pinned_transport(loopback_server):
             [ipaddress.ip_address("127.0.0.1")],
             f"{PREFIX}/a.txt",
             ".txt",
+            "a.txt",
         )
         assert status == 200 and path is not None
         assert Path(path).read_text(encoding="utf-8") == CPF_TXT
