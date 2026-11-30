@@ -284,3 +284,100 @@ def test_a2410_t1_3_lens_enriches_without_dropping_original_keys():
         f"T1.3: lens dropped original finding keys {missing}; the plan §T1.3 "
         "*Saída de finding* says enrichment, not replacement."
     )
+
+
+# ----------------------------------------------------------------------------
+# A2410-T1.3-REVIEW-2414-CRITICAL (Hermes finding: unfiltered pg_proc sweep) —
+# _security_definer_exposed used to discard the ``table`` parameter and issue a
+# query with no table bind, sweeping EVERY function in the system: any table
+# with a HIGH finding got the security_definer_exposed marker as a false
+# positive. The fake below simulates the database honestly: an unbound query
+# returns every SECURITY DEFINER function; a :table-bound query returns only
+# the functions of that table (pg_depend correlation).
+# ----------------------------------------------------------------------------
+
+
+class _TableBoundFakeConn:
+    """Routes the SECURITY DEFINER rows by the ``:table`` bind.
+
+    With no table bind the fake answers with ALL functions — the behaviour a
+    real database has for an unfiltered query, which is exactly the false
+    positive the review found.
+    """
+
+    def __init__(self, functions_by_table: dict[str, list[tuple]]) -> None:
+        self._functions = functions_by_table
+
+    def execute(self, stmt: Any, params: dict | None = None) -> _FakeCursorResult:
+        sql = str(stmt).strip().lower()
+        if sql.startswith("select p.oid, p.proname, p.prosecdef, p.proacl"):
+            if not params or not params.get("table"):
+                all_rows: list[tuple] = []
+                for rows in self._functions.values():
+                    all_rows.extend(rows)
+                return _FakeCursorResult(all_rows)
+            return _FakeCursorResult(self._functions.get(params["table"], []))
+        return _FakeCursorResult([])
+
+
+def test_a2410_t1_3_review_2414_security_definer_is_table_bound():
+    """Review #2414 (critical): the marker correlates with the target table."""
+    lens = _import_lens()
+
+    functions = {"orders": [("123", "write_sensitive", True, "{=r}")]}
+    conn = _TableBoundFakeConn(functions)
+    findings = [_finding("orders"), _finding("other_table")]
+
+    out = lens.correlate_exposure_for_table(conn, findings)
+
+    flagged = {f["table"]: f.get("security_definer_exposed") for f in out}
+    assert flagged["orders"] is True, (
+        "T1.3 review #2414: the table the SECURITY DEFINER function depends on "
+        "must keep the security_definer_exposed marker."
+    )
+    assert flagged["other_table"] is not True, (
+        "T1.3 review #2414: a SECURITY DEFINER function of ANOTHER table must "
+        "not flag this finding — the unfiltered pg_proc sweep was a false "
+        "positive."
+    )
+
+
+# ----------------------------------------------------------------------------
+# A2410-T1.3-REVIEW-2414-HIGH (Hermes finding: unbounded qual loop) —
+# _normalized_qual stripped parentheses in a ``while`` with no iteration cap;
+# a deeply nested crafted qual is a DoS vector. The cap makes anything past
+# the limit an UNKNOWN qual: no marker, scan keeps running (fail-soft).
+# ----------------------------------------------------------------------------
+
+
+def test_a2410_t1_3_review_2414_normalized_qual_has_iteration_cap():
+    """Review #2414 (high): shallow nesting normalizes; deep nesting is capped."""
+    lens = _import_lens()
+
+    assert lens._normalized_qual("((true))") == "true", (
+        "T1.3 review #2414: shallow paren nesting must still normalize to "
+        "'true' (the permissive USING (true) marker)."
+    )
+
+    deep = "(" * 50 + "true" + ")" * 50
+    assert lens._normalized_qual(deep) != "true", (
+        "T1.3 review #2414: the iteration cap must stop stripping past the "
+        "limit — an unbounded loop on crafted quals is a DoS vector."
+    )
+
+    conn = _FakeConn(
+        {
+            "select schemaname, tablename, policyname, qual from pg_policies": [
+                ("public", "orders", "deep_policy", deep),
+            ],
+            "select c.relname, c.relrowsecurity from pg_class c join pg_namespac": [
+                ("orders", True),
+            ],
+            "select table_schema, table_name, grantee, privilege_type from info": [],
+        }
+    )
+    out = lens.correlate_exposure_for_table(conn, [_finding("orders")])
+    assert out[0].get("policy_risk") != "permissive_no_tenant", (
+        "T1.3 review #2414: a qual nested past the cap is unknown — it must "
+        "not be treated as the permissive USING (true) marker (fail-soft)."
+    )

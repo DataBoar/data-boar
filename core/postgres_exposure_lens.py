@@ -51,8 +51,11 @@ _POLICIES_QUERY = text(
 _SECURITY_DEFINER_QUERY = text(
     "SELECT p.oid, p.proname, p.prosecdef, p.proacl "
     "FROM pg_proc p "
+    "JOIN pg_depend d ON d.objid = p.oid AND d.classid = 'pg_proc'::regclass "
+    "JOIN pg_class c ON d.refobjid = c.oid AND d.refclassid = 'pg_class'::regclass "
     "JOIN information_schema.role_routine_grants g ON g.routine_name = p.proname "
-    "WHERE p.prosecdef = true AND p.proacl IS NOT NULL AND g.grantee = 'PUBLIC'"
+    "WHERE p.prosecdef = true AND p.proacl IS NOT NULL "
+    "AND c.relname = :table AND g.grantee = 'PUBLIC'"
 )
 _PUBLIC_GRANT_QUERY = text(
     "SELECT table_schema, table_name, grantee, privilege_type "
@@ -111,10 +114,19 @@ def _table_rls_disabled(connection: Any, table: str) -> bool:
     return any(row[1] is False for row in rows)
 
 
+# Fail-soft cap for policy qual normalization (review #2414): deeply nested
+# parenthesis strings must not drive an unbounded loop. Past the cap the qual
+# is UNKNOWN — no marker, and the scan keeps running.
+_QUAL_NORMALIZATION_MAX_PASSES = 8
+
+
 def _normalized_qual(qual: Any) -> str:
     value = str(qual).strip().lower() if qual is not None else ""
-    while value.startswith("(") and value.endswith(")"):
-        value = value[1:-1].strip()
+    for _ in range(_QUAL_NORMALIZATION_MAX_PASSES):
+        if value.startswith("(") and value.endswith(")"):
+            value = value[1:-1].strip()
+        else:
+            break
     return value
 
 
@@ -130,8 +142,14 @@ def _permissive_policy_risk(connection: Any, table: str) -> str | None:
 
 
 def _security_definer_exposed(connection: Any, table: str) -> bool:
-    _ = table  # correlation is catalog-level (function exposure), per plan §T1.3
-    rows = _fetch_all(connection, _SECURITY_DEFINER_QUERY, {})
+    """SECURITY DEFINER functions bound to *table* (pg_depend), broad grants.
+
+    Review #2414: the query correlates the function with the target table via
+    ``pg_depend`` and the ``:table`` bind — never a system-wide ``pg_proc``
+    sweep, which flagged every HIGH finding as a false positive. A broad role
+    grant (PUBLIC) with non-trivial ``proacl`` marks the table.
+    """
+    rows = _fetch_all(connection, _SECURITY_DEFINER_QUERY, {"table": table})
     for row in rows:
         proacl = row[3]
         if proacl is not None and str(proacl).strip() not in ("", "{}"):
