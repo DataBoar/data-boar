@@ -57,6 +57,7 @@ Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de s
 | 8 | Conferência de release: changelog, notas e docs contra o intervalo da tag anterior (skill `auditar-release` do PA); o PM chama antes do builder; relatório `READY|NOT READY` na issue da versão, evento `release-auditada` | PA FabioLeitao/projectAgents#167 | Bloqueada: skill ainda não existe (épico do PA, com o pa-pm) | auditor externo (Hermes/opencode), TUI no herdr |
 | 9 | Empacotamento | #2189, #2156 | Não iniciada | dev |
 | 10 | Corrigir contagem de skips do CI: remover 30 casos vacuos e separar os 7 `xfail` pendentes do teto — destrava testes TDD antes do código (#2400) | [5.2] #2401 | PR #2402 mesclada; issue #2401 ainda aberta | dev externo (opencode) |
+| 11 | Gate: o passo Rust Build do `check-all.sh` busca as crates travadas antes de ficar offline (sem isso o pré-voo falha em cache frio) | #2417 | Commitada em 30/nov; falta `check-all`, pré-voo e merge | dev externo (opencode) |
 
 Trilha T1 PostgreSQL (#2410): PRs #2411 e #2413 a #2416 mescladas em 30/nov, mas o épico **não está concluído**: a lente de exposição, o detector RAG e o inventário de Storage ainda não são chamados pela varredura (fora deles mesmos, só os testes e, no caso da lente, o detector RAG os importam).
 
