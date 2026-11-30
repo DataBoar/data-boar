@@ -50,13 +50,15 @@ Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de s
 | 1 | Guia de integração (EN e pt-BR, linha 43) ainda diz que Azure Blob e GCS são Pro; são Enterprise. Conferir `docs/desenho/2306.md` e a ADR-0064. Na mesma PR: este plano, `operacao.md`, auditorias, visão e custos | #2306 (Refs) | Revisão pós-merge da #2381: corrigir | opencode; branch, commit e push com o operador |
 | 2 | Paridade do prefiltro: corrigir o estágio Rust sem estreitar o Python; teto de testes pulados sem subir; conferir 5 achados da segunda opinião | PR #2378 (#2186, #2246) | Mesclada em 27/nov [V] | opencode; Hermes revisa |
 | 3 | Correções de segurança (detalhe reservado): CI vermelho e revisão a refazer no SHA certo | PR #2379 (#2239, #2259, #2253) | Mesclada em 28/nov [V] | opencode; Hermes revisa; merge do operador |
-| 4 | Dependências numa PR própria, com selo; Python 3.15 (#2314) vai para o v1.8.2 | PRs #2315 a #2318 | Não iniciada | operador autoriza |
-| 5 | Faxina de SMB, testes e CI; o que tocar gate vai em PR separada, com selo | #2238, #2305, #2249, #2267, #2295 | Não iniciada | opencode |
+| 4 | Dependências numa PR própria, com selo; Python 3.15 (#2314) vai para o v1.8.2 | PRs #2315 a #2318 | Parcial: #2391 mesclada em 29/nov (Refs #2317, #2318); #2316 aberta | operador autoriza |
+| 5 | Faxina de SMB, testes e CI; o que tocar gate vai em PR separada, com selo | #2238, #2305, #2249, #2267, #2295 | PRs #2408 (código) e #2409 (gate) mescladas em 30/nov | opencode |
 | 6 | Invariantes do produto (P0); parte depende de decisão do operador | #2364 | Não iniciada | arquiteto, depois dev |
 | 7 | Limite por varredura; depois fechar o épico de object storage | #2313, #2306 | Não entregue | dev |
 | 8 | Conferência de release: changelog, notas e docs contra o intervalo da tag anterior (skill `auditar-release` do PA); o PM chama antes do builder; relatório `READY|NOT READY` na issue da versão, evento `release-auditada` | PA FabioLeitao/projectAgents#167 | Bloqueada: skill ainda não existe (épico do PA, com o pa-pm) | auditor externo (Hermes/opencode), TUI no herdr |
 | 9 | Empacotamento | #2189, #2156 | Não iniciada | dev |
-| 10 | Corrigir contagem de skips do CI: remover 30 casos vacuos e separar os 7 `xfail` pendentes do teto — destrava testes TDD antes do código (#2400) | [5.2] #2401 | Em PR própria, com gate local | dev externo (opencode) |
+| 10 | Corrigir contagem de skips do CI: remover 30 casos vacuos e separar os 7 `xfail` pendentes do teto — destrava testes TDD antes do código (#2400) | [5.2] #2401 | PR #2402 mesclada; issue #2401 ainda aberta | dev externo (opencode) |
+
+Trilha T1 PostgreSQL (#2410) entregue em 30/nov: PRs #2411 e #2413 a #2416.
 
 **Depois do v1.8.1:** autenticação do Azure (#2369, #2368), logo depois de a demo ir para a VPS (estado não conferido [H]); arquitetura #2366, #2367, #2365; #2371; PostgreSQL e pgvector (#1731, #1732, #1734) e #2297.
 
@@ -149,5 +151,6 @@ Itens P1 abertos [V]:
 |---|---|---|---|
 | P3 | O alvo do OneDrive deve ler o drive inteiro, incluindo a raiz? Hoje o conector recusa a raiz (2 arquivos e o "Cofre Pessoal" ficam de fora). | O operador respondeu primeiro "subpastas bastam, a raiz por encomenda" e depois "completa a raiz também". Suposição: ler a raiz por chave explícita no config, na tarefa 2206.10, sem default; só vira imagem nova quando ele mandar. | Seção 2, limites conhecidos |
 | P9 | Os scripts da demo (`apply_config.py`, `check_reboot.sh`, build, sondas M365) entram no repositório (e onde) ou ficam em `~/.cache/claude-pm`? | Ficam onde estão, até a decisão. O operador já mandou não versionar o `smoke-demo.sh`. | Seção 3 |
+| P11 | Senha escrita no config (#2367, P-1 do desenho): recusar já ou avisar por uma versão antes? | Aviso de depreciação por uma versão, com modo estrito opcional; recusa vira padrão na versão seguinte. | #2367 |
 
 — project-manager
