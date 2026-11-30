@@ -99,7 +99,9 @@ def collect_bucket_inventory(connection: Any) -> list[dict[str, Any]]:
 
 def _require_supabase_host(base_url: str) -> str:
     host = httpx.URL(base_url).host or ""
-    if not host.endswith("supabase.co"):
+    # Anchored suffix (review #2415): a bare endswith("supabase.co") accepted
+    # the attacker look-alike "notsupabase.co" and would leak the Bearer.
+    if host != "supabase.co" and not host.endswith(".supabase.co"):
         raise ValueError(
             f"Supabase Storage host allowlist: {host!r} is not *.supabase.co "
             "(plan §T1.4 mandates the allowlist; no request was made)."

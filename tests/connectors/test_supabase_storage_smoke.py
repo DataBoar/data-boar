@@ -410,3 +410,52 @@ def test_a2410_t1_4_rest_fallback_paginates_with_limit_and_offset():
         "T1.4: REST fallback list request body missing 'limit' and/or 'offset' "
         f"parameters: {body!r}."
     )
+
+
+# ----------------------------------------------------------------------------
+# A2410-T1.4-REVIEW-2415-HIGH (Hermes finding: host allowlist bypass) —
+# ``host.endswith("supabase.co")`` accepted the ATTACKER domain
+# ``notsupabase.co``, leaking the service-role Bearer to a foreign host. The
+# allowlist must anchor the suffix with a dot (or the exact apex).
+# ----------------------------------------------------------------------------
+
+
+def test_a2410_t1_4_review_2415_host_allowlist_rejects_attacker_domain():
+    """Review #2415: ``notsupabase.co`` raises BEFORE any request is made."""
+    postgres_storage_inventory = _import_inventory()
+
+    import pytest as _pytest
+
+    # The attacker look-alike must be rejected before the Bearer leaves.
+    with _pytest.raises(ValueError):
+        postgres_storage_inventory.collect_object_content(
+            None,
+            bucket="docs",
+            path="a.txt",
+            http_transport=httpx.MockTransport(
+                lambda req: httpx.Response(200, content=b"leaked")
+            ),
+            bearer_token="synthetic-bearer-token-for-tests-only",
+            base_url="https://notsupabase.co/storage/v1",
+        )
+
+    # The two legitimate hosts keep passing (project ref + apex).
+    ok_transport = httpx.MockTransport(
+        lambda req: httpx.Response(200, content=b"hello world")
+    )
+    postgres_storage_inventory.collect_object_content(
+        None,
+        bucket="docs",
+        path="a.txt",
+        http_transport=ok_transport,
+        bearer_token="synthetic-bearer-token-for-tests-only",
+        base_url="https://abcdefgh.supabase.co/storage/v1",
+    )
+    postgres_storage_inventory.collect_object_content(
+        None,
+        bucket="docs",
+        path="a.txt",
+        http_transport=ok_transport,
+        bearer_token="synthetic-bearer-token-for-tests-only",
+        base_url="https://supabase.co/storage/v1",
+    )
