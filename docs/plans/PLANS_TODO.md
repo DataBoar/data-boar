@@ -30,13 +30,13 @@ Use these tags in headings to keep priorities explicit and machine-countable:
 
 Do not edit this block manually; refresh with `python scripts/plans-stats.py --write`.
 
-- **Status rows counted:** 316  (Done: 191 | Incomplete: 125)
-- **Incomplete breakdown:** Pending `⬜`=103, Tracked `🔄` / `Tracked (partially done)`=22, Under consideration=0, Backlog-marked rows=0
+- **Status rows counted:** 322  (Done: 193 | Incomplete: 129)
+- **Incomplete breakdown:** Pending `⬜`=107, Tracked `🔄` / `Tracked (partially done)`=22, Under consideration=0, Backlog-marked rows=0
 
 | Horizon | Total rows | Done | Incomplete |
 | ------- | ----------: | ----: | ----------: |
 | `H0` | 65 | 41 | 24 |
-| `H1` | 79 | 53 | 26 |
+| `H1` | 85 | 55 | 30 |
 | `H2` | 4 | 4 | 0 |
 | `H3` | 151 | 79 | 72 |
 | `H4` | 0 | 0 | 0 |
@@ -766,6 +766,21 @@ Tighten runtime defaults for the API host. Implemented: default `127.0.0.1`, opt
 
 1. **Notifications (off-band + scan-complete) – Phase 1–3** *(config, `utils/notify.py`, scan-complete, `operator.channels`, `tenant.by_tenant`, dedupe per session)*
    - **Next optional:** audit log of sends, tighter per-channel caps, more unit tests ([PLAN_NOTIFICATIONS_OFFBAND_AND_SCAN_COMPLETE.md](PLAN_NOTIFICATIONS_OFFBAND_AND_SCAN_COMPLETE.md) Phase 4).
+
+### PostgreSQL family — [#2410](https://github.com/DataBoar/data-boar/issues/2410) – [PLAN_POSTGRES_FAMILY_COMPAT.md](PLAN_POSTGRES_FAMILY_COMPAT.md)
+
+**Status:** In progress (T1.1 shipped 2026-11-30 — matrix + QA acceptance green; T1.2–T1.5 pending). Épico T1 replaces the two earlier drafts ([T1-PostgreSQL-Connector.md](../desenho/T1-PostgreSQL-Connector.md) and [T1-PostgreSQL-Support.md](../desenho/T1-PostgreSQL-Support.md), both out of scope).
+
+| Phase | To-do | Status |
+| ----- | ----- | ------ |
+| T1.1 | Criar `docs/DATABASE_COMPAT_MATRIX.md` (sub-tabela família Postgres) + smoke de premissa (Supabase transaction pooler, Redshift, Citus) | ✅ Done (matrix shipped; acceptance `tests/acceptance/t1_postgres/test_postgres_family_matrix.py` green; premise smokes recorded in the matrix as `not-tested` — lab-farm runs out of scope for the doc layer) |
+| T1.2 | Ramos de amostragem por variante Postgres em `connectors/sql_sampling.py` + teste de queda para `LIMIT` | ⬜ Pending |
+| T1.3 | `core/postgres_exposure_lens.py` — RLS/policy/SECURITY DEFINER (reusa primitive do #1083 sem ampliar escopo de credencial) | ⬜ Pending |
+| T1.4 | Driver Supabase Storage (s3_compat ou REST) — inventário via SQL + coleta via API; nunca `storage.objects` direto | ⬜ Pending |
+| T1.5 | `rag_table_detector` (pgvector + coluna de texto) — scan via `scanner.scan_column`; checagem de policy reusa T1.3 | ⬜ Pending |
+| Hub  | `python scripts/plans_hub_sync.py --write`; PLANS_HUB fresh | ✅ Done (run with T1.1; re-run per task) |
+
+**Ritual:** entra na PR única do épico #2410; não abrir PR por task individual.
 
 ### H2/U2 B. Deferred to after billing reset (or if on-demand spend is enabled)
 
