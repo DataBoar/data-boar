@@ -255,3 +255,42 @@ def test_a2410_t1_2_driver_implies_postgresql_covers_redshift_and_citus():
         "T1.2: _driver_implies_postgresql misses a real-world Citus DSN; "
         "plan §T1.2 says the helper must cover Citus via the driver name."
     )
+
+
+# ----------------------------------------------------------------------------
+# A2410-T1.2-PREFIX-PROBE (review #2413, Hermes finding 1) — the T1.2 dispatch
+# added redshift/citus to build_column_sample but left PREFIX_PROBE_DIALECTS
+# and build_column_prefix_sample behind, so the connector's prefix probe
+# (``_sample_column_prefixes``) raised
+# ``ValueError("prefix probe not supported for dialect 'redshift'")``.
+# ----------------------------------------------------------------------------
+
+
+def test_a2410_t1_2_prefix_probe_redshift_and_citus_do_not_raise():
+    """Review #2413: both variants get the LIMIT-only SUBSTRING prefix probe."""
+    for dialect, label in (
+        ("redshift", "prefix_probe_redshift"),
+        ("citus", "prefix_probe_citus"),
+    ):
+        plan = SamplingManager.build_column_prefix_sample(
+            dialect,
+            safe_col="c",
+            safe_table="orders",
+            safe_schema="sales",
+            schema="sales",
+            limit=5,
+            prefix_bytes=16,
+        )
+        assert plan.strategy_label == label, (
+            f"T1.2 review #2413: the {dialect} prefix probe must carry the "
+            f"explicit {label!r} audit label, got {plan.strategy_label!r}."
+        )
+        body = str(plan.query).upper()
+        assert "SUBSTRING" in body, (
+            f"T1.2 review #2413: the {dialect} prefix probe must keep the "
+            f"SUBSTRING prefix strategy, got {body!r}."
+        )
+        assert "LIMIT" in body, (
+            f"T1.2 review #2413: the {dialect} prefix probe is LIMIT-only, "
+            f"got {body!r}."
+        )

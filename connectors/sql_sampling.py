@@ -122,6 +122,8 @@ PREFIX_PROBE_DIALECTS: frozenset[str] = frozenset(
         "sqlite",
         "postgresql",
         "postgres",
+        "redshift",
+        "citus",
         "mysql",
         "mariadb",
         "mssql",
@@ -788,6 +790,32 @@ def _plan_prefix_postgresql(
     )
 
 
+def _plan_prefix_postgres_variant(
+    safe_col: str,
+    safe_schema: str,
+    safe_table: str,
+    schema: str | None,
+    lim: int,
+    prefix_bytes: int,
+    flavor: str,
+) -> ColumnSamplePlan:
+    """LIMIT-only SUBSTRING prefix probe for the Postgres-family variants.
+
+    Same strategy as vanilla PostgreSQL (the probe is always LIMIT-only — no
+    ``TABLESAMPLE``); the flavor keeps a per-variant audit label (review
+    #2413: ``_sample_column_prefixes`` must work on redshift/citus).
+    """
+    plan = _plan_prefix_postgresql(
+        safe_col, safe_schema, safe_table, schema, lim, prefix_bytes
+    )
+    return ColumnSamplePlan(
+        query=plan.query,
+        strategy_label=f"prefix_probe_{flavor}",
+        audit_notes=plan.audit_notes,
+        human_strategy=f"SUBSTRING prefix ({flavor.capitalize()})",
+    )
+
+
 def _plan_prefix_mysql(
     safe_col: str,
     safe_schema: str,
@@ -1107,6 +1135,14 @@ class SamplingManager:
         if d in ("postgresql", "postgres"):
             return _plan_prefix_postgresql(
                 safe_col, safe_schema, safe_table, schema, lim, prefix_bytes
+            )
+        if d in ("redshift", "citus"):
+            # Review #2413: the T1.2 variants must also pass the connector's
+            # prefix probe (``_sample_column_prefixes``) — LIMIT-only, same
+            # SUBSTRING strategy as vanilla PostgreSQL, flavor-labelled for
+            # the audit trail.
+            return _plan_prefix_postgres_variant(
+                safe_col, safe_schema, safe_table, schema, lim, prefix_bytes, d
             )
         raise ValueError(f"prefix probe not supported for dialect {d!r}")
 
