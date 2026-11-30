@@ -391,3 +391,59 @@ def test_a2410_t1_5_review_2416_injected_lens_is_call_scoped():
         "injected by a previous call — the module-level mutation leaks "
         "between concurrent scans."
     )
+
+
+# ----------------------------------------------------------------------------
+# A2410-T1.5-REVIEW-2416-LOW (Hermes findings) —
+# (a) the broad ``except Exception`` around the catalog read swallowed
+#     programming errors: a broken connection must PROPAGATE (only genuine
+#     database errors keep the fail-soft contract);
+# (b) ``text_columns[0]`` was an undocumented arbitrary pick — the heuristic is
+#     now documented (first sibling by catalog order) and an optional
+#     ``preferred_text_column`` lets the caller pin the scan target.
+# ----------------------------------------------------------------------------
+
+
+def test_a2410_t1_5_review_2416_programming_errors_propagate():
+    """Review #2416: an ``AttributeError`` from the connection propagates."""
+    detector = _import_detector()
+
+    class _BrokenConn:
+        def execute(self, stmt, params=None):
+            raise AttributeError("broken connection — programming error")
+
+    with pytest.raises(AttributeError):
+        detector.detect_rag_tables(_BrokenConn())
+
+
+def test_a2410_t1_5_review_2416_preferred_text_column_is_honoured():
+    """Review #2416: ``preferred_text_column`` pins the scan target."""
+    detector = _import_detector()
+
+    conn = _columns(
+        [
+            ("public", "documents", "embedding", "vector"),
+            ("public", "documents", "content", "text"),
+            ("public", "documents", "raw", "bytea"),
+        ]
+    )
+    rag_tables = detector.detect_rag_tables(conn, preferred_text_column="raw")
+    documents = next(
+        (
+            t
+            for t in rag_tables
+            if (t.get("table") if isinstance(t, dict) else getattr(t, "table", None))
+            == "documents"
+        ),
+        None,
+    )
+    assert documents is not None
+    text_col = (
+        documents.get("text_column")
+        if isinstance(documents, dict)
+        else getattr(documents, "text_column", None)
+    )
+    assert text_col == "raw", (
+        f"T1.5 review #2416: preferred_text_column='raw' must win over the "
+        f"catalog-order pick; got {text_col!r}."
+    )

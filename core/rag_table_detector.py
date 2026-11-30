@@ -28,6 +28,7 @@ from __future__ import annotations
 from typing import Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from core import postgres_exposure_lens as _default_lens
 
@@ -53,7 +54,10 @@ _lens: Any = _default_lens
 
 
 def detect_rag_tables(
-    connection: Any, *, exposure_lens: Any = None
+    connection: Any,
+    *,
+    exposure_lens: Any = None,
+    preferred_text_column: str | None = None,
 ) -> list[dict[str, Any]]:
     """Return the RAG tables visible through *connection* (metadata only).
 
@@ -93,11 +97,20 @@ def detect_rag_tables(
     for (schema, table), entry in candidates.items():
         if entry["vector_column"] is None or not entry["text_columns"]:
             continue  # heuristic requires BOTH the vector and the text sibling
+        # Scan-target pick (review #2416): the first text sibling in catalog
+        # order by default; ``preferred_text_column`` pins it when the caller
+        # knows which column holds the content.
+        text_columns = entry["text_columns"]
+        text_column = (
+            preferred_text_column
+            if preferred_text_column and preferred_text_column in text_columns
+            else text_columns[0]
+        )
         row_out = {
             "schema": schema,
             "table": table,
             "vector_column": entry["vector_column"],
-            "text_column": entry["text_columns"][0],
+            "text_column": text_column,
         }
         _attach_isolation_markers(connection, row_out, lens)
         rag_tables.append(row_out)
@@ -107,12 +120,14 @@ def detect_rag_tables(
 def _fetch_columns(connection: Any) -> list[Any]:
     """Fail-soft catalog read, capped at ``MAX_CATALOG_ROWS`` (review #2416).
 
-    An error means "no candidates", never a broken scan; a catalog larger
-    than the cap is truncated, never fully buffered.
+    Only genuine database errors keep the fail-soft contract
+    (``SQLAlchemyError`` — includes ``DBAPIError``); programming errors
+    (e.g. a broken connection raising ``AttributeError``) propagate, per
+    review #2416.
     """
     try:
         rows = connection.execute(_COLUMNS_QUERY).fetchall()
-    except Exception:  # noqa: BLE001 - catalog availability varies per variant
+    except SQLAlchemyError:
         return []
     return rows[:MAX_CATALOG_ROWS]
 
