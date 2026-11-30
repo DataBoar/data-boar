@@ -191,7 +191,10 @@ def archive_temp_suffix(filename: str, ext: str, allowed: set[str]) -> str:
     ``Path.suffix`` alone yields ``.gz``/``.bz2`` for ``x.tar.gz``/``x.tar.bz2``, so
     the archive reader saw a single compressed stream instead of a tar archive.
     """
-    raise NotImplementedError("D2238-6 pending: share temp suffix helper")
+    suffixes = [s.lower() for s in Path(filename).suffixes]
+    if len(suffixes) >= 2 and "".join(suffixes[-2:]) in allowed:
+        return "".join(suffixes[-2:])
+    return ext
 
 
 def _extension_archive_label(path: Path, allowed: set[str]) -> str | None:

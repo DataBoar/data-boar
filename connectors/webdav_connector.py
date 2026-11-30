@@ -11,9 +11,11 @@ from typing import Any
 
 from core.connector_registry import register
 from core.archives import (
+    archive_temp_suffix,
     default_compressed_extensions,
     is_supported_archive,
     normalize_compressed_extensions,
+    path_has_compressed_extension,
 )
 
 from connectors.filesystem_connector import (
@@ -231,11 +233,17 @@ class WebDAVConnector:
             name = rel_path.split("/")[-1] if "/" in rel_path else rel_path
             ext = Path(name).suffix.lower()
             if ext not in self.extensions and not (
-                self.scan_compressed and ext in self.compressed_extensions
+                self.scan_compressed
+                and path_has_compressed_extension(
+                    Path(name), self.compressed_extensions
+                )
             ):
                 continue
             remote = rel_path if not list_path else f"{list_path}/{rel_path}"
-            with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
+            with tempfile.NamedTemporaryFile(
+                suffix=archive_temp_suffix(name, ext, self.compressed_extensions),
+                delete=False,
+            ) as tmp:
                 temp_path = tmp.name
             try:
                 client.download(remote, temp_path)
@@ -251,7 +259,9 @@ class WebDAVConnector:
             try:
                 if (
                     self.scan_compressed
-                    and ext in self.compressed_extensions
+                    and path_has_compressed_extension(
+                        Path(name), self.compressed_extensions
+                    )
                     and is_supported_archive(
                         Path(temp_path), exts=self.compressed_extensions
                     )
