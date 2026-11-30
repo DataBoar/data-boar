@@ -37,7 +37,13 @@ def _driver_implies_sql_server(driver: str) -> bool:
 
 def _driver_implies_postgresql(driver: str) -> bool:
     d = (driver or "").lower()
-    return "postgres" in d or "psycopg" in d or "+pg" in d
+    return (
+        "postgres" in d
+        or "psycopg" in d
+        or "+pg" in d
+        or "redshift" in d
+        or "citus" in d
+    )
 
 
 def _database_targets_drivers(config: dict[str, Any]) -> list[tuple[str, str]]:
