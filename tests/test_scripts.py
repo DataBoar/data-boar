@@ -1170,6 +1170,45 @@ def test_check_all_twins_run_shellcheck_severity_error():
         assert "ABORTED by shellcheck" in text
 
 
+def test_check_all_rust_build_fetches_locked_crates_before_offline():
+    """#2417: cargo fetch --locked must run before CARGO_NET_OFFLINE to ensure crates are cached.
+
+    This guard ensures that on a cold cargo cache, the offline build doesn't fail because
+    portable-atomic and other dependencies (only needed for cfg(not(target_has_atomic = "64")))
+    are not pre-fetched. The fetch is pinned to the locked manifest and fails fast with
+    || exit 1 if the fetch itself fails.
+    """
+    root = _project_root()
+    sh = (root / "scripts" / "check-all.sh").read_text(encoding="utf-8")
+
+    # Find the Rust Build subshell section
+    rust_build_start = sh.find(
+        'echo "Running Rust build (maturin develop --release into venv)..."'
+    )
+    assert rust_build_start > 0, "Rust build section not found in check-all.sh"
+
+    # Find the CARGO_NET_OFFLINE export within the script
+    cargo_offline_idx = sh.find("export CARGO_NET_OFFLINE=true", rust_build_start)
+    assert cargo_offline_idx > 0, (
+        "export CARGO_NET_OFFLINE=true not found in Rust build section"
+    )
+
+    # Find cargo fetch --locked within the script (should be BEFORE CARGO_NET_OFFLINE)
+    cargo_fetch_idx = sh.find("cargo fetch --locked", rust_build_start)
+    assert cargo_fetch_idx > 0, "cargo fetch --locked not found in Rust build section"
+
+    # The fetch must come before the offline export
+    assert cargo_fetch_idx < cargo_offline_idx, (
+        "#2417: cargo fetch --locked must appear BEFORE export CARGO_NET_OFFLINE=true "
+        "in the Rust build subshell to prevent cold-cache failures"
+    )
+
+    # The fetch must include || exit 1 for fail-fast on fetch failure
+    assert "|| exit 1" in sh[cargo_fetch_idx:cargo_offline_idx], (
+        "#2417: cargo fetch --locked should include || exit 1 for fail-fast on fetch failure"
+    )
+
+
 def test_paired_dev_gate_shell_scripts_bash_syntax():
     """Paired Linux/macOS gate scripts (check-all, lint-only, quick-test, pre-commit-and-tests)."""
     if sys.platform == "win32":
