@@ -37,8 +37,15 @@ _VECTOR_UDT = "vector"
 
 _COLUMNS_QUERY = text(
     "SELECT table_schema, table_name, column_name, udt_name "
-    "FROM information_schema.columns"
+    "FROM information_schema.columns "
+    "LIMIT 10000"
 )
+
+# Hard cap for the catalog read (review #2416): a hostile
+# ``information_schema.columns`` must not be an OOM vector. The LIMIT above
+# and the slice below both use this bound (the slice also covers backends
+# that ignore the LIMIT).
+MAX_CATALOG_ROWS = 10_000
 
 # Exposure-lens dependency (T1.3). Injectable for tests; the default is the
 # canonical lens module, so the isolation check cannot drift from it.
@@ -93,11 +100,16 @@ def detect_rag_tables(
 
 
 def _fetch_columns(connection: Any) -> list[Any]:
-    """Fail-soft catalog read: an error means "no candidates", never a break."""
+    """Fail-soft catalog read, capped at ``MAX_CATALOG_ROWS`` (review #2416).
+
+    An error means "no candidates", never a broken scan; a catalog larger
+    than the cap is truncated, never fully buffered.
+    """
     try:
-        return connection.execute(_COLUMNS_QUERY).fetchall()
+        rows = connection.execute(_COLUMNS_QUERY).fetchall()
     except Exception:  # noqa: BLE001 - catalog availability varies per variant
         return []
+    return rows[:MAX_CATALOG_ROWS]
 
 
 def _attach_isolation_markers(connection: Any, row_out: dict[str, Any]) -> None:

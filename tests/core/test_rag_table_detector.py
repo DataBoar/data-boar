@@ -320,3 +320,30 @@ def test_a2410_t1_5_detector_accepts_injected_exposure_lens_dependency():
         "test cannot inject a stub lens, which means the production code "
         "can drift away from T1.3 silently."
     )
+
+
+# ----------------------------------------------------------------------------
+# A2410-T1.5-REVIEW-2416-HIGH (Hermes finding: unbounded catalog read) —
+# ``_fetch_columns`` used ``fetchall()`` with no LIMIT/cap on
+# ``information_schema.columns``: a hostile catalog is an OOM vector. The
+# detector must process at most MAX_CATALOG_ROWS (query LIMIT + hard slice).
+# ----------------------------------------------------------------------------
+
+
+def test_a2410_t1_5_review_2416_catalog_read_is_capped():
+    """Review #2416: 15000 catalog rows never yield more than the cap."""
+    detector = _import_detector()
+
+    rows: list[tuple] = []
+    for i in range(7500):
+        rows.append(("public", f"t{i}", "embedding", "vector"))
+        rows.append(("public", f"t{i}", "content", "text"))
+    rag_tables = detector.detect_rag_tables(_columns(rows))
+
+    max_rows = getattr(detector, "MAX_CATALOG_ROWS", None)
+    assert max_rows, "T1.5 review #2416: detector must expose MAX_CATALOG_ROWS."
+    assert len(rag_tables) == max_rows // 2, (
+        f"T1.5 review #2416: with {len(rows)} catalog rows the detector "
+        f"processed more than the {max_rows}-row cap (got {len(rag_tables)} "
+        "RAG tables); _fetch_columns must LIMIT the catalog read."
+    )
