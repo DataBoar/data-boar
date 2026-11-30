@@ -8,7 +8,9 @@ for ``redshift`` and ``citus`` whose only safe strategy is ``LIMIT``-only (no
 ``TABLESAMPLE``), and a **fallback to None** for the estimator of Redshift rows
 in ``connectors/sql_table_row_estimate.py``.
 
-What this acceptance suite checks (oracle per case, run before the dev lands T1.2):
+What this acceptance suite checks (oracle per case; the suite ships GREEN since
+T1.2 landed — the original ``xfail(strict=True)`` pending marks were removed by
+the dev when the branches shipped, per the #2400 contract):
 
 - **A2410-T1.2-REDSHIFT-LIMIT-ONLY** — when the dialect is ``redshift`` the
   sampling plan never contains ``TABLESAMPLE`` regardless of the
@@ -25,22 +27,26 @@ What this acceptance suite checks (oracle per case, run before the dev lands T1.
 - **A2410-T1.2-REDSHIFT-CONSTANT** — the module exposes the constant
   ``REDSHIFT_NO_PG_CLASS_RELTUPLES`` (plan §4-T1.2 *Saídas*) so other code can
   detect the fallback without re-discovering it by string match.
-- **A2410-T1.2-DRIVER-IMPLIES** — ``core/scan_audit_log.py`` still classifies a
+- **A2410-T1.2-DRIVER-IMPLIES** — ``core/scan_audit_log.py`` classifies a
   Redshift / Citus DSN as Postgres-family via the substring check (plan §T1.2
   bullet "Atualizar ``_driver_implies_postgresql`` (se houver impacto)").
+- **A2410-T1.2-PREFIX-PROBE** (review #2413, Hermes finding 1) — the connector
+  prefix probe (``build_column_prefix_sample``) also serves ``redshift`` and
+  ``citus`` with the LIMIT-only SUBSTRING strategy and per-variant audit
+  labels; before the review fix it raised ``ValueError`` for both dialects.
 
 How it talks to the system: only through ``SamplingManager.build_column_sample``
-and ``estimate_table_rows`` with a SQLAlchemy SQLite loopback stand-in for the
-estimator failure case (no real Postgres needed; the function under test for
-the fallback is the dispatch itself). The pure-Python branch for the LIMIT
-strategy is dialect-string-dispatched, so a fake dialect name is the oracle.
+/ ``build_column_prefix_sample`` and ``estimate_table_rows`` with a SQLAlchemy
+SQLite loopback stand-in for the estimator failure case (no real Postgres
+needed; the function under test for the fallback is the dispatch itself). The
+pure-Python branch for the LIMIT strategy is dialect-string-dispatched, so a
+fake dialect name is the oracle.
 
-Pending marker: cases are ``xfail(strict=True, raises=AssertionError)``. Today
-the redshift / citus branches do not exist — ``build_column_sample("redshift",
-...)`` falls into ``_plan_default_column_sample`` which still emits the ANSI
-``LIMIT`` form, so the case for T1.2 currently has the right *shape* but the
-WRONG *status* (no status because the branch is silent). The dev must add the
-branch and remove the mark.
+History: the cases were born as ``xfail(strict=True, raises=AssertionError)``
+while the redshift/citus branches were missing (the dispatch fell into
+``_plan_default_column_sample`` — the right *shape*, the wrong *status*). T1.2
+shipped the branches, the dev removed each mark, and the suite is now a live
+guard: a regression in any branch turns the matching case red again.
 """
 
 from __future__ import annotations
