@@ -316,3 +316,4 @@ Canonical prose stays in the linked files. This hub does not move or merge them 
 - Master one-liners: [`DOCS_AND_HUBS_INDEX.md`](../ops/DOCS_AND_HUBS_INDEX.md)
 
 Regenerate: `uv run python scripts/build_ops_hub.py --write`.
+- [Post-Merge Sync Ritual](docs/ops/POST_MERGE_SYNC_RITUAL.md) — Sincronização obrigatória após cada merge de PR no main.
