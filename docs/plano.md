@@ -58,7 +58,7 @@ Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de s
 | 9 | Empacotamento | #2189, #2156 | Não iniciada | dev |
 | 10 | Corrigir contagem de skips do CI: remover 30 casos vacuos e separar os 7 `xfail` pendentes do teto — destrava testes TDD antes do código (#2400) | [5.2] #2401 | PR #2402 mesclada; issue #2401 ainda aberta | dev externo (opencode) |
 
-Trilha T1 PostgreSQL (#2410) entregue em 30/nov: PRs #2411 e #2413 a #2416.
+Trilha T1 PostgreSQL (#2410): PRs #2411 e #2413 a #2416 mescladas em 30/nov, mas o épico **não está concluído**: a lente de exposição, o detector RAG e o inventário de Storage ainda não são chamados pela varredura (fora deles mesmos, só os testes e, no caso da lente, o detector RAG os importam).
 
 **Depois do v1.8.1:** autenticação do Azure (#2369, #2368), logo depois de a demo ir para a VPS (estado não conferido [H]); arquitetura #2366, #2367, #2365; #2371; PostgreSQL e pgvector (#1731, #1732, #1734) e #2297.
 
