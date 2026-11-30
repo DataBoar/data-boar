@@ -29,6 +29,7 @@ failure means "no row / empty page", never a broken scan.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import httpx
@@ -51,6 +52,11 @@ DEFAULT_SUPABASE_STORAGE_BASE_URL = "https://placeholder.supabase.co/storage/v1"
 _REST_LIST_PAGE_SIZE = 100
 _HTTP_TIMEOUT_SECONDS = 30.0
 _OBJECTS_METADATA_SAMPLE_LIMIT = 1000
+# Byte caps (review #2415): both REST paths stream with an explicit limit and
+# abort BEFORE buffering past it — an unbounded ``response.json()`` /
+# ``response.content`` was an OOM vector on hostile responses.
+_MAX_LIST_RESPONSE_BYTES = 10 * 1024 * 1024
+_DEFAULT_MAX_OBJECT_BYTES = 100 * 1024 * 1024
 
 
 def _fetch_all(connection: Any, query: Any) -> list[Any]:
@@ -113,6 +119,25 @@ def _bearer_headers(bearer_token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {bearer_token}"}
 
 
+def _read_capped(response: httpx.Response, cap: int, what: str) -> bytes:
+    """Stream-read *response* with an explicit byte cap (review #2415).
+
+    Raises ``ValueError`` as soon as the running total passes *cap* — never
+    buffering the whole payload first.
+    """
+    chunks: list[bytes] = []
+    total = 0
+    for chunk in response.iter_bytes():
+        total += len(chunk)
+        if total > cap:
+            raise ValueError(
+                f"Supabase Storage {what} exceeded the {cap}-byte cap; "
+                "aborting before buffering the full response."
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def list_bucket_objects(
     *,
     bucket: str,
@@ -121,12 +146,14 @@ def list_bucket_objects(
     base_url: str = DEFAULT_SUPABASE_STORAGE_BASE_URL,
     limit: int = _REST_LIST_PAGE_SIZE,
     max_objects: int = 10_000,
+    max_response_bytes: int = _MAX_LIST_RESPONSE_BYTES,
 ) -> list[dict[str, Any]]:
     """Paginate ``POST /storage/v1/object/list/{bucket}`` via the REST fallback.
 
     Each request carries ``limit`` and ``offset`` in the JSON body (plan
     §T1.4 *Tentativa 2*); the loop stops on a short page or at
-    ``max_objects``. Never touches SQL.
+    ``max_objects``. Every response is stream-read with the
+    ``max_response_bytes`` cap (review #2415). Never touches SQL.
     """
     _require_supabase_host(base_url)
     url = f"{base_url.rstrip('/')}/object/list/{bucket}"
@@ -136,13 +163,16 @@ def list_bucket_objects(
         transport=http_transport, timeout=_HTTP_TIMEOUT_SECONDS
     ) as client:
         while len(collected) < max_objects:
-            response = client.post(
+            with client.stream(
+                "POST",
                 url,
                 json={"limit": limit, "offset": offset},
                 headers=_bearer_headers(bearer_token),
-            )
-            response.raise_for_status()
-            page = response.json()
+            ) as response:
+                response.raise_for_status()
+                page = json.loads(
+                    _read_capped(response, max_response_bytes, "list response")
+                )
             if not isinstance(page, list):
                 break
             collected.extend(page)
@@ -160,12 +190,15 @@ def collect_object_content(
     http_transport: httpx.BaseTransport | None,
     bearer_token: str,
     base_url: str = DEFAULT_SUPABASE_STORAGE_BASE_URL,
+    max_object_bytes: int = _DEFAULT_MAX_OBJECT_BYTES,
 ) -> bytes:
     """Fetch one object's content via ``GET /storage/v1/object/{bucket}/{path}``.
 
     Content comes from the Storage API only — the ``connection`` parameter is
     accepted for signature symmetry with the inventory helpers and is **never
-    used**: this collector must never read ``storage.objects`` bodies.
+    used**: this collector must never read ``storage.objects`` bodies. The
+    body is stream-read and aborts BEFORE buffering past ``max_object_bytes``
+    (review #2415).
     """
     _ = connection  # noqa: BLE001 - never read content from SQL (plan §T1.4)
     _require_supabase_host(base_url)
@@ -175,6 +208,8 @@ def collect_object_content(
     with httpx.Client(
         transport=http_transport, timeout=_HTTP_TIMEOUT_SECONDS
     ) as client:
-        response = client.get(url, headers=_bearer_headers(bearer_token))
-        response.raise_for_status()
-        return response.content
+        with client.stream(
+            "GET", url, headers=_bearer_headers(bearer_token)
+        ) as response:
+            response.raise_for_status()
+            return _read_capped(response, max_object_bytes, "object body")

@@ -219,14 +219,12 @@ def test_a2410_t1_4_inventory_returns_metadata_without_object_bodies():
     assert by_bucket["private"]["public"] is False
     assert by_bucket["private"]["object_count"] == 1
 
-    # Critical: no body / no ``body`` column / no content read.
+    # Critical: metadata-only queries — the ``body`` column must never appear
+    # (review #2415 LOW: "SELECT body FROM storage.objects" would have passed
+    # the old decode/::bytea assertions).
     for q in conn.calls:
-        lower = q.lower()
-        assert "decode" not in lower, (
-            f"T1.4: inventory query must never decode a body: {q!r}."
-        )
-        assert "::bytea" not in lower, (
-            f"T1.4: inventory query must never cast body to bytea: {q!r}."
+        assert "body" not in q.lower(), (
+            f"T1.4: inventory query must never touch the body column: {q!r}."
         )
 
 
@@ -459,3 +457,50 @@ def test_a2410_t1_4_review_2415_host_allowlist_rejects_attacker_domain():
         bearer_token="synthetic-bearer-token-for-tests-only",
         base_url="https://supabase.co/storage/v1",
     )
+
+
+# ----------------------------------------------------------------------------
+# A2410-T1.4-REVIEW-2415-MEDIUM (Hermes findings: unbounded reads) —
+# ``response.json()`` / ``response.content`` loaded the WHOLE payload with no
+# byte cap (OOM vector), and the object collector buffered any object size.
+# Both paths must stream with an explicit cap and abort BEFORE buffering past
+# the limit.
+# ----------------------------------------------------------------------------
+
+
+def test_a2410_t1_4_review_2415_object_bytes_cap_aborts_before_buffering():
+    """Review #2415 (MEDIUM 2): an object larger than max_object_bytes raises."""
+    postgres_storage_inventory = _import_inventory()
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"x" * 64)
+
+    with pytest.raises(ValueError):
+        postgres_storage_inventory.collect_object_content(
+            None,
+            bucket="docs",
+            path="big.bin",
+            http_transport=httpx.MockTransport(handler),
+            bearer_token="synthetic-bearer-token-for-tests-only",
+            base_url="https://abcdefgh.supabase.co/storage/v1",
+            max_object_bytes=16,
+        )
+
+
+def test_a2410_t1_4_review_2415_list_response_cap_stops_reading():
+    """Review #2415 (MEDIUM 1): the listing response obeys a byte cap."""
+    postgres_storage_inventory = _import_inventory()
+
+    big_names = [{"name": f"file-{i}.txt"} for i in range(20)]
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=big_names)
+
+    with pytest.raises(ValueError):
+        postgres_storage_inventory.list_bucket_objects(
+            bucket="docs",
+            http_transport=httpx.MockTransport(handler),
+            bearer_token="synthetic-bearer-token-for-tests-only",
+            base_url="https://abcdefgh.supabase.co/storage/v1",
+            max_response_bytes=16,
+        )
