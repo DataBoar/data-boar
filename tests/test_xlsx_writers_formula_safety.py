@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pandas as pd
@@ -15,13 +16,21 @@ _DANGEROUS_FORMULA_PREFIXES = ("=", "+", "-", "@")
 
 def _discover_xlsx_writer_sources() -> set[str]:
     """Return repo source files that call DataFrame.to_excel."""
+    result = subprocess.run(
+        ["git", "ls-files", "-z", "--", "*.py"],
+        capture_output=True,
+        cwd=REPO_ROOT,
+        check=True,
+        text=True,
+    )
     found: set[str] = set()
-    for path in REPO_ROOT.rglob("*.py"):
-        rel = path.relative_to(REPO_ROOT)
-        if rel.parts and rel.parts[0] in {"tests", ".venv", ".git", ".claude"}:
+    for rel in result.stdout.rstrip("\0").split("\0"):
+        if not rel:
             continue
-        if b"to_excel(" in path.read_bytes():
-            found.add(rel.as_posix())
+        if Path(rel).parts[0] == "tests":  # tracked, but out of this inventory
+            continue
+        if b"to_excel(" in (REPO_ROOT / rel).read_bytes():
+            found.add(rel)
     return found
 
 

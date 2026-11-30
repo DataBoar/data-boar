@@ -71,7 +71,6 @@ def pending(case: str) -> pytest.MarkDecorator:
     )
 
 
-@pending("A2238-2a")
 def test_A2238_2a_planta_nao_rastreada_com_to_excel_fica_fora_do_inventario():
     """A2238-2a (plants, D2238-11/D2238-12): untracked source is not inventory."""
     from tests.test_xlsx_writers_formula_safety import (
