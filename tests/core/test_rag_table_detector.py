@@ -1,0 +1,322 @@
+"""Black-box acceptance tests for the RAG/pgvector table detector (T1.5, epic #2410).
+
+Source: ``docs/plans/PLAN_POSTGRES_FAMILY_COMPAT.md`` §4 (T1.5) and issue #1734.
+The detector follows the plan §T1.5 heuristic:
+
+* A table is a **RAG table** when ``information_schema.columns`` has a column
+  with ``udt_name = 'vector'`` **and** an additional text/varchar/bytea column
+  on the same table (the "embedding + content" pattern).
+* The text/chunk column is scanned via ``scanner.scan_column`` — **no** change
+  to detection logic, no scanning of the ``vector`` column itself.
+* The isolation check **reuses** ``core/postgres_exposure_lens.py`` from T1.3
+  for the RLS / permissive-policy signal.
+
+What this acceptance suite checks (oracle per case, run before the dev lands T1.5):
+
+- **A2410-T1.5-DETECTOR-MODULE-EXISTS** — ``core/rag_table_detector.py`` exists
+  and exposes ``detect_rag_tables(connection) -> list[dict]`` (or any public
+  symbol with that shape; the QA oracle imports the module).
+- **A2410-T1.5-POSITIVE-CASE** — given a fake schema where ``documents`` has
+  columns ``embedding vector(1536)`` and ``content text``, the detector flags
+  it as a RAG table.
+- **A2410-T1.5-NEGATIVE-CASE** — a table with only ``vector`` columns and no
+  text/varchar/bytea column is **not** flagged (e.g. an embeddings-only
+  lookup table).
+- **A2410-T1.5-NO-VECTOR-COLUMN** — a table with text/varchar but **no**
+  ``vector`` column is not flagged (the heuristic requires both, per plan §T1.5).
+- **A2410-T1.5-TEXT-COLUMN-IS-SCAN-TARGET** — when the detector returns a RAG
+  table, it also identifies the **text column** (the one that goes to
+  ``scan_column``). The detector never returns the ``vector`` column as the
+  scan target.
+- **A2410-T1.5-REUSES-LENS** — the RAG detector calls the T1.3 lens for the
+  isolation check (plan §T1.5 *Checagem de isolamento*: "**reusa**
+  core/postgres_exposure_lens.py de T1.3"). The QA oracle checks that the
+  detector's public surface takes the lens as a dependency (constructor
+  injection or default import) so it cannot drift away from T1.3.
+
+How it talks to the system: a fake SQLAlchemy connection answering the
+``information_schema.columns`` query deterministically. No real Postgres. The
+isolation lens is **injected** by the QA test (so we never depend on the
+T1.3 module being shipped — T1.5 is independent in the test path even though
+the production code reuses T1.3).
+
+Pending marker: ``xfail(strict=True, raises=AssertionError)``. Today the
+module does not exist — once the dev ships it, each mark is removed. A
+passing marked test is ``XPASS(strict)`` and fails the run, exactly the
+#2400 contract.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+
+def pending(case: str) -> pytest.MarkDecorator:
+    return pytest.mark.xfail(
+        strict=True,
+        raises=AssertionError,
+        reason=f"2410 T1.5 pending: {case} (rag_table_detector not shipped yet)",
+    )
+
+
+def _import_detector():
+    """Import the detector or raise AssertionError (xfail match).
+
+    Today the module does not exist; the import raises ``ModuleNotFoundError``
+    which is NOT an ``AssertionError`` — pytest would surface the test as a
+    real failure rather than a clean xfail. The wrap turns the missing-module
+    state into the same AssertionError the other cases raise, matching the
+    #2400 contract.
+    """
+    try:
+        import core.rag_table_detector as detector
+
+        return detector
+    except ModuleNotFoundError as exc:
+        raise AssertionError(
+            f"T1.5: core/rag_table_detector.py is missing ({exc!s}); plan "
+            "§4-T1.5 *Saídas* requires this module."
+        ) from exc
+
+
+class _FakeResult:
+    def __init__(self, rows: list[tuple]) -> None:
+        self._rows = rows
+
+    def fetchall(self):
+        return self._rows
+
+
+class _FakeConn:
+    """Routes a single ``information_schema.columns`` SELECT to a row set."""
+
+    def __init__(self, columns_rows: list[tuple]) -> None:
+        self._rows = columns_rows
+        self.calls: list[str] = []
+
+    def execute(self, stmt: Any, params: dict | None = None) -> _FakeResult:
+        sql = str(stmt).lower()
+        self.calls.append(sql)
+        if "information_schema.columns" in sql:
+            return _FakeResult(self._rows)
+        return _FakeResult([])
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+def _columns(rows: list[tuple]) -> _FakeConn:
+    """Convenience: a connection that answers only the columns query."""
+    return _FakeConn(rows)
+
+
+# ----------------------------------------------------------------------------
+# A2410-T1.5-DETECTOR-MODULE-EXISTS — the module is importable and exports
+# the public detector function.
+# ----------------------------------------------------------------------------
+
+
+def test_a2410_t1_5_rag_table_detector_module_imports():
+    detector = _import_detector()
+
+    public_callables = [
+        name
+        for name in dir(detector)
+        if not name.startswith("_")
+        and callable(getattr(detector, name, None))
+        and name not in {"annotations"}
+    ]
+    assert public_callables, (
+        "T1.5: core/rag_table_detector.py must export at least one public "
+        "callable (the detector)."
+    )
+
+
+# ----------------------------------------------------------------------------
+# A2410-T1.5-POSITIVE-CASE — embedding + content on the same table → flag.
+# ----------------------------------------------------------------------------
+
+
+def test_a2410_t1_5_table_with_vector_and_text_column_is_flagged_as_rag():
+    detector = _import_detector()
+
+    conn = _columns(
+        [
+            # schema, table, column, udt_name
+            ("public", "documents", "embedding", "vector"),
+            ("public", "documents", "content", "text"),
+            ("public", "documents", "id", "uuid"),
+        ]
+    )
+    rag_tables = detector.detect_rag_tables(conn)
+    names = [
+        t.get("table") if isinstance(t, dict) else getattr(t, "table", None)
+        for t in rag_tables
+    ]
+    assert "documents" in names, (
+        "T1.5: 'documents' (vector + text columns) must be flagged as a RAG "
+        "table; the plan §T1.5 heuristic requires both columns."
+    )
+
+
+# ----------------------------------------------------------------------------
+# A2410-T1.5-NEGATIVE-CASE — vector without text is not a RAG table.
+# ----------------------------------------------------------------------------
+
+
+def test_a2410_t1_5_table_with_only_vector_columns_is_not_rag():
+    detector = _import_detector()
+
+    conn = _columns(
+        [
+            # Embeddings-only lookup table (no text/varchar/bytea).
+            ("public", "embedding_lookup", "id", "uuid"),
+            ("public", "embedding_lookup", "vec", "vector"),
+        ]
+    )
+    rag_tables = detector.detect_rag_tables(conn)
+    names = [
+        t.get("table") if isinstance(t, dict) else getattr(t, "table", None)
+        for t in rag_tables
+    ]
+    assert "embedding_lookup" not in names, (
+        "T1.5: a vector-only table must NOT be flagged as RAG (plan §T1.5: "
+        "the heuristic requires a text/varchar/bytea sibling)."
+    )
+
+
+# ----------------------------------------------------------------------------
+# A2410-T1.5-NO-VECTOR-COLUMN — text-only table is not RAG either.
+# ----------------------------------------------------------------------------
+
+
+def test_a2410_t1_5_table_with_only_text_columns_is_not_rag():
+    detector = _import_detector()
+
+    conn = _columns(
+        [
+            ("public", "articles", "id", "uuid"),
+            ("public", "articles", "body", "text"),
+        ]
+    )
+    rag_tables = detector.detect_rag_tables(conn)
+    names = [
+        t.get("table") if isinstance(t, dict) else getattr(t, "table", None)
+        for t in rag_tables
+    ]
+    assert "articles" not in names, (
+        "T1.5: a table with only text columns must NOT be flagged as RAG "
+        "(plan §T1.5: the heuristic requires the vector column)."
+    )
+
+
+# ----------------------------------------------------------------------------
+# A2410-T1.5-TEXT-COLUMN-IS-SCAN-TARGET — when the detector flags a RAG
+# table, the text column is the one scan_column would scan, not the
+# vector column.
+# ----------------------------------------------------------------------------
+
+
+def test_a2410_t1_5_detected_rag_table_names_its_text_column_for_scan():
+    detector = _import_detector()
+
+    conn = _columns(
+        [
+            ("public", "documents", "embedding", "vector"),
+            ("public", "documents", "content", "text"),
+            ("public", "documents", "raw", "bytea"),
+        ]
+    )
+    rag_tables = detector.detect_rag_tables(conn)
+    documents = next(
+        (
+            t
+            for t in rag_tables
+            if (t.get("table") if isinstance(t, dict) else getattr(t, "table", None))
+            == "documents"
+        ),
+        None,
+    )
+    assert documents is not None, "T1.5: documents missing from RAG detection."
+    text_col = (
+        documents.get("text_column")
+        if isinstance(documents, dict)
+        else getattr(documents, "text_column", None)
+    )
+    assert text_col in {"content", "raw"}, (
+        f"T1.5: detector must name a non-vector column (content/raw) as the "
+        f"scan target; got {text_col!r}. Plan §T1.5 forbids scanning the "
+        "vector column."
+    )
+    assert text_col != "embedding", (
+        "T1.5: detector returned 'embedding' (the vector column) as the "
+        "scan target — plan §T1.5 forbids this."
+    )
+
+
+# ----------------------------------------------------------------------------
+# A2410-T1.5-REUSES-LENS — the detector takes the T1.3 lens as a dependency
+# so the isolation check cannot drift from the canonical exposure logic.
+# ----------------------------------------------------------------------------
+
+
+def test_a2410_t1_5_detector_accepts_injected_exposure_lens_dependency():
+    detector = _import_detector()
+
+    sentinel_lens = object()  # identity check below.
+
+    # The detector must accept the lens as a parameter (or expose a
+    # constructor / module-level setter) so the QA test can inject a stub.
+    injectables = []
+    for name in ("__init__", "detect_rag_tables", "with_lens", "set_lens"):
+        attr = getattr(detector, name, None)
+        if attr is None:
+            continue
+        try:
+            import inspect
+
+            sig = inspect.signature(attr)
+            for pname in sig.parameters:
+                if "lens" in pname.lower():
+                    injectables.append((name, pname))
+        except (TypeError, ValueError):
+            pass
+
+    assert injectables, (
+        "T1.5: detector does not accept an exposure-lens dependency at all; "
+        "plan §T1.5 mandates reuse of core/postgres_exposure_lens.py from T1.3."
+    )
+
+    # Call the detector with the sentinel lens as the dependency and verify
+    # the sentinel was the one used (the dev may store it on the instance
+    # or pass it through). We accept any of: instance attribute
+    # ``self._lens``, ``self.lens``; module attribute ``detector.lens``.
+    method = detector.detect_rag_tables
+    try:
+        # Try to invoke with the lens kwarg; the dev's signature decides
+        # the kwarg name, so we try a few.
+        for _, pname in injectables:
+            try:
+                method(_columns([]), **{pname: sentinel_lens})
+                break
+            except TypeError:
+                continue
+    except Exception:
+        # We only care about the shape, not the result.
+        pass
+
+    found = (
+        getattr(detector, "lens", None) is sentinel_lens
+        or getattr(detector, "_lens", None) is sentinel_lens
+    )
+    assert found, (
+        "T1.5: detector accepted a lens parameter but did not retain the "
+        "dependency (no module-level 'lens' / '_lens' attribute); the QA "
+        "test cannot inject a stub lens, which means the production code "
+        "can drift away from T1.3 silently."
+    )
