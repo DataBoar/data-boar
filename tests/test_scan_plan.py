@@ -33,6 +33,7 @@ def test_estimate_matches_column_plus_two_per_table() -> None:
         n_tables=n_tables, n_columns=n_columns, rtt_ms=rtt_ms
     )
     expected = (n_columns + 2 * n_tables) * (rtt_ms / 1000.0)
+    assert got is not None
     assert got == expected
     assert abs(got - 679.98) < 0.02
 

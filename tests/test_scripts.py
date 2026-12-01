@@ -320,8 +320,6 @@ def test_private_git_sync_lab_hosts_exclude_fragile_sd():
         assert fragile_sd in text.lower()  # documented exclusion
         host_block = text
         if "LabBareMirrorHosts" in text:
-            import re
-
             m = re.search(r"LabBareMirrorHosts\s*=\s*@\([^)]+\)", text, re.DOTALL)
             assert m, "LabBareMirrorHosts array missing in ps1"
             host_block = m.group(0)
