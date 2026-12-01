@@ -69,6 +69,11 @@ Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de s
 | 5.6 | Dívida de lint: demais erros de `pyright` em `tests/` (265) e decisão sobre um gate; precisa de desenho em lotes antes de implementar | #2426 | Não iniciada | a definir |
 | 5.7 | CI: `apt-get update` estoura os 420 s no runner; falta confirmar a causa; PR dedicada de gate, com selo | #2428 | Não iniciada; próxima depois da #2427 | dev externo (opencode) |
 | 5.8 | Transformar as lições de 01/dez em testes, gates ou regras | #2429 | Não iniciada | a definir |
+| 5.9 | Endurecer a regra de merge autônomo e alinhar ADRs antes de instalar o `merge-green --pm` | #2431 | Não iniciada | a definir |
+| T1.6 | Ligar a lente de exposição, o inventário de Storage e o detector RAG à varredura (inclui R1: coluna `id` de `storage.buckets`; R2: `table_privileges`) | #2432 | Desenho na PR do épico T1; testes do QA e implementação a seguir | backend |
+| T1.7 | Fazer o T1.2 (Redshift e Citus) valer na varredura | #2433 | Não iniciada | backend |
+| T1.8 | Varredura principal não amostra a coluna pgvector | #2434 | Não iniciada | backend |
+| T1.9 | CI: serviço PostgreSQL para os testes de lente (arquivo de gate; PR dedicada, por último, com selo) | #2435 | Não iniciada | backend |
 
 ## Trilhas aprovadas (ordem do operador, 30/nov/2026)
 
@@ -179,6 +184,9 @@ Itens P1 abertos [V]:
 |---|---|---|---|
 | P3 | O alvo do OneDrive deve ler o drive inteiro, incluindo a raiz? Hoje o conector recusa a raiz (2 arquivos e o "Cofre Pessoal" ficam de fora). | O operador respondeu primeiro "subpastas bastam, a raiz por encomenda" e depois "completa a raiz também". Suposição: ler a raiz por chave explícita no config, na tarefa 2206.10, sem default; só vira imagem nova quando ele mandar. | Seção 2, limites conhecidos |
 | P9 | Os scripts da demo (`apply_config.py`, `check_reboot.sh`, build, sondas M365) entram no repositório (e onde) ou ficam em `~/.cache/claude-pm`? | Ficam onde estão, até a decisão. O operador já mandou não versionar o `smoke-demo.sh`. | Seção 3 |
+| P12 | Lente PostgreSQL (T1.6): o rótulo `public_readable` engana em Postgres comum, onde RLS desligado é o padrão. | Manter o rótulo e pôr uma nota fixa na aba do relatório. | T1.6 |
+| P13 | A lente PostgreSQL roda sempre que a licença permite, ou só com opt-in no config? | Sempre que a licença permite. | T1.6 |
+| P14 | Na retomada de uma varredura interrompida, as tabelas já concluídas ficam de fora da lente? | Sim, com a marca `partial_resume` visível no relatório. | T1.6 |
 | P11 | Senha escrita no config (#2367, P-1 do desenho): recusar já ou avisar por uma versão antes? | Aviso de depreciação por uma versão, com modo estrito opcional; recusa vira padrão na versão seguinte. | #2367 |
 
 — project-manager
