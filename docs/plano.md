@@ -1,6 +1,6 @@
 # Plano do projeto Data Boar
 
-**Atualizado:** 2026-11-26 (só a fila do v1.8.1). O restante é de 2026-11-18 (base: `origin/main` 87e169fa, após o merge da PR #2271)
+**Atualizado:** 2026-11-30 (indicadores 1.1, 1.3 e 1.4, fila do v1.8.1 e trilhas; base: `origin/main` fa91e027). As seções 2 a 5 e 7 são a foto de 2026-11-18 e **não foram reconferidas**
 **Fontes:** milestones e issues do GitHub (`DataBoar/data-boar`), `docs/plans/PLANS_TODO.md` e `docs/plans/PLAN_M365_GRAPH_CONNECTORS.md`.
 **Papel deste arquivo:** visão de gestão por entregável (milestone). O detalhe de cada plano técnico continua em `docs/plans/PLAN_*.md`, e `PLANS_TODO.md` segue como espelho de execução. Este arquivo não os substitui.
 
@@ -10,8 +10,8 @@ Legenda: [V] verificado (GitHub ou execução) · [H] hipótese ou não verifica
 
 ### 1.1 Projeto inteiro, desde o início
 
-- **Issues:** 757 fechadas de 1.072 (71%); 315 abertas.
-- **Pull requests:** 949 mescladas; 1 aberta (#2257).
+- **Issues (30/nov):** 783 fechadas de 1.173 (66,8%); 390 abertas.
+- **Pull requests (30/nov):** 982 mescladas; 7 abertas.
 - **PLANS_TODO** (painel gerado por script): 189 de 308 linhas concluídas (61%), 119 incompletas, sendo 24 no horizonte H0 e 28 no H1. O painel não foi validado linha a linha: de 6 linhas H0 listadas como pendentes, 5 já estavam fechadas no GitHub (a #756 segue aberta).
 
 ### 1.2 Já entregue (milestones fechados)
@@ -24,42 +24,64 @@ Legenda: [V] verificado (GitHub ou execução) · [H] hipótese ou não verifica
 | v1.8.0 | 222 | 238 |
 | **Total entregue** | **249 (100%)** | 279 |
 
-### 1.3 Fase atual (v1.8.1 a v1.8.5): 31 de 334 issues fechadas (9%)
+### 1.3 Fase atual (v1.8.1 a v1.8.5): 53 de 389 issues fechadas (13,6%), em 30/nov
 
 | Milestone | Fechadas | Abertas | Pronto | Foco |
 |---|---:|---:|---:|---|
-| v1.8.1 | 21 | 19 | 52,5% | Release 1.8.1 e demo na VPS; a imagem 1.8.1 já roda na demo |
-| v1.8.2 | 4 | 113 | 3% | Conector Microsoft 365, empacotamento e segurança de integridade |
-| v1.8.3 | 4 | 37 | 10% | Desempenho do estágio Rust e licenciamento |
-| v1.8.4 | 0 | 58 | 0% | SDK de plugins |
-| v1.8.5 | 2 | 76 | 3% | Observabilidade, portabilidade (wheelhouse) e autoauditoria |
+| v1.8.1 | 42 | 22 | 65,6% | Release 1.8.1 e demo na VPS; a imagem 1.8.1 já roda na demo |
+| v1.8.2 | 5 | 124 | 3,9% | Conector Microsoft 365, empacotamento e segurança de integridade |
+| v1.8.3 | 4 | 37 | 9,8% | Desempenho do estágio Rust e licenciamento |
+| v1.8.4 | 0 | 74 | 0% | SDK de plugins |
+| v1.8.5 | 2 | 79 | 2,5% | Observabilidade, portabilidade (wheelhouse) e autoauditoria |
 
 ### 1.4 Fora de versão
 
-- **Sem milestone:** 467 fechadas, 1 aberta. É a maior parte do que já foi feito sem estar ligado a uma versão do roadmap.
-- **Milestone `backlog`:** 10 fechadas, 11 abertas.
+- **Sem milestone:** 470 fechadas, 32 abertas. É a maior parte do que já foi feito sem estar ligado a uma versão do roadmap.
+- **Milestone `backlog`:** 11 fechadas, 22 abertas.
 
-Conferência: 249 + 31 + 10 + 467 = 757 fechadas; 303 + 11 + 1 = 315 abertas; total 1.072.
+Conferência (30/nov): 249 + 53 + 11 + 470 = 783 fechadas; 336 + 22 + 32 = 390 abertas; total 1.173.
 
-## Fila atual do v1.8.1: recorte tático (28/nov/2026)
+## Fila atual do v1.8.1: recorte tático (30/nov/2026)
 
-Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de situação e sequência dos planos); se divergirem, vale o `PLANS_TODO` e este arquivo se corrige. A ordem abaixo ainda não foi confrontada linha a linha com ele. Estados conferidos no GitHub em 26/nov [V]: 33 issues fechadas e 34 abertas no v1.8.1 (49%; uma das abertas é a de registro, #2224). Os indicadores da seção 1 e as seções 2 a 6 seguem com a foto de 18/nov.
+Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de situação e sequência dos planos); se divergirem, vale o `PLANS_TODO` e este arquivo se corrige. A ordem abaixo ainda não foi confrontada linha a linha com ele. Estados conferidos no GitHub em 30/nov [V]: 42 issues fechadas e 22 abertas no v1.8.1 (65,6%; uma das abertas é a de registro, #2224). Nenhum épico foi concluído com a PR #2421.
 
 | Ordem | Entrega | Issues e PRs | Estado | Quem |
 |---:|---|---|---|---|
-| 1 | Guia de integração (EN e pt-BR, linha 43) ainda diz que Azure Blob e GCS são Pro; são Enterprise. Conferir `docs/desenho/2306.md` e a ADR-0064. Na mesma PR: este plano, `operacao.md`, auditorias, visão e custos | #2306 (Refs) | Revisão pós-merge da #2381: corrigir | opencode; branch, commit e push com o operador |
-| 2 | Paridade do prefiltro: corrigir o estágio Rust sem estreitar o Python; teto de testes pulados sem subir; conferir 5 achados da segunda opinião | PR #2378 (#2186, #2246) | Mesclada em 27/nov [V] | opencode; Hermes revisa |
+| 1 | Guia de integração (EN e pt-BR, linha 43) ainda diz que Azure Blob e GCS são Pro; são Enterprise. Conferir `docs/desenho/2306.md` e a ADR-0064. Na mesma PR: este plano, `operacao.md`, auditorias, visão e custos | #2306 (Refs) | PR #2382 mesclada em 26/nov [V]; o texto do guia não foi reconferido; #2306 aberta | opencode; branch, commit e push com o operador |
+| 2 | Paridade do prefiltro: corrigir o estágio Rust sem estreitar o Python; teto de testes pulados sem subir; conferir 5 achados da segunda opinião | PR #2378 (#2186, #2246) | Mesclada em 27/nov [V]; #2186 segue aberta (repin do benchmark), #2246 fechada | opencode; Hermes revisa |
 | 3 | Correções de segurança (detalhe reservado): CI vermelho e revisão a refazer no SHA certo | PR #2379 (#2239, #2259, #2253) | Mesclada em 28/nov [V] | opencode; Hermes revisa; merge do operador |
 | 4 | Dependências numa PR própria, com selo; Python 3.15 (#2314) vai para o v1.8.2 | PRs #2315 a #2318 | Parcial: #2391 mesclada em 29/nov (Refs #2317, #2318); #2316 aberta | operador autoriza |
-| 5 | Faxina de SMB, testes e CI; o que tocar gate vai em PR separada, com selo | #2238, #2305, #2249, #2267, #2295 | PRs #2408 (código) e #2409 (gate) mescladas em 30/nov | opencode |
+| 5 | Faxina de SMB, testes e CI; o que tocar gate vai em PR separada, com selo | #2238, #2305, #2249, #2267, #2295 | Concluída: PRs #2408 (código) e #2409 (gate) mescladas em 30/nov; as 5 issues fechadas [V] | opencode |
 | 6 | Invariantes do produto (P0); parte depende de decisão do operador | #2364 | Não iniciada | arquiteto, depois dev |
 | 7 | Limite por varredura; depois fechar o épico de object storage | #2313, #2306 | Não entregue | dev |
 | 8 | Conferência de release: changelog, notas e docs contra o intervalo da tag anterior (skill `auditar-release` do PA); o PM chama antes do builder; relatório `READY|NOT READY` na issue da versão, evento `release-auditada` | PA FabioLeitao/projectAgents#167 | Bloqueada: skill ainda não existe (épico do PA, com o pa-pm) | auditor externo (Hermes/opencode), TUI no herdr |
 | 9 | Empacotamento | #2189, #2156 | Não iniciada | dev |
-| 10 | Corrigir contagem de skips do CI: remover 30 casos vacuos e separar os 7 `xfail` pendentes do teto — destrava testes TDD antes do código (#2400) | [5.2] #2401 | PR #2402 mesclada; issue #2401 ainda aberta | dev externo (opencode) |
-| 11 | Gate: o passo Rust Build do `check-all.sh` busca as crates travadas antes de ficar offline (sem isso o pré-voo falha em cache frio) | #2417 | Commitada em 30/nov; falta `check-all`, pré-voo e merge | dev externo (opencode) |
+| 10 | Corrigir contagem de skips do CI: remover 30 casos vacuos e separar os 7 `xfail` pendentes do teto — destrava testes TDD antes do código (#2400) | [5.2] #2401 | PR #2402 mesclada em 30/nov; falta conferir o aceite e fechar a #2401 | dev externo (opencode) |
+| 11 | Gate: o passo Rust Build do `check-all.sh` busca as crates travadas antes de ficar offline (sem isso o pré-voo falha em cache frio) | #2417 | PR #2421 aberta (head 7ff55816): `check-all` e pré-voo verdes; falta CI, segunda opinião, revisão de segurança e merge do operador. A PR leva também o desenho e o plano da #2367 | dev externo (opencode) |
 
-Trilha T1 PostgreSQL (#2410): PRs #2411 e #2413 a #2416 mescladas em 30/nov, mas o épico **não está concluído**: a lente de exposição, o detector RAG e o inventário de Storage ainda não são chamados pela varredura (fora deles mesmos, só os testes e, no caso da lente, o detector RAG os importam).
+### Item à parte (aberto em 30/nov, fora da ordem acima)
+
+| ID | Entrega | Issue | Estado | Quem |
+|---|---|---|---|---|
+| 5.3 | Paridade `.ps1`/`.sh`: levar ao `check-all.ps1` o passo Rust Build (#2186), com `cargo fetch --locked` antes do modo offline; teste em `tests/test_scripts.py` e linha no `PLANS_TODO.md` ligando os dois arquivos. Vale o comentário de correção da issue, não o texto original | #2420 | Não iniciada; PR própria, depois da #2421 | dev externo (opencode) |
+
+## Trilhas aprovadas (ordem do operador, 30/nov/2026)
+
+Estados conferidos por issues e arquivos no `origin/main` em 30/nov; "não iniciada na trilha" não exclui código anterior a ela.
+
+| Trilha | Conteúdo | Estado [V] |
+|---|---|---|
+| T0 | Fechar o v1.8.1 | Em andamento: 42 fechadas, 22 abertas |
+| T1 | PostgreSQL: compatibilidade | Código mesclado (T1.1 #2411, T1.2 #2413); ligação do T1.2 à varredura não reconferida; épico #2410 aberto |
+| T2 | PostgreSQL: exposição e RAG | **Não entregue.** Código mesclado dentro do épico T1 (T1.3 #2414, T1.4 #2415, T1.5 #2416), mas a lente de exposição, o inventário de Storage e o detector RAG não são chamados pela varredura (só testes e, no caso da lente, o detector RAG os importam). Há ainda 7 defeitos relatados por auditor, não conferidos. Ninguém trabalhando; falta o plano para aprovação |
+| T3 | Contrato de credencial (#2367) | Desenho e plano na PR #2421; implementação não iniciada |
+| T4 | HubSpot (#1730) | Não iniciada na trilha; já existe `connectors/hubspot_connector.py` |
+| T5, T6 | CRM, ondas 1 e 2 (fecha o #2013) | Não iniciada: #2014 a #2017 e #2404 a #2407 abertas; divisão em ondas não definida |
+| T7 | Azure | Leitura de Blob entregue antes da trilha (#2307); autenticação aberta (#2368, #2369) |
+| T8 | Microsoft 365 | Leitor delegado entregue antes da trilha (#2261); #2260, #2262, #2266 e #2272 abertas |
+| T9 a T13 | Pesquisa, bases vetoriais, extras, Google Workspace, ITSM | Não iniciada (ex.: #2298, #1158, #534, #535 abertas); divisão por trilha não detalhada |
+
+A tabela de trilhas dá a T1 e a T2 o escopo que o épico #2410 e o `PLANS_TODO.md` juntaram como T1.1 a T1.5; o `PLANS_TODO.md` ainda marca T1.2 a T1.5 como pendentes e precisa ser corrigido.
 
 **Depois do v1.8.1:** autenticação do Azure (#2369, #2368), logo depois de a demo ir para a VPS (estado não conferido [H]); arquitetura #2366, #2367, #2365; #2371; PostgreSQL e pgvector (#1731, #1732, #1734) e #2297.
 
@@ -116,21 +138,21 @@ Itens P1 abertos [V]:
 
 ## 6. Pendências de decisão do operador [V]
 
-1. **PR #2257** (docs): reassinar o commit 6ea907f2 (`unknown_key`) se quiser mesclar; a linha da INTEGRITY_HUB deve apontar para `core/integrity_anchor.py` e `core/integrity_signed_manifest.py`.
+1. ~~**PR #2257** (docs): reassinar o commit 6ea907f2.~~ Encerrado: a PR foi mesclada (conferido em 30/nov).
 2. **Reboot da VPS** antes ou depois da reunião; hoje o §7 do runbook está pendente.
 3. **App-only (#2262):** decisões O-1 a O-7 e o ADR.
 4. **Raiz do OneDrive (P3, tarefa 2206.10):** o operador pediu para completar a raiz; falta ele confirmar a proposta (chave explícita, fluxo normal, imagem nova só quando ele mandar).
 5. **Entra:** remover `Files.Read.All` do app registrado.
 6. **Docs de governança:** uma PR só, ou junto do épico #2262.
 7. **FAQ do site (3 perguntas):** uma PR depois da demo de 18/nov.
-8. **Issues abertas sem decisão:** #2267 (Galaxy no CI), #2253 (módulo de persistência fora do manifesto de integridade), #2241 (grype da imagem).
+8. **Issue sem decisão:** #2241 (grype da imagem; estado não reconferido). #2267 e #2253 foram fechadas.
 
 ## 7. Riscos e limites
 
 - O fluxo é supervisionado: só o operador mescla e sela; o `main` exige commit assinado e PR.
 - O app-only não tem prova real: depende de um tenant de trabalho [H].
 - O desempenho do pool de arquivos na VPS (1 vCPU) não mostra paralelismo de CPU; ensaiar na máquina de desenvolvimento [V].
-- `core/database.py` está fora do manifesto de integridade (#2253) e não deve ser alegado como coberto [V].
+- `core/database.py` e o manifesto de integridade (#2253, fechada): a cobertura não foi reconferida; não alegar sem conferir [H].
 
 ## 8. Perguntas ao cliente
 
