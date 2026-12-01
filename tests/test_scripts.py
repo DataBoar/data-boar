@@ -1232,14 +1232,17 @@ def test_check_all_rust_build_fetches_locked_crates_before_offline():
         "#2421: helper should return False when || exit 1 is replaced by || true"
     )
 
-    # Mutant 3: fetch line moved BEFORE the subshell (not inside if ! (...))
-    # Remove the fetch line then insert it before the "Running Rust build" echo
+    # Mutant 3: fetch line moved immediately BEFORE the first "if ! (" that follows the
+    # "Running Rust build" echo (but still after the echo). The old echo-bounded slice would
+    # accept this placement. This shows the helper bounds the check to INSIDE the subshell.
     fetch_line = 'cargo fetch --locked --manifest-path "$REPO_ROOT/rust/boar_fast_filter/Cargo.toml" || exit 1'
     mutant3 = sh.replace(fetch_line, "", 1).replace(
-        'echo "Running Rust build', f'{fetch_line}\n    echo "Running Rust build', 1
+        'echo "Running Rust build (maturin develop --release into venv)..." >&2\nif ! (',
+        f'echo "Running Rust build (maturin develop --release into venv)..." >&2\n{fetch_line}\n if ! (',
+        1,
     )
     assert not _check_all_rust_fetch_line_present(mutant3), (
-        "#2421: helper should return False when fetch line is moved before the subshell"
+        "#2421: helper should return False when fetch line is moved before the subshell start"
     )
 
     # Ensure mutants differ from original
