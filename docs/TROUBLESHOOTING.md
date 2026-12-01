@@ -226,6 +226,20 @@ Treat native `pipx` install as unsupported for current builds (EOL repositories 
 
 ---
 
+## Local publish gate (`check-all`): Rust extension build
+
+Contributors on **Linux/macOS** run **`./scripts/check-all.sh`** before push (ADR-0080). After `cargo fmt` / `check` / `test`, the script builds **`boar_fast_filter`** into the uv venv with **`maturin develop --release`** ([#2186](https://github.com/DataBoar/data-boar/issues/2186)). Details and script order: [SCRIPTS_CROSS_PLATFORM_PAIRING.md](ops/SCRIPTS_CROSS_PLATFORM_PAIRING.md).
+
+| Symptom | What it usually means | What to try |
+| -------- | --------------------- | ----------- |
+| **`Rust Build... Failed`** right after **`Running Rust build (maturin develop...)`** with Cargo **offline** / missing crate (e.g. **`portable-atomic`**) | Empty or stale Cargo registry on this machine; **`#2417`** requires **`cargo fetch --locked`** immediately before **`CARGO_NET_OFFLINE=true`** inside the build subshell in **`check-all.sh`**. | Ensure **`rustup`** and **`cargo`** are on `PATH` (`source ~/.cargo/env` if needed). Run once with network: `cargo fetch --locked --manifest-path rust/boar_fast_filter/Cargo.toml`. Re-run **`./scripts/check-all.sh`**. If you patched **`check-all.sh`**, confirm the fetch line is **inside** the maturin subshell (guarded by **`tests/test_scripts.py`**). |
+| **`Rust Guard... Failed (cargo not on PATH`** | Non-interactive shell without login profile ([#1003](https://github.com/DataBoar/data-boar/issues/1003)). | `source ~/.cargo/env`; ensure **`~/.local/bin`** (uv) is on `PATH`. **`check-all.sh`** prepends those paths when present. |
+| Pytest failures mentioning **`BOAR_REQUIRE_RUST`** or missing **`boar_fast_filter`** | The maturin step did not run or did not install into the **same** venv **`uv run pytest`** uses. | From repo root after a green Rust build line: `uv run python -c "import boar_fast_filter"`. Manual fix: `uv run maturin develop --release --manifest-path rust/boar_fast_filter/Cargo.toml` (see [TECH_GUIDE.md](TECH_GUIDE.md) *Rust acceleration module*). |
+
+**Windows:** **`.\scripts\check-all.ps1`** runs the Rust **guard** only (no maturin subshell on **`main`** today). Build the extension with **`.\scripts\build-rust-prefilter.ps1`** or **`uv run maturin develop --release`** when parity tests need the wheel.
+
+---
+
 ## Is Data Boar helpful for your organization?
 
 - **With a trained consultant:** A consultant can install, configure, and tune Data Boar in your network; set credentials and targets; run scans and interpret reports. This is the lowest-risk way to get value when IT/compliance/DPO maturity is still growing.
