@@ -12,15 +12,15 @@ Este arquivo é a fonte do modo do projeto: uma sessão nova do PM lê **este** 
 
 ## Regras vigentes
 
-- **Merge no modo autônomo**: o PM mescla somente com `merge-green data-boar#<n>` (merge-commit; nunca `gh pr merge`, squash ou `--admin`, porque o squash apaga a ordem dos commits que mostra o TDD), e só quando **todas** valem:
+- **Merge no modo autônomo**: o PM mescla somente com `merge-green --pm data-boar#<n>`, o modo de um wrapper do host que recusa quando falta uma condição (merge-commit; nunca `gh pr merge`, squash ou `--admin`, porque o squash apaga a ordem dos commits que mostra o TDD; nunca responder a confirmação do modo manual no lugar do operador). **Enquanto esse modo não estiver instalado, o PM não mescla**: entrega ao operador o comando `merge-green data-boar#<n>`. Com o modo instalado, o PM mescla só quando **todas** valem:
   1. PR do fluxo do time (nunca Dependabot ou PR de outro autor), pronta, com ID no plano e dentro do escopo aprovado;
-  2. no SHA atual: `check-all.sh --enforced` com saída 0, pré-voo verde, CI verde e estado `CLEAN`;
-  3. revisões do fluxo concluídas nesse SHA: revisor-senior sem `corrigir`; cyber-senior rodada; segunda opinião somente leitura quando o patch vem de dev externo;
-  4. todo achado e sugestão com destino (corrigido, tarefa criada ou descartado com motivo); nenhuma asserção, teste ou gate afrouxado;
+  2. no SHA atual: `check-all.sh --enforced` com saída 0, pré-voo verde, estado `CLEAN` e CI verde, isto é, todos os checks do SHA concluídos sem falha, inclusive os marcados como só sinal;
+  3. revisões do fluxo concluídas nesse SHA: revisor-senior com `pode-mesclar` ou `ressalvas`; cyber-senior com `sem-achados`, ou com `achados` e cada um corrigido ou com tarefa criada (`bloqueio` e `inconclusivo` não passam); segunda opinião somente leitura entregue, quando o patch vem de dev externo;
+  4. todo achado e sugestão com destino (corrigido, tarefa criada ou descartado com motivo), e só o operador descarta um achado de segurança; nenhuma asserção, teste ou gate afrouxado;
   5. `Closes` só com prova dos critérios de aceitação.
 - **Sempre o operador mescla**: PR que exige `Gate-Change-Approved-By` ou toca arquivo de gate (inclusive `scripts/check-all*`); `docs/operacao.md`, ADRs e regras de agentes; segurança, autenticação, dados, migração ou licenciamento; release ou tag; tarefa de risco alto; tema novo. No modo supervisionado, todo merge é do operador.
-- **Na dúvida, não mesclar**: revisão `inconclusivo`, achado contestado, condição que não dá para conferir ou três rodadas de correção. O PM avisa em todos os canais (`notify-fanout.sh`, Slack e push) com tipo, URL, uma linha, o que falta e o comando `merge-green data-boar#<n>`. Silêncio não é aprovação; o restante da fila segue.
-- Todo merge feito pelo PM gera o evento `merge` na issue da tarefa, com a base da decisão.
+- **Na dúvida, não mesclar**: revisão `inconclusivo`, `bloqueio` ou ausente, achado contestado, condição que não dá para conferir ou três rodadas de correção. O PM avisa em todos os canais (`notify-fanout.sh`, Slack e push) com tipo, URL, uma linha, o que falta e o comando `merge-green data-boar#<n>`. Silêncio não é aprovação; o restante da fila segue.
+- Todo merge feito pelo PM gera o evento `merge` na issue da tarefa, com a base da decisão, e só depois de confirmado que a PR está `MERGED`.
 - **Push e abertura de PR** seguem a ordem do operador; o PM mostra o escopo antes de empurrar, quando o tema é novo.
 - **Uma PR épica por tema**, com `Closes #N` (uma palavra-chave por linha). `Refs` só quando fechar a issue for de fato impossível, com a linha "Why not Closes". Cada PR reroda o pipeline inteiro: agrupar o trabalho de um tema numa PR só.
 - **Commits assinados (SSH)**, sem `Co-Authored-By` nem trailer de sessão de ferramenta (os hooks do repo recusam). `scripts/check-all.sh` verde, lido pela linha `CHECK_ALL_EXIT`, antes de qualquer push.

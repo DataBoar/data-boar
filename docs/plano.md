@@ -1,6 +1,6 @@
 # Plano do projeto Data Boar
 
-**Atualizado:** 2026-11-30 (indicadores 1.1, 1.3 e 1.4, fila do v1.8.1 e trilhas; base: `origin/main` fa91e027). As seções 2 a 5 e 7 são a foto de 2026-11-18 e **não foram reconferidas**
+**Atualizado:** 2026-12-01 (fila 5.x; indicadores de 2026-11-30: 1.1, 1.3 e 1.4, fila do v1.8.1 e trilhas; base: `origin/main` fa91e027). As seções 2 a 5 e 7 são a foto de 2026-11-18 e **não foram reconferidas**
 **Fontes:** milestones e issues do GitHub (`DataBoar/data-boar`), `docs/plans/PLANS_TODO.md` e `docs/plans/PLAN_M365_GRAPH_CONNECTORS.md`.
 **Papel deste arquivo:** visão de gestão por entregável (milestone). O detalhe de cada plano técnico continua em `docs/plans/PLAN_*.md`, e `PLANS_TODO.md` segue como espelho de execução. Este arquivo não os substitui.
 
@@ -64,9 +64,11 @@ Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de s
 | ID | Entrega | Issue | Estado | Quem |
 |---|---|---|---|---|
 | 5.3 | Paridade `.ps1`/`.sh`: levar ao `check-all.ps1` o passo Rust Build (#2186), com `cargo fetch --locked` antes do modo offline; teste em `tests/test_scripts.py` e linha no `PLANS_TODO.md` ligando os dois arquivos. Vale o comentário de correção da issue, não o texto original | #2420 | Não iniciada; PR própria, depois da #2421 | dev externo (opencode) |
-| 5.4 | Teste instável: `test_measure_tcp_rtt_ms_localhost_is_fast` fecha o socket antes de a thread de aceite configurar o timeout (pré-voo build 18 vermelho) | #2424 | Em correção, na PR de documentos que ele bloqueia | dev externo (opencode) |
-| 5.5 | Dívida de lint: os três erros de `pyright` em `tests/test_scripts.py` e `tests/test_scan_plan.py` | #2425 | Em correção, na mesma PR, em commit próprio | dev externo (opencode) |
+| 5.4 | Teste instável: `test_measure_tcp_rtt_ms_localhost_is_fast` fecha o socket antes de a thread de aceite configurar o timeout (pré-voo build 18 vermelho) | #2424 | Corrigida na PR #2427; fecha no merge | dev externo (opencode) |
+| 5.5 | Dívida de lint: os três erros de `pyright` em `tests/test_scripts.py` e `tests/test_scan_plan.py` | #2425 | Corrigida na PR #2427; fecha no merge | dev externo (opencode) |
 | 5.6 | Dívida de lint: demais erros de `pyright` em `tests/` (265) e decisão sobre um gate; precisa de desenho em lotes antes de implementar | #2426 | Não iniciada | a definir |
+| 5.7 | CI: `apt-get update` estoura os 420 s no runner; falta confirmar a causa; PR dedicada de gate, com selo | #2428 | Não iniciada; próxima depois da #2427 | dev externo (opencode) |
+| 5.8 | Transformar as lições de 01/dez em testes, gates ou regras | #2429 | Não iniciada | a definir |
 
 ## Trilhas aprovadas (ordem do operador, 30/nov/2026)
 
@@ -152,7 +154,7 @@ Itens P1 abertos [V]:
 
 ## 7. Riscos e limites
 
-- O fluxo é supervisionado: só o operador mescla e sela; o `main` exige commit assinado e PR.
+- Quem mescla segue o modo em `docs/operacao.md`; só o operador sela; o `main` exige commit assinado e PR.
 - O app-only não tem prova real: depende de um tenant de trabalho [H].
 - O desempenho do pool de arquivos na VPS (1 vCPU) não mostra paralelismo de CPU; ensaiar na máquina de desenvolvimento [V].
 - `core/database.py` e o manifesto de integridade (#2253, fechada): a cobertura não foi reconferida; não alegar sem conferir [H].

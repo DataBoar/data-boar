@@ -34,12 +34,20 @@ which covers the **human** maintainer x contributor axis.
   Illustrative roster: **C** Claude Code, **A** claude.ai, **B** Sonnet/lab, **G** Gemini/NotebookLM;
   **O** OpenAI slot is still a gap for full triangulation.
 
+## Exception: projectAgents flow roles (operator order)
+
+- The operator grants write access to the Claude Code project manager and to the projectAgents flow roles that produce changes, under every guardrail in this rule, AGENTS.md, the ADRs and the hooks. Reviewer, security and adversarial roles stay read-only.
+- Merge: in autonomous mode the project manager may merge only under the conditions in docs/operacao.md; until merge-green --pm is installed it does not merge and hands the command to the operator. Gate files, agent rules, security, release and high-risk changes always need the operator.
+- This exception applies only to those roles; every other auditor keeps the read-only contract. Secrets and high-blast-radius decisions stay with the human operator.
+
 ## Anti-patterns to avoid
 
-- Claude Code must **not** `git commit`, `git push`, or write tracked files directly.
+- Claude Code must **not** `git commit`, `git push`, or write tracked files directly (except
+  the flow roles in the section above).
 - Cursor must **not** defer write work to Claude Code as if it were a co-executor.
 - Neither agent replaces the **human operator** for merge approvals, secret management,
-  or high-blast-radius decisions (history rewrite, live publish, destructive ops).
+  or high-blast-radius decisions (history rewrite, live publish, destructive ops). (The only
+  merge exception is the section above.)
 - An auditor agent that encounters a security finding must create a **`[U0]`-tagged issue**
   and alert the operator — it must not attempt a silent fix.
 
