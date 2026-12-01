@@ -1,7 +1,7 @@
 # Modo de operação
 
-Modo: supervisionado
-Desde: 2026-11-11
+Modo: autonomo
+Desde: 2026-12-01
 Decidido por: usuario
 Duelo: não
 Dev externo: opencode (plano B: pi) — em tudo o que der para ir por harness externo, inclusive a fila do v1.8.1 (ordem do operador de 2026-11-26: "é para ir pelo harness ext como tudo o q der"). Nas tarefas #2264 e #2270, depois do desenho do arquiteto e dos testes do QA. Cursor segue eventual: só em tarefa crítica (o PM propõe com justificativa escrita na issue; o operador confirma) ou quando o autor pedir. Todo patch de dev externo passa, antes do merge, por uma segunda opinião somente leitura de um harness diferente do que escreveu (hoje, em geral, o Hermes).
