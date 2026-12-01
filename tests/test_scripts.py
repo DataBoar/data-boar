@@ -1170,6 +1170,43 @@ def test_check_all_twins_run_shellcheck_severity_error():
         assert "ABORTED by shellcheck" in text
 
 
+def _check_all_rust_fetch_line_present(script_text: str) -> bool:
+    """Helper for #2421: verify cargo fetch line is properly placed in the check-all Rust build subshell.
+
+    Returns True only if a whole line (re.MULTILINE, no leading #) is:
+    cargo fetch --locked --manifest-path "$REPO_ROOT/rust/boar_fast_filter/Cargo.toml" || exit 1
+
+    The slice is searched from the `if ! (` that follows the "Running Rust build" echo
+    up to `export CARGO_NET_OFFLINE=true`.
+    """
+    import re
+
+    rust_build_start = script_text.find(
+        'echo "Running Rust build (maturin develop --release into venv)..."'
+    )
+    if rust_build_start < 0:
+        return False
+    cargo_offline_idx = script_text.find(
+        "export CARGO_NET_OFFLINE=true", rust_build_start
+    )
+    if cargo_offline_idx < 0:
+        return False
+    slice_text = script_text[rust_build_start:cargo_offline_idx]
+
+    expected_line = r'^\s*cargo fetch --locked --manifest-path "\$REPO_ROOT/rust/boar_fast_filter/Cargo\.toml" \|\| exit 1\s*$'
+    match = re.search(expected_line, slice_text, re.MULTILINE)
+    if not match:
+        return False
+
+    # Ensure no comment on the same line and the line is not inside a comment block
+    line_start = slice_text.rfind("\n", 0, match.start()) + 1
+    line_end = slice_text.find("\n", match.end())
+    full_line = slice_text[line_start:line_end].strip()
+    if full_line.startswith("#"):
+        return False
+    return True
+
+
 def test_check_all_rust_build_fetches_locked_crates_before_offline():
     """#2417: cargo fetch --locked must run before CARGO_NET_OFFLINE to ensure crates are cached.
 
@@ -1181,32 +1218,32 @@ def test_check_all_rust_build_fetches_locked_crates_before_offline():
     root = _project_root()
     sh = (root / "scripts" / "check-all.sh").read_text(encoding="utf-8")
 
-    # Find the Rust Build subshell section
-    rust_build_start = sh.find(
-        'echo "Running Rust build (maturin develop --release into venv)..."'
+    # Verify the expected line is present in the original script
+    assert _check_all_rust_fetch_line_present(sh), (
+        "#2417: check-all.sh must have the exact cargo fetch line before CARGO_NET_OFFLINE=true"
     )
-    assert rust_build_start > 0, "Rust build section not found in check-all.sh"
+    assert "cargo fetch --locked" in sh, "cargo fetch --locked not found in script"
+    # Ensure the test validates what it claims to test
+    assert "|| exit 1" in sh
 
-    # Find the CARGO_NET_OFFLINE export within the script
-    cargo_offline_idx = sh.find("export CARGO_NET_OFFLINE=true", rust_build_start)
-    assert cargo_offline_idx > 0, (
-        "export CARGO_NET_OFFLINE=true not found in Rust build section"
-    )
-
-    # Find cargo fetch --locked within the script (should be BEFORE CARGO_NET_OFFLINE)
-    cargo_fetch_idx = sh.find("cargo fetch --locked", rust_build_start)
-    assert cargo_fetch_idx > 0, "cargo fetch --locked not found in Rust build section"
-
-    # The fetch must come before the offline export
-    assert cargo_fetch_idx < cargo_offline_idx, (
-        "#2417: cargo fetch --locked must appear BEFORE export CARGO_NET_OFFLINE=true "
-        "in the Rust build subshell to prevent cold-cache failures"
+    # Mutant 1: fetch line commented out
+    mutant1 = sh.replace("cargo fetch --locked", "# cargo fetch --locked")
+    assert not _check_all_rust_fetch_line_present(mutant1), (
+        "#2421: helper should return False when fetch line is commented out"
     )
 
-    # The fetch must include || exit 1 for fail-fast on fetch failure
-    assert "|| exit 1" in sh[cargo_fetch_idx:cargo_offline_idx], (
-        "#2417: cargo fetch --locked should include || exit 1 for fail-fast on fetch failure"
+    # Mutant 2: || exit 1 replaced by || true
+    mutant2 = sh.replace(
+        'cargo fetch --locked --manifest-path "$REPO_ROOT/rust/boar_fast_filter/Cargo.toml" || exit 1',
+        'cargo fetch --locked --manifest-path "$REPO_ROOT/rust/boar_fast_filter/Cargo.toml" || true',
     )
+    assert not _check_all_rust_fetch_line_present(mutant2), (
+        "#2421: helper should return False when || exit 1 is replaced by || true"
+    )
+
+    # Ensure mutants differ from original
+    assert mutant1 != sh
+    assert mutant2 != sh
 
 
 def test_paired_dev_gate_shell_scripts_bash_syntax():
