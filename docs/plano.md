@@ -57,7 +57,7 @@ Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de s
 | 8 | Conferência de release: changelog, notas e docs contra o intervalo da tag anterior (skill `auditar-release` do PA); o PM chama antes do builder; relatório `READY|NOT READY` na issue da versão, evento `release-auditada` | PA FabioLeitao/projectAgents#167 | Bloqueada: skill ainda não existe (épico do PA, com o pa-pm) | auditor externo (Hermes/opencode), TUI no herdr |
 | 9 | Empacotamento | #2189, #2156 | Não iniciada | dev |
 | 10 | Corrigir contagem de skips do CI: remover 30 casos vacuos e separar os 7 `xfail` pendentes do teto — destrava testes TDD antes do código (#2400) | [5.2] #2401 | PR #2402 mesclada em 30/nov; falta conferir o aceite e fechar a #2401 | dev externo (opencode) |
-| 11 | Gate: o passo Rust Build do `check-all.sh` busca as crates travadas antes de ficar offline (sem isso o pré-voo falha em cache frio) | #2417 | PR #2421 aberta (head 7ff55816): `check-all` e pré-voo verdes; falta CI, segunda opinião, revisão de segurança e merge do operador. A PR leva também o desenho e o plano da #2367 | dev externo (opencode) |
+| 11 | Gate: o passo Rust Build do `check-all.sh` busca as crates travadas antes de ficar offline (sem isso o pré-voo falha em cache frio) | #2417 | Feita: PR #2421 mesclada em 01/dez/2026 (590e1c86), issue fechada. A PR levou também o rascunho não revisado do desenho da #2367 | dev externo (opencode) |
 
 ### Item à parte (aberto em 30/nov, fora da ordem acima)
 
