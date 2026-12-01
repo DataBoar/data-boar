@@ -1173,36 +1173,30 @@ def test_check_all_twins_run_shellcheck_severity_error():
 def _check_all_rust_fetch_line_present(script_text: str) -> bool:
     """Helper for #2421: verify cargo fetch line is properly placed in the check-all Rust build subshell.
 
-    Returns True only if a whole line (re.MULTILINE, no leading #) is:
+    Returns True only if a whole line (re.MULTILINE) is:
     cargo fetch --locked --manifest-path "$REPO_ROOT/rust/boar_fast_filter/Cargo.toml" || exit 1
 
     The slice is searched from the `if ! (` that follows the "Running Rust build" echo
-    up to `export CARGO_NET_OFFLINE=true`.
+    up to `export CARGO_NET_OFFLINE=true`. The fetch line must be INSIDE this subshell.
     """
     import re
 
-    rust_build_start = script_text.find(
+    rust_build_echo = script_text.find(
         'echo "Running Rust build (maturin develop --release into venv)..."'
     )
-    if rust_build_start < 0:
+    if rust_build_echo < 0:
         return False
-    cargo_offline_idx = script_text.find(
-        "export CARGO_NET_OFFLINE=true", rust_build_start
-    )
+    if_bang_idx = script_text.find("if ! (", rust_build_echo)
+    if if_bang_idx < 0:
+        return False
+    cargo_offline_idx = script_text.find("export CARGO_NET_OFFLINE=true", if_bang_idx)
     if cargo_offline_idx < 0:
         return False
-    slice_text = script_text[rust_build_start:cargo_offline_idx]
+    slice_text = script_text[if_bang_idx:cargo_offline_idx]
 
     expected_line = r'^\s*cargo fetch --locked --manifest-path "\$REPO_ROOT/rust/boar_fast_filter/Cargo\.toml" \|\| exit 1\s*$'
     match = re.search(expected_line, slice_text, re.MULTILINE)
     if not match:
-        return False
-
-    # Ensure no comment on the same line and the line is not inside a comment block
-    line_start = slice_text.rfind("\n", 0, match.start()) + 1
-    line_end = slice_text.find("\n", match.end())
-    full_line = slice_text[line_start:line_end].strip()
-    if full_line.startswith("#"):
         return False
     return True
 
@@ -1218,13 +1212,10 @@ def test_check_all_rust_build_fetches_locked_crates_before_offline():
     root = _project_root()
     sh = (root / "scripts" / "check-all.sh").read_text(encoding="utf-8")
 
-    # Verify the expected line is present in the original script
+    # Verify the expected line is present in the original script inside the Rust build subshell
     assert _check_all_rust_fetch_line_present(sh), (
-        "#2417: check-all.sh must have the exact cargo fetch line before CARGO_NET_OFFLINE=true"
+        "#2417: check-all.sh must have the exact cargo fetch line inside the Rust build subshell"
     )
-    assert "cargo fetch --locked" in sh, "cargo fetch --locked not found in script"
-    # Ensure the test validates what it claims to test
-    assert "|| exit 1" in sh
 
     # Mutant 1: fetch line commented out
     mutant1 = sh.replace("cargo fetch --locked", "# cargo fetch --locked")
@@ -1241,9 +1232,20 @@ def test_check_all_rust_build_fetches_locked_crates_before_offline():
         "#2421: helper should return False when || exit 1 is replaced by || true"
     )
 
+    # Mutant 3: fetch line moved BEFORE the subshell (not inside if ! (...))
+    # Remove the fetch line then insert it before the "Running Rust build" echo
+    fetch_line = 'cargo fetch --locked --manifest-path "$REPO_ROOT/rust/boar_fast_filter/Cargo.toml" || exit 1'
+    mutant3 = sh.replace(fetch_line, "", 1).replace(
+        'echo "Running Rust build', f'{fetch_line}\n    echo "Running Rust build', 1
+    )
+    assert not _check_all_rust_fetch_line_present(mutant3), (
+        "#2421: helper should return False when fetch line is moved before the subshell"
+    )
+
     # Ensure mutants differ from original
     assert mutant1 != sh
     assert mutant2 != sh
+    assert mutant3 != sh
 
 
 def test_paired_dev_gate_shell_scripts_bash_syntax():
