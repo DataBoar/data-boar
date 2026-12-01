@@ -1170,6 +1170,87 @@ def test_check_all_twins_run_shellcheck_severity_error():
         assert "ABORTED by shellcheck" in text
 
 
+def _check_all_rust_fetch_line_present(script_text: str) -> bool:
+    """Helper for #2421: verify cargo fetch line is properly placed in the check-all Rust build subshell.
+
+    Returns True only if a whole line (re.MULTILINE) is:
+    cargo fetch --locked --manifest-path "$REPO_ROOT/rust/boar_fast_filter/Cargo.toml" || exit 1
+
+    The slice is searched from the `if ! (` that follows the "Running Rust build" echo
+    up to `export CARGO_NET_OFFLINE=true`. The fetch line must be INSIDE this subshell.
+    """
+    import re
+
+    rust_build_echo = script_text.find(
+        'echo "Running Rust build (maturin develop --release into venv)..."'
+    )
+    if rust_build_echo < 0:
+        return False
+    if_bang_idx = script_text.find("if ! (", rust_build_echo)
+    if if_bang_idx < 0:
+        return False
+    cargo_offline_idx = script_text.find("export CARGO_NET_OFFLINE=true", if_bang_idx)
+    if cargo_offline_idx < 0:
+        return False
+    slice_text = script_text[if_bang_idx:cargo_offline_idx]
+
+    expected_line = r'^\s*cargo fetch --locked --manifest-path "\$REPO_ROOT/rust/boar_fast_filter/Cargo\.toml" \|\| exit 1\s*$'
+    match = re.search(expected_line, slice_text, re.MULTILINE)
+    if not match:
+        return False
+    return True
+
+
+def test_check_all_rust_build_fetches_locked_crates_before_offline():
+    """#2417: cargo fetch --locked must run before CARGO_NET_OFFLINE to ensure crates are cached.
+
+    This guard ensures that on a cold cargo cache, the offline build doesn't fail because
+    portable-atomic and other dependencies (only needed for cfg(not(target_has_atomic = "64")))
+    are not pre-fetched. The fetch is pinned to the locked manifest and fails fast with
+    || exit 1 if the fetch itself fails.
+    """
+    root = _project_root()
+    sh = (root / "scripts" / "check-all.sh").read_text(encoding="utf-8")
+
+    # Verify the expected line is present in the original script inside the Rust build subshell
+    assert _check_all_rust_fetch_line_present(sh), (
+        "#2417: check-all.sh must have the exact cargo fetch line inside the Rust build subshell"
+    )
+
+    # Mutant 1: fetch line commented out
+    mutant1 = sh.replace("cargo fetch --locked", "# cargo fetch --locked")
+    assert not _check_all_rust_fetch_line_present(mutant1), (
+        "#2421: helper should return False when fetch line is commented out"
+    )
+
+    # Mutant 2: || exit 1 replaced by || true
+    mutant2 = sh.replace(
+        'cargo fetch --locked --manifest-path "$REPO_ROOT/rust/boar_fast_filter/Cargo.toml" || exit 1',
+        'cargo fetch --locked --manifest-path "$REPO_ROOT/rust/boar_fast_filter/Cargo.toml" || true',
+    )
+    assert not _check_all_rust_fetch_line_present(mutant2), (
+        "#2421: helper should return False when || exit 1 is replaced by || true"
+    )
+
+    # Mutant 3: fetch line moved immediately BEFORE the first "if ! (" that follows the
+    # "Running Rust build" echo (but still after the echo). The old echo-bounded slice would
+    # accept this placement. This shows the helper bounds the check to INSIDE the subshell.
+    fetch_line = 'cargo fetch --locked --manifest-path "$REPO_ROOT/rust/boar_fast_filter/Cargo.toml" || exit 1'
+    mutant3 = sh.replace(fetch_line, "", 1).replace(
+        'echo "Running Rust build (maturin develop --release into venv)..." >&2\nif ! (',
+        f'echo "Running Rust build (maturin develop --release into venv)..." >&2\n{fetch_line}\n if ! (',
+        1,
+    )
+    assert not _check_all_rust_fetch_line_present(mutant3), (
+        "#2421: helper should return False when fetch line is moved before the subshell start"
+    )
+
+    # Ensure mutants differ from original
+    assert mutant1 != sh
+    assert mutant2 != sh
+    assert mutant3 != sh
+
+
 def test_paired_dev_gate_shell_scripts_bash_syntax():
     """Paired Linux/macOS gate scripts (check-all, lint-only, quick-test, pre-commit-and-tests)."""
     if sys.platform == "win32":
