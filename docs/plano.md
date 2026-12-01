@@ -64,6 +64,7 @@ Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de s
 | ID | Entrega | Issue | Estado | Quem |
 |---|---|---|---|---|
 | 5.3 | Paridade `.ps1`/`.sh`: levar ao `check-all.ps1` o passo Rust Build (#2186), com `cargo fetch --locked` antes do modo offline; teste em `tests/test_scripts.py` e linha no `PLANS_TODO.md` ligando os dois arquivos. Vale o comentário de correção da issue, não o texto original | #2420 | Não iniciada; PR própria, depois da #2421 | dev externo (opencode) |
+| 5.4 | Teste instável: `test_measure_tcp_rtt_ms_localhost_is_fast` fecha o socket antes de a thread de aceite configurar o timeout (pré-voo build 18 vermelho) | #2424 | Em correção, na PR de documentos que ele bloqueia | dev externo (opencode) |
 
 ## Trilhas aprovadas (ordem do operador, 30/nov/2026)
 

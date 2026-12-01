@@ -331,11 +331,11 @@ def test_measure_tcp_rtt_ms_localhost_is_fast() -> None:
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("127.0.0.1", 0))
     srv.listen(1)
+    srv.settimeout(2.0)
     port = srv.getsockname()[1]
     stop = threading.Event()
 
     def _accept() -> None:
-        srv.settimeout(2.0)
         try:
             conn, _addr = srv.accept()
             conn.close()
