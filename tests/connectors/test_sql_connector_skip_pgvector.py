@@ -2,15 +2,7 @@
 
 from __future__ import annotations
 
-import pytest
-
 from connectors.sql_connector import SQLConnector
-
-pytestmark = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="2410 T1.8 pending",
-)
 
 
 def test_sql_connector_exposes_pgvector_skip_helper():
