@@ -1057,6 +1057,8 @@ Validação independente e certificação explicam boa parte do custo de bancada
 
 Essas funcionalidades enviadas no **épico #2410** e descritas no desenho **`docs/desenho/T1.6.md`** e no plano **`docs/plans/PLAN_POSTGRES_FAMILY_COMPAT.md`**.
 
+**Integração na varredura:** após o fim da amostragem de colunas de cada alvo PostgreSQL, o `SQLConnector` chama `collect_postgres_posture` quando `postgres_posture_allowed(config)` é verdadeiro (feature Enterprise `postgres_exposure_lens`). O resultado vai para `data_source_inventory`, o protocolo de inventário `postgresql_posture` e a planilha **PostgreSQL exposure** — não há chave YAML dedicada além de licenciamento / tier efetivo.
+
 ### T1.3 — Postura / lente de exposão (Enterprise)
 
 A **lente de postura** (`core/postgres_posture.py`) roda após um scan SQL e enriquece `data_source_inventory.raw_details` com três sub-cargas: **exposição** (tabelas com RLS sinalizadas `public_readable`), **RAG** (tabelas com `vector` + `text` colunas) e **Fase A de Storage** (metadados de buckets Supabase). É **apenas-leitura no catalog do PostgreSQL**: consulta `pg_class`, `pg_policies`, `pg_proc` e `information_schema.role_table_grants` usando o mesmo driver de leitura já usado pelo `SQLConnector` — sem amplificação de credenciais, sem mudança de schema, sem migração.

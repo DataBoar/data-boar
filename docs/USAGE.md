@@ -80,6 +80,8 @@ Some enterprise deployments require explicit **tamper-evidence hooks** beside `l
 
 These features ship in epic **#2410** and are described in the design **`docs/desenho/T1.6.md`** and the plan **`docs/plans/PLAN_POSTGRES_FAMILY_COMPAT.md`**.
 
+**Configuration today:** the lenses run **automatically on the main SQL scan path** for `postgresql` / `postgres` targets when licensing allows — set `licensing.mode: open` (default in lab) or `licensing.effective_tier: enterprise` (or OPEN-tier equivalent). There is **no** separate `scan.postgres_*` YAML block yet. Deep-dive: [TECH_GUIDE.md — T1 PostgreSQL features](TECH_GUIDE.md#t1-postgresql-features-posture-storage-inventory-rag-detector) ([pt-BR](TECH_GUIDE.pt_BR.md#t1-postgresql-features-posture-storage-inventory-rag-detector)).
+
 ### T1.3 — Posture / exposure lens (Enterprise)
 
 The **posture lens** (`core/postgres_posture.py`) runs after a SQL scan and enriches `data_source_inventory.raw_details` with three sub‑payloads: **exposure** (tables with RLS flagged `public_readable`), **RAG** (tables with `vector` + `text` columns), and **Storage phase A** (Supabase bucket metadata). It is **read‑only on the PostgreSQL catalog**: it queries `pg_class`, `pg_policies`, `pg_proc`, and `information_schema.role_table_grants` using the same read‑only driver the `SQLConnector` already holds — no credential amplification, no schema change, no migration.

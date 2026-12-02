@@ -1077,6 +1077,8 @@ Independent validation and certification are a large part of why commercial fore
 
 These features ship in epic **#2410** and are described in the design **`docs/desenho/T1.6.md`** and the plan **`docs/plans/PLAN_POSTGRES_FAMILY_COMPAT.md`**.
 
+**Scan integration:** after each PostgreSQL target finishes column sampling, `SQLConnector` calls `collect_postgres_posture` when `postgres_posture_allowed(config)` is true (Enterprise feature `postgres_exposure_lens`). Results land in `data_source_inventory`, the audit inventory protocol `postgresql_posture`, and the Excel worksheet **PostgreSQL exposure** — no separate YAML toggle beyond licensing / effective tier.
+
 ### T1.3 — Posture / exposure lens (Enterprise)
 
 The **posture lens** (`core/postgres_posture.py`) runs after a SQL scan and enriches `data_source_inventory.raw_details` with three sub‑payloads: **exposure** (tables with RLS flagged `public_readable`), **RAG** (tables with `vector` + `text` columns), and **Storage phase A** (Supabase bucket metadata). It is **read‑only on the PostgreSQL catalog**: it queries `pg_class`, `pg_policies`, `pg_proc`, and `information_schema.role_table_grants` using the same read‑only driver the `SQLConnector` already holds — no credential amplification, no schema change, no migration.
