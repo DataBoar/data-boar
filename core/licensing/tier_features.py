@@ -118,6 +118,8 @@ FEATURE_TIER_MAP: dict[str, Tier] = {
     "scan_scheduler_ui_enterprise": Tier.ENTERPRISE,
     "governance_lens_pro": Tier.PRO,
     "governance_lens_enterprise": Tier.ENTERPRISE,
+    # #2410 T1.6: catalog posture lens (exposure, RAG, Supabase Storage inventory)
+    "postgres_exposure_lens": Tier.ENTERPRISE,
     "findings_sink_sql": Tier.PRO,
     "findings_sink_mongodb": Tier.ENTERPRISE,
     "scan_max_workers_pro": Tier.PRO,

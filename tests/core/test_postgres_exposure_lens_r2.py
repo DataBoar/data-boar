@@ -4,15 +4,7 @@ from __future__ import annotations
 
 import inspect
 
-import pytest
-
 from core import postgres_exposure_lens as lens
-
-pytestmark = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="2410 T1.6 R2 pending",
-)
 
 
 def test_r2_catalog_uses_table_privileges_not_role_table_grants():

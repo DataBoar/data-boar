@@ -21,7 +21,7 @@ all readable by that driver:
   intentionally omits this case (a realistic ``pg_proc`` fixture is complex);
   the primitive ships per the plan §T1.3 anyway, exercised through the same
   catalog-query path.
-- (d) Broad grant: an ``information_schema.role_table_grants`` row with
+- (d) Broad grant: an ``information_schema.table_privileges`` row with
   ``grantee = 'PUBLIC'`` (the #1083 primitive) → the same
   ``access_exposure_flag = "public_readable"`` — even when RLS is on.
 
@@ -42,25 +42,27 @@ from sqlalchemy import text
 _RLS_QUERY = text(
     "SELECT c.relname, c.relrowsecurity "
     "FROM pg_class c JOIN pg_namespace n ON c.relnamespace = n.oid "
-    "WHERE c.relname = :table"
+    "WHERE n.nspname = :schema AND c.relname = :table"
 )
 _POLICIES_QUERY = text(
     "SELECT schemaname, tablename, policyname, qual "
-    "FROM pg_policies WHERE tablename = :table"
+    "FROM pg_policies "
+    "WHERE schemaname = :schema AND tablename = :table"
 )
 _SECURITY_DEFINER_QUERY = text(
     "SELECT p.oid, p.proname, p.prosecdef, p.proacl "
     "FROM pg_proc p "
     "JOIN pg_depend d ON d.objid = p.oid AND d.classid = 'pg_proc'::regclass "
     "JOIN pg_class c ON d.refobjid = c.oid AND d.refclassid = 'pg_class'::regclass "
+    "JOIN pg_namespace n ON c.relnamespace = n.oid "
     "JOIN information_schema.role_routine_grants g ON g.routine_name = p.proname "
     "WHERE p.prosecdef = true AND p.proacl IS NOT NULL "
-    "AND c.relname = :table AND g.grantee = 'PUBLIC'"
+    "AND n.nspname = :schema AND c.relname = :table AND g.grantee = 'PUBLIC'"
 )
 _PUBLIC_GRANT_QUERY = text(
     "SELECT table_schema, table_name, grantee, privilege_type "
-    "FROM information_schema.role_table_grants "
-    "WHERE table_name = :table AND grantee = 'PUBLIC'"
+    "FROM information_schema.table_privileges "
+    "WHERE table_schema = :schema AND table_name = :table AND grantee = 'PUBLIC'"
 )
 
 
@@ -76,9 +78,10 @@ def correlate_exposure_for_table(
     enriched_findings: list[dict[str, Any]] = []
     for finding in findings:
         enriched = dict(finding)
-        table = str(finding.get("table") or "").strip().lower()
+        schema = str(finding.get("schema") or "public").strip()
+        table = str(finding.get("table") or "").strip()
         if table and _is_high_sensitivity(finding):
-            _apply_catalog_markers(connection, enriched, table)
+            _apply_catalog_markers(connection, enriched, schema, table)
         enriched_findings.append(enriched)
     return enriched_findings
 
@@ -88,15 +91,16 @@ def _is_high_sensitivity(finding: dict[str, Any]) -> bool:
 
 
 def _apply_catalog_markers(
-    connection: Any, enriched: dict[str, Any], table: str
+    connection: Any, enriched: dict[str, Any], schema: str, table: str
 ) -> None:
-    if _table_rls_disabled(connection, table):
+    bind = {"schema": schema, "table": table}
+    if _table_rls_disabled(connection, bind):
         enriched["access_exposure_flag"] = "public_readable"
-    if _permissive_policy_risk(connection, table) is not None:
+    if _permissive_policy_risk(connection, bind) is not None:
         enriched["policy_risk"] = "permissive_no_tenant"
-    if _security_definer_exposed(connection, table):
+    if _security_definer_exposed(connection, bind):
         enriched["security_definer_exposed"] = True
-    if _public_grant_exists(connection, table):
+    if _public_grant_exists(connection, bind):
         # The #1083 primitive: PUBLIC can read the table even with RLS on.
         enriched.setdefault("access_exposure_flag", "public_readable")
 
@@ -109,8 +113,8 @@ def _fetch_all(connection: Any, query: Any, params: dict[str, Any]) -> list[Any]
         return []
 
 
-def _table_rls_disabled(connection: Any, table: str) -> bool:
-    rows = _fetch_all(connection, _RLS_QUERY, {"table": table})
+def _table_rls_disabled(connection: Any, bind: dict[str, str]) -> bool:
+    rows = _fetch_all(connection, _RLS_QUERY, bind)
     return any(row[1] is False for row in rows)
 
 
@@ -130,8 +134,8 @@ def _normalized_qual(qual: Any) -> str:
     return value
 
 
-def _permissive_policy_risk(connection: Any, table: str) -> str | None:
-    rows = _fetch_all(connection, _POLICIES_QUERY, {"table": table})
+def _permissive_policy_risk(connection: Any, bind: dict[str, str]) -> str | None:
+    rows = _fetch_all(connection, _POLICIES_QUERY, bind)
     for row in rows:
         qual = _normalized_qual(row[3])
         if qual in ("true", "1", ""):
@@ -141,7 +145,7 @@ def _permissive_policy_risk(connection: Any, table: str) -> str | None:
     return None
 
 
-def _security_definer_exposed(connection: Any, table: str) -> bool:
+def _security_definer_exposed(connection: Any, bind: dict[str, str]) -> bool:
     """SECURITY DEFINER functions bound to *table* (pg_depend), broad grants.
 
     Review #2414: the query correlates the function with the target table via
@@ -149,7 +153,7 @@ def _security_definer_exposed(connection: Any, table: str) -> bool:
     sweep, which flagged every HIGH finding as a false positive. A broad role
     grant (PUBLIC) with non-trivial ``proacl`` marks the table.
     """
-    rows = _fetch_all(connection, _SECURITY_DEFINER_QUERY, {"table": table})
+    rows = _fetch_all(connection, _SECURITY_DEFINER_QUERY, bind)
     for row in rows:
         proacl = row[3]
         if proacl is not None and str(proacl).strip() not in ("", "{}"):
@@ -157,6 +161,6 @@ def _security_definer_exposed(connection: Any, table: str) -> bool:
     return False
 
 
-def _public_grant_exists(connection: Any, table: str) -> bool:
-    rows = _fetch_all(connection, _PUBLIC_GRANT_QUERY, {"table": table})
+def _public_grant_exists(connection: Any, bind: dict[str, str]) -> bool:
+    rows = _fetch_all(connection, _PUBLIC_GRANT_QUERY, bind)
     return bool(rows)

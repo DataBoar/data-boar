@@ -2,14 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
-pytestmark = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="2410 T1.6 pending",
-)
-
 
 def _import_posture():
     try:

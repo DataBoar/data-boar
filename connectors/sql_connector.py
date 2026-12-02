@@ -4,6 +4,7 @@ run detector, save_finding. Supports PostgreSQL, MySQL, MariaDB, SQLite, MSSQL, 
 """
 
 import json
+import logging
 import os
 import threading
 import time
@@ -29,6 +30,11 @@ from connectors.sql_sampling import (
     resolve_sql_sample_limit,
     supports_prefix_probe,
 )
+from core.crypto_audit import (
+    collect_sql_crypto_facts,
+    evaluate_strong_crypto,
+    infer_controls_from_identifiers,
+)
 from core.image_blob import (
     PROBE_PREFIX_BYTES,
     cell_to_bytes,
@@ -41,16 +47,13 @@ from core.image_blob import (
     sniff_image_kind,
 )
 from core.connector_registry import register
-from core.crypto_audit import (
-    collect_sql_crypto_facts,
-    evaluate_strong_crypto,
-    infer_controls_from_identifiers,
-)
 from core.sampling import SamplingPolicy
 from core.suggested_review import (
     SUGGESTED_REVIEW_PATTERN,
     augment_low_id_like_for_persist,
 )
+
+logger = logging.getLogger(__name__)
 
 # Driver to SQLAlchemy drivername mapping (driver in config may be e.g. postgresql+psycopg2)
 DRIVER_MAP = {
@@ -194,7 +197,16 @@ def _tables_from_schema(inspector: Any, schema: str) -> list[dict[str, Any]]:
                     "schema": schema or "",
                     "table": table,
                     "columns": [
-                        {"name": c["name"], "type": str(c["type"])} for c in columns
+                        {
+                            "name": c["name"],
+                            "type": str(c["type"]),
+                            **(
+                                {"udt_name": str(c["udt_name"])}
+                                if c.get("udt_name") is not None
+                                else {}
+                            ),
+                        }
+                        for c in columns
                     ],
                 }
             )
@@ -216,7 +228,16 @@ def _discover_fallback_no_schemas(inspector: Any) -> list[dict[str, Any]]:
                     "schema": "",
                     "table": table,
                     "columns": [
-                        {"name": c["name"], "type": str(c["type"])} for c in columns
+                        {
+                            "name": c["name"],
+                            "type": str(c["type"]),
+                            **(
+                                {"udt_name": str(c["udt_name"])}
+                                if c.get("udt_name") is not None
+                                else {}
+                            ),
+                        }
+                        for c in columns
                     ],
                 }
             )
@@ -748,6 +769,8 @@ class SQLConnector:
         self._image_blob = normalize_image_blob_config(
             self.detection_config.get("image_blob")
         )
+        self._high_tables: dict[tuple[str, str], int] = {}
+        self._high_lock = threading.Lock()
 
     def connect(self) -> None:
         ensure_sql_driver_available(self.config.get("driver"))
@@ -853,8 +876,11 @@ class SQLConnector:
         ctype: str,
         *,
         audit_log_name: str | None = None,
+        udt_name: str | None = None,
     ) -> None:
         """Sample column, run detection, optionally full-scan for minor; save finding and log."""
+        if self.skip_column_for_sampling(cname, ctype, udt_name=udt_name):
+            return
         if self._inter_query_delay_s > 0:
             time.sleep(self._inter_query_delay_s)
         try:
@@ -915,6 +941,10 @@ class SQLConnector:
             norm_tag=norm_tag,
             ml_confidence=res.get("ml_confidence", 0),
         )
+        if str(res.get("sensitivity_level") or "").upper() == "HIGH":
+            key = ((schema or "").strip(), table)
+            with self._high_lock:
+                self._high_tables[key] = self._high_tables.get(key, 0) + 1
         log_args = (
             "database",
             audit_log_name or target_name,
@@ -1123,7 +1153,7 @@ class SQLConnector:
                     global_limit=base,
                 )
             use_limit = resolve_sql_sample_limit(base)
-        dialect = self.engine.dialect.name if self.engine else ""
+        dialect = self._effective_sampling_dialect()
         # Escape identifiers per dialect. Names come from the scanned catalog
         # (discover()), which is not a trusted input. Oracle quoting is
         # oracle_sql_identifier; other dialects double the quote character.
@@ -1144,7 +1174,10 @@ class SQLConnector:
                             )
 
                             self._table_row_cache[tkey] = estimate_table_rows(
-                                conn, dialect, schema or "", table
+                                conn,
+                                self._effective_sampling_dialect(),
+                                schema or "",
+                                table,
                             )
                         except Exception:
                             self._table_row_cache[tkey] = None
@@ -1339,6 +1372,72 @@ class SQLConnector:
             # Never fail a scan because inventory persistence failed.
             pass
 
+    @classmethod
+    def skip_column_for_sampling(
+        cls, column_name: str, data_type: str, *, udt_name: str | None = None
+    ) -> bool:
+        """T1.8: pgvector columns are not sampled on the main scan path (#2434)."""
+        udt = (udt_name or "").strip().lower()
+        if udt == "vector":
+            return True
+        dtype = (data_type or "").strip().lower()
+        if "vector" in dtype and udt in ("", "vector", "user-defined"):
+            return True
+        return False
+
+    def _effective_sampling_dialect(self) -> str:
+        """Map postgresql targets with variant key to sampling dialect (T1.7)."""
+        if not self.engine:
+            return ""
+        name = self.engine.dialect.name
+        if name == "postgresql":
+            variant = str(self.config.get("variant") or "").strip().lower()
+            if variant in ("redshift", "citus"):
+                return variant
+        return name
+
+    def _save_postgres_posture(
+        self, target_name: str, engine_name: str, *, partial_resume: bool
+    ) -> None:
+        from core.postgres_posture import (
+            INVENTORY_PRODUCT,
+            INVENTORY_PROTOCOL,
+            collect_postgres_posture,
+        )
+
+        if engine_name != "postgresql":
+            return
+        if not self.config.get("_postgres_posture"):
+            return
+        if not self.engine or not hasattr(
+            self.db_manager, "save_data_source_inventory"
+        ):
+            return
+        try:
+            with self._high_lock:
+                high_snapshot = dict(self._high_tables)
+            payload = collect_postgres_posture(
+                self.engine,
+                high_snapshot,
+                partial_resume=partial_resume,
+                inter_query_delay_s=self._inter_query_delay_s,
+            )
+            self.db_manager.save_data_source_inventory(
+                target_name=target_name,
+                source_type="database",
+                product=INVENTORY_PRODUCT,
+                product_version=None,
+                protocol_or_api_version=INVENTORY_PROTOCOL,
+                transport_security=None,
+                raw_details=json.dumps(payload, ensure_ascii=False, default=str),
+            )
+        except Exception as exc:
+            logger.warning(
+                "postgres_posture_failed target=%s err_type=%s",
+                target_name,
+                type(exc).__name__,
+            )
+
     def _save_crypto_controls_audit(self, target_name: str) -> None:
         """
         Opt-in strong-crypto validation after connect (Order 5 Phase 2a).
@@ -1431,6 +1530,7 @@ class SQLConnector:
                     col["name"],
                     col["type"],
                     audit_log_name=ctx.audit_name,
+                    udt_name=col.get("udt_name"),
                 )
         finally:
             self._tls.sink = None
@@ -1506,6 +1606,7 @@ class SQLConnector:
 
             log_connection(audit_name, "database", server_ip or "local")
             engine_name = self.engine.dialect.name if self.engine else "sql"
+            self._high_tables = {}
             self._save_inventory_snapshot(target_name, engine_name)
             self._save_crypto_controls_audit(target_name)
             discovered = self.discover()
@@ -1549,8 +1650,14 @@ class SQLConnector:
                             cname,
                             col["type"],
                             audit_log_name=audit_name,
+                            udt_name=col.get("udt_name"),
                         )
                     self._complete_table(item, ctx)
+            self._save_postgres_posture(
+                target_name,
+                engine_name,
+                partial_resume=bool(completed_tables),
+            )
         except Exception as e:
             self.db_manager.save_failure(target_name, "error", str(e))
         finally:
