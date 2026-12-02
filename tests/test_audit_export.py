@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 from core.audit_export import AUDIT_TRAIL_SCHEMA_VERSION, build_audit_trail_payload
 from core.database import LocalDBManager
-from tests.integrity_manifest_helpers import subprocess_env_without_packaged_manifest
+from tests.integrity_manifest_helpers import isolated_main_py_argv
 
 
 def _expected_empty_maturity_integrity() -> dict:
@@ -107,18 +108,17 @@ scan:
         encoding="utf-8",
     )
     repo = Path(__file__).resolve().parents[1]
-    env = subprocess_env_without_packaged_manifest()
+    env = dict(os.environ)
     env.pop("DATA_BOAR_DASHBOARD_TRANSPORT", None)
     env.pop("DATA_BOAR_DASHBOARD_INSECURE_OPT_IN", None)
     r = subprocess.run(
-        [
-            sys.executable,
-            str(repo / "main.py"),
+        isolated_main_py_argv(
+            repo,
             "--config",
             str(cfg),
             "--export-audit-trail",
             "-",
-        ],
+        ),
         capture_output=True,
         text=True,
         cwd=str(repo),

@@ -7,7 +7,6 @@ public key-swap or path-swap API in ``core.integrity_signed_manifest``.
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any
 
@@ -15,10 +14,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from core.integrity_anchor import _release_label, compute_module_hashes
-from core.integrity_signed_manifest import (
-    PACKAGED_MANIFEST_PATH_ENV,
-    sign_manifest_body,
-)
+from core.integrity_signed_manifest import sign_manifest_body
 
 _MISSING_MANIFEST = Path("/nonexistent/integrity_manifest.json")
 
@@ -82,10 +78,9 @@ def reset_signed_manifest_pins(monkeypatch: Any) -> None:
     pin_signed_manifest(monkeypatch, _MISSING_MANIFEST, None)
 
 
-def subprocess_env_without_packaged_manifest(
-    env: dict[str, str] | None = None,
-) -> dict[str, str]:
-    """Isolate CLI subprocesses from an operator-local packaged manifest on disk."""
-    merged = dict(os.environ if env is None else env)
-    merged[PACKAGED_MANIFEST_PATH_ENV] = str(_MISSING_MANIFEST)
-    return merged
+def isolated_main_py_argv(repo_root: Path, *main_args: str) -> list[str]:
+    """argv prefix for subprocess: launcher that hides the operator's packaged manifest."""
+    import sys
+
+    launcher = repo_root / "tests" / "main_py_without_packaged_manifest.py"
+    return [sys.executable, str(launcher), *main_args]

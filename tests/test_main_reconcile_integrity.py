@@ -12,7 +12,7 @@ from core.integrity_anchor import (
     ensure_integrity_anchor,
     reset_integrity_anchor_for_tests,
 )
-from tests.integrity_manifest_helpers import subprocess_env_without_packaged_manifest
+from tests.integrity_manifest_helpers import isolated_main_py_argv
 
 
 def _base_config(tmp_path: Path) -> Path:
@@ -37,10 +37,14 @@ def _run(
     cfg: Path,
     extra: list[str],
     *,
-    env: dict[str, str] | None = None,
+    isolate_packaged_manifest: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     repo = Path(__file__).resolve().parents[1]
-    cmd = [sys.executable, str(repo / "main.py"), "--config", str(cfg), *extra]
+    main_args = ("--config", str(cfg), *extra)
+    if isolate_packaged_manifest:
+        cmd = isolated_main_py_argv(repo, *main_args)
+    else:
+        cmd = [sys.executable, str(repo / "main.py"), *main_args]
     return subprocess.run(
         cmd,
         capture_output=True,
@@ -48,7 +52,7 @@ def _run(
         cwd=str(repo),
         timeout=60,
         check=False,
-        env=dict(os.environ if env is None else env),
+        env=os.environ,
     )
 
 
@@ -87,7 +91,7 @@ def test_reconcile_ok_matching_installed_version(tmp_path: Path) -> None:
     r = _run(
         cfg,
         ["--reconcile-integrity-anchor", "--confirm-upgrade-to", ver],
-        env=subprocess_env_without_packaged_manifest(),
+        isolate_packaged_manifest=True,
     )
     assert r.returncode == 0, r.stdout + r.stderr
     assert "[OK] integrity event recorded" in r.stdout

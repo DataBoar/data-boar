@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 from pathlib import Path
 from typing import Any
 
@@ -29,13 +28,7 @@ SCHEMA = "data-boar.integrity-manifest.v1"
 PACKAGED_MANIFEST_NAME = "integrity_manifest.json"
 
 
-PACKAGED_MANIFEST_PATH_ENV = "DATA_BOAR_PACKAGED_INTEGRITY_MANIFEST_PATH"
-
-
 def packaged_manifest_path() -> Path:
-    override = os.environ.get(PACKAGED_MANIFEST_PATH_ENV, "").strip()
-    if override:
-        return Path(override)
     return Path(__file__).resolve().parent / "licensing" / PACKAGED_MANIFEST_NAME
 
 
