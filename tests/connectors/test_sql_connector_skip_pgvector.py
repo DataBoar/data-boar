@@ -13,6 +13,14 @@ def test_sql_connector_exposes_pgvector_skip_helper():
     assert not SQLConnector.skip_column_for_sampling("content", "text", udt_name="text")
 
 
+def test_tsvector_builtin_type_is_not_skipped():
+    """#2434 excludes pgvector (udt vector) only; built-in tsvector stays on the scan path."""
+    assert not SQLConnector.skip_column_for_sampling(
+        "doc_tsv", "tsvector", udt_name="tsvector"
+    )
+    assert not SQLConnector.skip_column_for_sampling("doc_tsv", "tsvector")
+
+
 def test_run_path_skips_vector_column(monkeypatch):
     from unittest.mock import MagicMock
 

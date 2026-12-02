@@ -1381,7 +1381,7 @@ class SQLConnector:
         if udt == "vector":
             return True
         dtype = (data_type or "").strip().lower()
-        if "vector" in dtype and udt in ("", "vector", "user-defined"):
+        if not udt and dtype == "vector":
             return True
         return False
 
