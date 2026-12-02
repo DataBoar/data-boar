@@ -190,7 +190,7 @@ def test_a2410_t1_4_inventory_returns_metadata_without_object_bodies():
 
     conn = _RecordingConn(
         {
-            "select bucket_id, name, public, file_size_limit": [
+            "select id, name, public, file_size_limit": [
                 ("docs", "docs", True, 50 * 1024 * 1024),
                 ("private", "private", False, 50 * 1024 * 1024),
             ],
@@ -243,7 +243,7 @@ def test_a2410_t1_4_content_collector_never_reads_storage_objects_directly():
         {
             # The collector must NOT issue any query against storage.objects.
             # If it does, we record it.
-            "select bucket_id, name, public, file_size_limit": [],
+            "select id, name, public, file_size_limit": [],
             "select bucket_id, name, owner, metadata from storage.objects": [],
         }
     )
