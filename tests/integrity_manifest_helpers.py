@@ -76,3 +76,11 @@ def install_matching_signed_manifest(
 
 def reset_signed_manifest_pins(monkeypatch: Any) -> None:
     pin_signed_manifest(monkeypatch, _MISSING_MANIFEST, None)
+
+
+def isolated_main_py_argv(repo_root: Path, *main_args: str) -> list[str]:
+    """argv prefix for subprocess: launcher that hides the operator's packaged manifest."""
+    import sys
+
+    launcher = repo_root / "tests" / "main_py_without_packaged_manifest.py"
+    return [sys.executable, str(launcher), *main_args]

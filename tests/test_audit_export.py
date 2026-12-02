@@ -10,6 +10,7 @@ from pathlib import Path
 
 from core.audit_export import AUDIT_TRAIL_SCHEMA_VERSION, build_audit_trail_payload
 from core.database import LocalDBManager
+from tests.integrity_manifest_helpers import isolated_main_py_argv
 
 
 def _expected_empty_maturity_integrity() -> dict:
@@ -111,14 +112,13 @@ scan:
     env.pop("DATA_BOAR_DASHBOARD_TRANSPORT", None)
     env.pop("DATA_BOAR_DASHBOARD_INSECURE_OPT_IN", None)
     r = subprocess.run(
-        [
-            sys.executable,
-            str(repo / "main.py"),
+        isolated_main_py_argv(
+            repo,
             "--config",
             str(cfg),
             "--export-audit-trail",
             "-",
-        ],
+        ),
         capture_output=True,
         text=True,
         cwd=str(repo),
