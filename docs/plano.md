@@ -77,6 +77,8 @@ Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de s
 
 ## Trilhas aprovadas (ordem do operador, 30/nov/2026)
 
+**Sequência das trilhas (ordem do operador, 2026-12-01):** T1 e T2 juntas na PR épica #2436; depois **T8** (Microsoft 365: #2260 é a P1, a prova real exige o login por código de dispositivo do operador; depois #2272, #2266, #2262), **T7** (Azure: reproduzir a #2369 com um teste antes de qualquer trabalho; só então a #2368), e por último **T4, T5 e T6** (precisam de definição: #1730 é pesquisa e as ondas do CRM não estão definidas). **T3 (#2367) fora da fila**: candidato de diagnóstico automático, sem defeito reproduzido, com o rótulo `aguardando-decisao` até o operador decidir. Cada trilha é uma PR épica com `Closes` das suas issues, pelo fluxo completo. T9 a T13 ficam para depois, quando forem quebradas em tarefas.
+
 Estados conferidos por issues e arquivos no `origin/main` em 30/nov; "não iniciada na trilha" não exclui código anterior a ela.
 
 | Trilha | Conteúdo | Estado [V] |
