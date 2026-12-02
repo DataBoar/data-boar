@@ -74,6 +74,9 @@ Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de s
 | T1.7 | Fazer o T1.2 (Redshift e Citus) valer na varredura | #2433 | Mesclado na PR épica #2436 | backend |
 | T1.8 | Varredura principal não amostra a coluna pgvector | #2434 | Mesclado na PR épica #2436 | backend |
 | ~~T1.9~~ | ~~CI: serviço PostgreSQL para os testes de lente~~ Cancelada por ordem do operador (2026-12-02): sem Postgres nem contêiner no CI. O live roda local e descartável, com a saída colada na PR. ID não volta. | #2435 | Encerrada, não planejada | backend |
+| T1.11 | Manifesto de integridade git-ignored entra no wheel da release (risco alto; merge do operador) | #2449 | Não iniciada | backend |
+| T1.12 | Acabamento do teste live de postura (N1 a N3 da revisão da #2448) | #2450 | Não iniciada | backend |
+| T1.13 | Teste live de postura PostgreSQL só no bump de versão, pelo Maestro; fora do CI e do check-all (ordem do operador, 2026-12-02) | #2451 | Não iniciada | backend |
 | T1.10 | Higiene do teste live de postura PostgreSQL (achados da cyber na #2436); entra antes das demais trilhas T | #2439 | Mesclada na PR #2448 | backend |
 
 ## Trilhas aprovadas (ordem do operador, 30/nov/2026)
