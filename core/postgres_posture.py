@@ -54,12 +54,10 @@ def collect_postgres_posture(
             rag = _run_rag(conn, inter_query_delay_s)
             storage, supabase_storage_schema = _run_storage(conn, inter_query_delay_s)
     except Exception as exc:  # noqa: BLE001
-        exposure = {
-            "status": "unavailable",
-            "error": type(exc).__name__,
-            "truncated": False,
-            "tables": [],
-        }
+        err = type(exc).__name__
+        exposure = _unavailable_lens_block("tables", err)
+        rag = _unavailable_lens_block("tables", err)
+        storage = _unavailable_lens_block("buckets", err)
 
     tables_flagged = sum(
         1
@@ -98,6 +96,10 @@ def collect_postgres_posture(
 
 def _empty_lens_block(list_key: str) -> dict[str, Any]:
     return {"status": "not_applicable", "error": None, "truncated": False, list_key: []}
+
+
+def _unavailable_lens_block(list_key: str, error: str) -> dict[str, Any]:
+    return {"status": "unavailable", "error": error, "truncated": False, list_key: []}
 
 
 def _maybe_sleep(delay_s: float) -> None:

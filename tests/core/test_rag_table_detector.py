@@ -367,6 +367,31 @@ class _CountingLens:
         return findings
 
 
+class _SchemaCapturingLens:
+    def __init__(self) -> None:
+        self.last_findings: list[dict] | None = None
+
+    def correlate_exposure_for_table(self, connection, findings):
+        self.last_findings = list(findings)
+        return findings
+
+
+def test_rag_isolation_probe_passes_table_schema_to_exposure_lens():
+    """Non-public RAG tables must scope the T1.3 lens probe by schema, not default public."""
+    detector = _import_detector()
+    lens = _SchemaCapturingLens()
+    conn = _columns(
+        [
+            ("app", "documents", "embedding", "vector"),
+            ("app", "documents", "content", "text"),
+        ]
+    )
+    detector.detect_rag_tables(conn, exposure_lens=lens)
+    assert lens.last_findings is not None, "exposure lens must run for RAG isolation"
+    assert lens.last_findings[0].get("schema") == "app"
+    assert lens.last_findings[0].get("table") == "documents"
+
+
 def test_a2410_t1_5_review_2416_injected_lens_is_call_scoped():
     """Review #2416: a later call without the parameter never reuses it."""
     detector = _import_detector()

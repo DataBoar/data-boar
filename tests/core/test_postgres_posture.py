@@ -24,6 +24,22 @@ def test_dt1_6_1_empty_high_tables_not_applicable():
     assert payload["postgres_posture"]["exposure"]["status"] == "not_applicable"
 
 
+def test_connect_failure_marks_exposure_rag_and_storage_unavailable():
+    from unittest.mock import MagicMock
+
+    eng = MagicMock()
+    eng.connect.side_effect = OSError("connection refused")
+
+    payload = collect_postgres_posture(
+        eng, {("public", "customers"): 2}, partial_resume=False
+    )
+    posture = payload["postgres_posture"]
+    for lens in ("exposure", "rag", "storage"):
+        block = posture[lens]
+        assert block["status"] == "unavailable", f"{lens} must not stay not_applicable"
+        assert block["error"] == "OSError"
+
+
 def test_dt1_6_13_tier_and_allowed():
     assert FEATURE_TIER_MAP["postgres_exposure_lens"] is Tier.ENTERPRISE
     reset_license_guard_for_tests()
