@@ -6,6 +6,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from sqlalchemy.exc import OperationalError, ProgrammingError
 
 from tests.test_postgres_posture_live import (
     DT16_ISOLATED_STORAGE_TABLE,
@@ -42,13 +43,35 @@ def test_install_vector_skips_when_create_extension_denied():
         if _VECTOR_AVAIL_SQL in sql:
             return _FakeResult(1)
         if "create extension" in sql.lower():
-            raise PermissionError("permission denied to create extension")
+            raise ProgrammingError(
+                "CREATE EXTENSION IF NOT EXISTS vector",
+                {},
+                Exception("permission denied to create extension"),
+            )
         return _FakeResult(1)
 
     conn.execute.side_effect = _execute
     with pytest.raises(pytest.skip.Exception) as exc:
         install_vector_extension_or_skip(conn)
     assert "cannot create extension vector" in str(exc.value).lower()
+
+
+def test_install_vector_does_not_skip_on_connection_error():
+    """S4 (#2439): a dropped connection is a failure, never a skip."""
+    conn = MagicMock()
+
+    def _execute(stmt: Any) -> _FakeResult:
+        if _VECTOR_AVAIL_SQL in str(stmt):
+            return _FakeResult(1)
+        raise OperationalError(
+            "CREATE EXTENSION IF NOT EXISTS vector",
+            {},
+            Exception("server closed the connection unexpectedly"),
+        )
+
+    conn.execute.side_effect = _execute
+    with pytest.raises(OperationalError):
+        install_vector_extension_or_skip(conn)
 
 
 def test_prepare_storage_isolated_never_drops_storage_buckets():

@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import NotSupportedError, ProgrammingError
 
 from core.postgres_posture import collect_postgres_posture
 
@@ -30,26 +31,58 @@ def install_vector_extension_or_skip(conn: Any) -> None:
         pytest.skip("pgvector extension not available on this PostgreSQL server")
     try:
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-    except Exception as exc:
+    except (ProgrammingError, NotSupportedError) as exc:
+        # 42501 (privilege, ProgrammingError) and 0A000 (NotSupportedError) only.
+        # A missing package is caught by the pg_available_extensions check above;
+        # connection errors (OperationalError) and other DBAPI errors propagate.
         pytest.skip(
             "cannot CREATE EXTENSION vector "
-            f"(missing privilege or package): {type(exc).__name__}: {exc}"
+            f"(missing privilege or unsupported feature): {type(exc).__name__}: {exc}"
         )
 
 
-def prepare_storage_schema_isolated(conn: Any) -> None:
-    """Ensure storage schema exists for USAGE tests without touching real buckets."""
+def prepare_storage_schema_isolated(conn: Any) -> tuple[bool, bool]:
+    """Ensure storage schema exists for USAGE tests without touching real buckets.
+
+    Returns (created_schema, created_table): what this call created, so the
+    teardown drops only objects the test itself made (#2439 S3 hygiene).
+    """
+    schema_existed = bool(
+        conn.execute(
+            text("SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'storage')")
+        ).scalar()
+    )
     conn.execute(text("CREATE SCHEMA IF NOT EXISTS storage"))
     buckets_exists = conn.execute(
         text("SELECT to_regclass('storage.buckets') IS NOT NULL")
     ).scalar()
     if buckets_exists:
-        return
+        return (not schema_existed, False)
+    table_existed = bool(
+        conn.execute(
+            text("SELECT to_regclass(:qname) IS NOT NULL").bindparams(
+                qname=f"storage.{DT16_ISOLATED_STORAGE_TABLE}"
+            )
+        ).scalar()
+    )
     conn.execute(
         text(
             f"CREATE TABLE IF NOT EXISTS storage.{DT16_ISOLATED_STORAGE_TABLE} (id serial PRIMARY KEY)"
         )
     )
+    return (not schema_existed, not table_existed)
+
+
+def _cleanup_storage_isolated(
+    conn: Any, created_schema: bool, created_table: bool
+) -> None:
+    """Drop only what prepare_storage_schema_isolated created in this run."""
+    if created_table:
+        conn.execute(
+            text(f"DROP TABLE IF EXISTS storage.{DT16_ISOLATED_STORAGE_TABLE}")
+        )
+    if created_schema:
+        conn.execute(text("DROP SCHEMA IF EXISTS storage"))
 
 
 def _current_database(conn: Any) -> str:
@@ -74,8 +107,22 @@ def _url_for_role(base_url: str, username: str, password: str) -> str:
     )
 
 
+def _drop_role_without_storage_usage(conn: Any) -> None:
+    """Drop the scan role, revoking its database grant first (a role with privileges cannot be dropped)."""
+    exists = conn.execute(
+        text("SELECT 1 FROM pg_roles WHERE rolname = :r").bindparams(
+            r=DT16_NO_STORAGE_ROLE
+        )
+    ).scalar()
+    if not exists:
+        return
+    dbname = _current_database(conn)
+    conn.execute(text(f'REVOKE ALL ON DATABASE "{dbname}" FROM {DT16_NO_STORAGE_ROLE}'))
+    conn.execute(text(f"DROP ROLE {DT16_NO_STORAGE_ROLE}"))
+
+
 def _setup_role_without_storage_usage(conn: Any, password: str) -> None:
-    conn.execute(text(f"DROP ROLE IF EXISTS {DT16_NO_STORAGE_ROLE}"))
+    _drop_role_without_storage_usage(conn)
     conn.execute(
         text(f"CREATE ROLE {DT16_NO_STORAGE_ROLE} LOGIN PASSWORD :pw").bindparams(
             pw=password
@@ -88,16 +135,11 @@ def _setup_role_without_storage_usage(conn: Any, password: str) -> None:
     conn.execute(text(f"REVOKE USAGE ON SCHEMA storage FROM {DT16_NO_STORAGE_ROLE}"))
 
 
-def _teardown_role_without_storage_usage(conn: Any) -> None:
-    conn.execute(text(f"DROP ROLE IF EXISTS {DT16_NO_STORAGE_ROLE}"))
-
-
 def _drop_dt16_live_fixtures(conn: Any) -> None:
     conn.execute(text("DROP POLICY IF EXISTS dt16_p_all ON dt16_permissive"))
     conn.execute(text("DROP TABLE IF EXISTS dt16_clients"))
     conn.execute(text("DROP TABLE IF EXISTS dt16_permissive"))
     conn.execute(text("DROP TABLE IF EXISTS dt16_docs"))
-    conn.execute(text(f"DROP TABLE IF EXISTS storage.{DT16_ISOLATED_STORAGE_TABLE}"))
 
 
 @pytest.mark.skipif(
@@ -161,9 +203,10 @@ def test_dt1_6_l1_storage_schema_without_usage_is_unavailable():
                 pytest.skip(
                     "database user cannot CREATE ROLE for storage USAGE isolation test"
                 )
-            prepare_storage_schema_isolated(conn)
-            _setup_role_without_storage_usage(conn, role_password)
+            created_schema = created_table = False
             try:
+                created_schema, created_table = prepare_storage_schema_isolated(conn)
+                _setup_role_without_storage_usage(conn, role_password)
                 scan_url = _url_for_role(url, DT16_NO_STORAGE_ROLE, role_password)
                 scan_eng = create_engine(scan_url, isolation_level="AUTOCOMMIT")
                 try:
@@ -176,6 +219,7 @@ def test_dt1_6_l1_storage_schema_without_usage_is_unavailable():
                 assert storage["status"] == "unavailable"
                 assert storage["error"] == "ProgrammingError"
             finally:
-                _teardown_role_without_storage_usage(conn)
+                _drop_role_without_storage_usage(conn)
+                _cleanup_storage_isolated(conn, created_schema, created_table)
     finally:
         admin_eng.dispose()
