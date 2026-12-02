@@ -78,6 +78,19 @@ Validação local (sem push):
 
 ---
 
+## Teste live de postura PostgreSQL (bump de versão, pelo Maestro)
+
+O teste live `tests/test_postgres_posture_live.py` (T1.6 / T1.10 / T1.12) **não** roda no CI nem no `check-all`: tem o marcador `pg_live`, que o `pyproject.toml` exclui da coleta padrão (sem skip e sem ruído de deselect). Ele roda **no bump de versão**, conduzido pelo **Maestro** (o handler fica no repositório do Maestro, em `handlers/`; #2451):
+
+1. subir um PostgreSQL descartável com pgvector (contêiner efêmero, por exemplo `pgvector/pgvector:pg16`, nunca um banco compartilhado);
+2. exportar `DATA_BOAR_TEST_PG_URL` apontando para ele;
+3. rodar `pytest -m pg_live tests/test_postgres_posture_live.py` **duas vezes seguidas** (a segunda prova que a limpeza não deixou resíduo, #2448 B1);
+4. apagar o contêiner e registrar a saída como evidência da release.
+
+Nenhum serviço, Docker ou contêiner entra em workflow do GitHub nem no `check-all` por causa deste teste.
+
+---
+
 ## Alinhamento A1 / A2 / S4 (não paranoico, apenas ordenado)
 
 - **A1 (Dependabot / –1):** Manter **`pyproject.toml`**, **`uv.lock`**, **`requirements.txt`** sincronizados; executar **`.\scripts\check-all.ps1`** antes do merge. Use **`.\scripts\maintenance-check.ps1`** para um snapshot rápido de Dependabot + Scout.

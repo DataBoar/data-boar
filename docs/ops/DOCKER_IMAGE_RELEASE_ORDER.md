@@ -82,6 +82,19 @@ Do **not** keep a parallel GIL-on Hub tag for the same semver.
 
 ---
 
+## Live PostgreSQL posture test (version bump, via Maestro)
+
+The live test `tests/test_postgres_posture_live.py` (T1.6 / T1.10 / T1.12) is **not** part of CI or `check-all`: it carries the `pg_live` marker, which `pyproject.toml` excludes from default collection (no skip, no deselect noise). It runs **at the version bump**, driven by the **Maestro** (the handler lives in the Maestro repository, `handlers/`; #2451):
+
+1. start a throwaway PostgreSQL with pgvector (ephemeral container, e.g. `pgvector/pgvector:pg16`, never a shared database);
+2. export `DATA_BOAR_TEST_PG_URL` pointing at it;
+3. run `pytest -m pg_live tests/test_postgres_posture_live.py` **twice in a row** (the second run proves the teardown left nothing behind, #2448 B1);
+4. remove the container and record the output as release evidence.
+
+No service, Docker or container enters a GitHub workflow or `check-all` for this test.
+
+---
+
 ## A1 / A2 / S4 alignment (not paranoid, just ordered)
 
 - **A1 (Dependabot / –1):** Keep **`pyproject.toml`**, **`uv.lock`**, **`requirements.txt`** aligned; run **`.\scripts\check-all.ps1`** before merge. Use **`.\scripts\maintenance-check.ps1`** for a quick Dependabot + Scout snapshot.
