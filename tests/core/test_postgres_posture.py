@@ -296,40 +296,43 @@ def test_dt1_6_12_executive_json_and_split_inventory():
 
 
 def test_dt1_6_13_tier_and_allowed(monkeypatch: pytest.MonkeyPatch):
-    assert FEATURE_TIER_MAP["postgres_exposure_lens"] is Tier.ENTERPRISE
     reset_license_guard_for_tests()
-    assert postgres_posture_allowed({"licensing": {"mode": "open"}}) is True
-    reset_license_guard_for_tests()
-    assert (
-        postgres_posture_allowed(
-            {"licensing": {"mode": "open", "effective_tier": "enterprise"}}
+    try:
+        assert FEATURE_TIER_MAP["postgres_exposure_lens"] is Tier.ENTERPRISE
+        assert postgres_posture_allowed({"licensing": {"mode": "open"}}) is True
+        reset_license_guard_for_tests()
+        assert (
+            postgres_posture_allowed(
+                {"licensing": {"mode": "open", "effective_tier": "enterprise"}}
+            )
+            is True
         )
-        is True
-    )
-    reset_license_guard_for_tests()
-    assert (
-        postgres_posture_allowed(
-            {"licensing": {"mode": "open", "effective_tier": "pro"}}
+        reset_license_guard_for_tests()
+        assert (
+            postgres_posture_allowed(
+                {"licensing": {"mode": "open", "effective_tier": "pro"}}
+            )
+            is False
         )
-        is False
-    )
-    reset_license_guard_for_tests()
-    assert (
-        postgres_posture_allowed(
-            {"licensing": {"mode": "open", "effective_tier": "community"}}
+        reset_license_guard_for_tests()
+        assert (
+            postgres_posture_allowed(
+                {"licensing": {"mode": "open", "effective_tier": "community"}}
+            )
+            is False
         )
-        is False
-    )
 
-    class _BrokenGuard:
-        def is_allowed(self, _feature: str) -> bool:
-            raise RuntimeError("guard broken")
+        class _BrokenGuard:
+            def is_allowed(self, _feature: str) -> bool:
+                raise RuntimeError("guard broken")
 
-    monkeypatch.setattr(
-        "core.postgres_posture.get_license_guard",
-        lambda _cfg: _BrokenGuard(),
-    )
-    assert postgres_posture_allowed({}) is False
+        monkeypatch.setattr(
+            "core.postgres_posture.get_license_guard",
+            lambda _cfg: _BrokenGuard(),
+        )
+        assert postgres_posture_allowed({}) is False
+    finally:
+        reset_license_guard_for_tests()
 
 
 def test_dt1_6_13b_inter_query_delay(monkeypatch: pytest.MonkeyPatch):

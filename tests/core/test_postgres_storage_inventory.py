@@ -18,4 +18,4 @@ def test_a2410_t1_4_bucket_query_uses_id_column_not_bucket_id() -> None:
     assert "bucket_id" not in select_part
     assert " id" in select_part.replace("\n", " ")
     for col in ("name", "public", "file_size_limit", "allowed_mime_types"):
-        assert col in query_text
+        assert col in select_part

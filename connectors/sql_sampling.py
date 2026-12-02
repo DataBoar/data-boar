@@ -122,6 +122,8 @@ PREFIX_PROBE_DIALECTS: frozenset[str] = frozenset(
         "sqlite",
         "postgresql",
         "postgres",
+        "redshift",
+        "citus",
         "mysql",
         "mariadb",
         "mssql",
@@ -1104,7 +1106,7 @@ class SamplingManager:
             return _plan_prefix_mssql(
                 safe_col, safe_schema, safe_table, schema, lim, prefix_bytes
             )
-        if d in ("postgresql", "postgres"):
+        if d in ("postgresql", "postgres", "redshift", "citus"):
             return _plan_prefix_postgresql(
                 safe_col, safe_schema, safe_table, schema, lim, prefix_bytes
             )

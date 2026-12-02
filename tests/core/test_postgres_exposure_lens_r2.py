@@ -37,6 +37,6 @@ def test_r2_correlate_does_not_lowercase_table_name():
         [{"schema": "Sales", "table": "CustomerAccounts", "sensitivity_level": "HIGH"}],
     )
     assert calls
-    for params in calls:
-        if "table" in params:
-            assert params["table"] == "CustomerAccounts"
+    table_binds = [params["table"] for params in calls if "table" in params]
+    assert table_binds, "correlate_exposure_for_table must bind :table at least once"
+    assert all(name == "CustomerAccounts" for name in table_binds)

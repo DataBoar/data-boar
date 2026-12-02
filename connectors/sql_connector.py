@@ -1102,7 +1102,7 @@ class SQLConnector:
         limit: int,
     ) -> list[bytes]:
         use_limit = resolve_sql_sample_limit(limit)
-        dialect = self.engine.dialect.name if self.engine else ""
+        dialect = self._effective_sampling_dialect()
         safe_col = column_name.replace('"', '""')
         safe_table = table.replace('"', '""')
         safe_schema = (schema or "").replace('"', '""')
@@ -1123,10 +1123,7 @@ class SQLConnector:
             **(oracle_raw if (dialect or "").lower() == "oracle" else {}),
         )
         with self.engine.connect() as conn, conn.begin():
-            if dialect in ("postgresql", "postgres") and to:
-                conn.execute(
-                    text("SET LOCAL statement_timeout = :mt").bindparams(mt=int(to))
-                )
+            self._set_local_sample_statement_timeout(conn)
             rows = execute_column_sample_plan(conn, plan)
         out: list[bytes] = []
         for row in rows:
@@ -1220,12 +1217,7 @@ class SQLConnector:
                             get_logger().info(msg)
                         except Exception:
                             pass  # best-effort audit logging — never break sampling for a log line
-                    if dialect in ("postgresql", "postgres") and to:
-                        conn.execute(
-                            text("SET LOCAL statement_timeout = :mt").bindparams(
-                                mt=int(to)
-                            )
-                        )
+                    self._set_local_sample_statement_timeout(conn)
                     rows = execute_column_sample_plan(conn, plan)
         except Exception as e:
             target_name = str(self.config.get("name") or "database")
@@ -1291,10 +1283,7 @@ class SQLConnector:
         )
         try:
             with self.engine.connect() as conn, conn.begin():
-                if dialect in ("postgresql", "postgres") and to:
-                    conn.execute(
-                        text("SET LOCAL statement_timeout = :mt").bindparams(mt=int(to))
-                    )
+                self._set_local_sample_statement_timeout(conn)
                 rows = execute_column_sample_plan(conn, plan)
         except Exception as exc:
             raise RuntimeError("L3 column projection failed") from exc
@@ -1395,6 +1384,16 @@ class SQLConnector:
             if variant in ("redshift", "citus"):
                 return variant
         return name
+
+    def _set_local_sample_statement_timeout(self, conn) -> None:
+        """Apply PG ``SET LOCAL statement_timeout`` for sampling (incl. citus/redshift variants)."""
+        to = self._sample_statement_timeout_ms
+        if not to:
+            return
+        eng = (self.engine.dialect.name if self.engine else "").lower()
+        if eng not in ("postgresql", "postgres"):
+            return
+        conn.execute(text("SET LOCAL statement_timeout = :mt").bindparams(mt=int(to)))
 
     def _save_postgres_posture(
         self, target_name: str, engine_name: str, *, partial_resume: bool
