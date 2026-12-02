@@ -55,6 +55,8 @@ tmp_completao_*.yaml
 !core/licensing/license-mldsa-pub-v1.pem
 !tests/data/licensing_hybrid/*.pem
 core/licensing/_build_digest.txt
+# Signed per-release by the operator on his TTY, packaged from disk at build time, never committed.
+core/licensing/integrity_manifest.json
 *.p12
 *.pfx
 *.jks

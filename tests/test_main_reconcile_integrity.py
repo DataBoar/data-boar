@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +12,7 @@ from core.integrity_anchor import (
     ensure_integrity_anchor,
     reset_integrity_anchor_for_tests,
 )
+from tests.integrity_manifest_helpers import subprocess_env_without_packaged_manifest
 
 
 def _base_config(tmp_path: Path) -> Path:
@@ -31,7 +33,12 @@ scan:
     return cfg
 
 
-def _run(cfg: Path, extra: list[str]) -> subprocess.CompletedProcess[str]:
+def _run(
+    cfg: Path,
+    extra: list[str],
+    *,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
     repo = Path(__file__).resolve().parents[1]
     cmd = [sys.executable, str(repo / "main.py"), "--config", str(cfg), *extra]
     return subprocess.run(
@@ -41,6 +48,7 @@ def _run(cfg: Path, extra: list[str]) -> subprocess.CompletedProcess[str]:
         cwd=str(repo),
         timeout=60,
         check=False,
+        env=dict(os.environ if env is None else env),
     )
 
 
@@ -79,6 +87,7 @@ def test_reconcile_ok_matching_installed_version(tmp_path: Path) -> None:
     r = _run(
         cfg,
         ["--reconcile-integrity-anchor", "--confirm-upgrade-to", ver],
+        env=subprocess_env_without_packaged_manifest(),
     )
     assert r.returncode == 0, r.stdout + r.stderr
     assert "[OK] integrity event recorded" in r.stdout
