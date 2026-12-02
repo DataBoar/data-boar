@@ -79,8 +79,7 @@ def _posture_catalog_script() -> dict[str, list[tuple[Any, ...]]]:
         "select p.oid, p.proname, p.prosecdef, p.proacl from pg_proc p": [],
         "select table_schema, table_name, grantee, privilege_type from info": [],
         "select 1 from information_schema.columns limit 1": [(1,)],
-        "select table_schema, table_name, column_name, udt_name "
-        "from information_schema.columns": [],
+        "select table_schema, table_name, column_name, udt_name from information_schema.columns": [],
         "select to_regclass('storage.buckets') is not null": [(False,)],
     }
 
