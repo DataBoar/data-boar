@@ -73,7 +73,7 @@ Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de s
 | T1.6 | Ligar a lente de exposição, o inventário de Storage e o detector RAG à varredura (inclui R1: coluna `id` de `storage.buckets`; R2: `table_privileges`) | #2432 | Mesclado na PR épica #2436 | backend |
 | T1.7 | Fazer o T1.2 (Redshift e Citus) valer na varredura | #2433 | Mesclado na PR épica #2436 | backend |
 | T1.8 | Varredura principal não amostra a coluna pgvector | #2434 | Mesclado na PR épica #2436 | backend |
-| T1.9 | CI: serviço PostgreSQL para os testes de lente (arquivo de gate; PR dedicada, por último, com selo) | #2435 | Não iniciada | backend |
+| ~~T1.9~~ | ~~CI: serviço PostgreSQL para os testes de lente~~ Cancelada por ordem do operador (2026-12-02): sem Postgres nem contêiner no CI. O live roda local e descartável, com a saída colada na PR. ID não volta. | #2435 | Encerrada, não planejada | backend |
 | T1.10 | Higiene do teste live de postura PostgreSQL (achados da cyber na #2436); entra antes das demais trilhas T | #2439 | Mesclada na PR #2448 | backend |
 
 ## Trilhas aprovadas (ordem do operador, 30/nov/2026)
@@ -85,7 +85,7 @@ Estados conferidos por issues e arquivos no `origin/main` em 30/nov; "não inici
 | Trilha | Conteúdo | Estado [V] |
 |---|---|---|
 | T0 | Fechar o v1.8.1 | Em andamento: 42 fechadas, 22 abertas |
-| T1 | PostgreSQL: compatibilidade | T1.1 (#2411) e T1.2 (#2413) mesclados; o T1.2 **não é exercido pela varredura** (T1.7, #2433). PR épica #2436 mesclada (T1.6 a T1.8 e documentação #2422). Falta T1.10 (#2439, PR própria) e T1.9; o épico #2410 fecha com a T1.9. T1.9 (#2435, CI, gate) em PR dedicada, por último, com selo |
+| T1 | PostgreSQL: compatibilidade | T1.1 (#2411) e T1.2 (#2413) mesclados; o T1.2 **não é exercido pela varredura** (T1.7, #2433). PR épica #2436 mesclada (T1.6 a T1.8 e documentação #2422). T1.10 mesclada na #2448; T1.9 cancelada. O épico #2410 fecha sem ela. T1.9 (#2435, CI, gate) em PR dedicada, por último, com selo |
 | T2 | PostgreSQL: exposição e RAG | **Não entregue.** Código mesclado dentro do épico T1 (T1.3 #2414, T1.4 #2415, T1.5 #2416), mas a lente de exposição, o inventário de Storage e o detector RAG não são chamados pela varredura (só testes e, no caso da lente, o detector RAG os importam). Há ainda 7 defeitos relatados por auditor, não conferidos. Ninguém trabalhando; falta o plano para aprovação |
 | T3 | Contrato de credencial (#2367) | Desenho e plano na PR #2421; implementação não iniciada |
 | T4 | HubSpot (#1730) | Não iniciada na trilha; já existe `connectors/hubspot_connector.py` |
