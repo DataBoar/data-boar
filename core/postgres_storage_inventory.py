@@ -38,8 +38,7 @@ from sqlalchemy import text
 # Fixed catalog queries — metadata columns only. The object body lives in
 # ``storage.objects.body`` and is deliberately absent from both queries.
 _BUCKETS_QUERY = text(
-    "SELECT bucket_id, name, public, file_size_limit, allowed_mime_types "
-    "FROM storage.buckets"
+    "SELECT id, name, public, file_size_limit, allowed_mime_types FROM storage.buckets"
 )
 _OBJECTS_METADATA_QUERY = text(
     "SELECT bucket_id, name, owner, metadata FROM storage.objects LIMIT 1000"

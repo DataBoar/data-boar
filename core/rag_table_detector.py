@@ -146,7 +146,14 @@ def _attach_isolation_markers(
     if lens is None:
         return
     enriched = lens.correlate_exposure_for_table(
-        connection, [{"table": row_out["table"], "sensitivity_level": "HIGH"}]
+        connection,
+        [
+            {
+                "schema": row_out["schema"],
+                "table": row_out["table"],
+                "sensitivity_level": "HIGH",
+            }
+        ],
     )
     if not enriched:
         return

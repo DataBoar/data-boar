@@ -69,15 +69,22 @@ Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de s
 | 5.6 | Dívida de lint: demais erros de `pyright` em `tests/` (265) e decisão sobre um gate; precisa de desenho em lotes antes de implementar | #2426 | Não iniciada | a definir |
 | 5.7 | CI: `apt-get update` estoura os 420 s no runner; falta confirmar a causa; PR dedicada de gate, com selo | #2428 | Não iniciada; próxima depois da #2427 | dev externo (opencode) |
 | 5.8 | Transformar as lições de 01/dez em testes, gates ou regras | #2429 | Não iniciada | a definir |
+| 5.9 | Endurecer a regra de merge autônomo e alinhar ADRs antes de instalar o `merge-green --pm` | #2431 | Não iniciada | a definir |
+| T1.6 | Ligar a lente de exposição, o inventário de Storage e o detector RAG à varredura (inclui R1: coluna `id` de `storage.buckets`; R2: `table_privileges`) | #2432 | Desenho na PR do épico T1; testes do QA e implementação a seguir | backend |
+| T1.7 | Fazer o T1.2 (Redshift e Citus) valer na varredura | #2433 | Em revisão na PR épica #2436 | backend |
+| T1.8 | Varredura principal não amostra a coluna pgvector | #2434 | Em revisão na PR épica #2436 | backend |
+| T1.9 | CI: serviço PostgreSQL para os testes de lente (arquivo de gate; PR dedicada, por último, com selo) | #2435 | Não iniciada | backend |
 
 ## Trilhas aprovadas (ordem do operador, 30/nov/2026)
+
+**Sequência das trilhas (ordem do operador, 2026-12-01):** T1 e T2 juntas na PR épica #2436; depois **T8** (Microsoft 365: #2260 é a P1, a prova real exige o login por código de dispositivo do operador; depois #2272, #2266, #2262), **T7** (Azure: reproduzir a #2369 com um teste antes de qualquer trabalho; só então a #2368), e por último **T4, T5 e T6** (precisam de definição: #1730 é pesquisa e as ondas do CRM não estão definidas). **T3 (#2367) fora da fila**: candidato de diagnóstico automático, sem defeito reproduzido, com o rótulo `aguardando-decisao` até o operador decidir. Cada trilha é uma PR épica com `Closes` das suas issues, pelo fluxo completo. T9 a T13 ficam para depois, quando forem quebradas em tarefas.
 
 Estados conferidos por issues e arquivos no `origin/main` em 30/nov; "não iniciada na trilha" não exclui código anterior a ela.
 
 | Trilha | Conteúdo | Estado [V] |
 |---|---|---|
 | T0 | Fechar o v1.8.1 | Em andamento: 42 fechadas, 22 abertas |
-| T1 | PostgreSQL: compatibilidade | Código mesclado (T1.1 #2411, T1.2 #2413); ligação do T1.2 à varredura não reconferida; épico #2410 aberto |
+| T1 | PostgreSQL: compatibilidade | T1.1 (#2411) e T1.2 (#2413) mesclados; o T1.2 **não é exercido pela varredura** (T1.7, #2433). PR épica #2436 em andamento (Cursor no código, opencode na documentação #2422): desenho T1.6, plano, documentação EN e pt-BR já commitados; testes de aceitação e implementação a seguir; o épico #2410 fecha com ela. T1.9 (#2435, CI, gate) em PR dedicada, por último, com selo |
 | T2 | PostgreSQL: exposição e RAG | **Não entregue.** Código mesclado dentro do épico T1 (T1.3 #2414, T1.4 #2415, T1.5 #2416), mas a lente de exposição, o inventário de Storage e o detector RAG não são chamados pela varredura (só testes e, no caso da lente, o detector RAG os importam). Há ainda 7 defeitos relatados por auditor, não conferidos. Ninguém trabalhando; falta o plano para aprovação |
 | T3 | Contrato de credencial (#2367) | Desenho e plano na PR #2421; implementação não iniciada |
 | T4 | HubSpot (#1730) | Não iniciada na trilha; já existe `connectors/hubspot_connector.py` |
@@ -179,6 +186,9 @@ Itens P1 abertos [V]:
 |---|---|---|---|
 | P3 | O alvo do OneDrive deve ler o drive inteiro, incluindo a raiz? Hoje o conector recusa a raiz (2 arquivos e o "Cofre Pessoal" ficam de fora). | O operador respondeu primeiro "subpastas bastam, a raiz por encomenda" e depois "completa a raiz também". Suposição: ler a raiz por chave explícita no config, na tarefa 2206.10, sem default; só vira imagem nova quando ele mandar. | Seção 2, limites conhecidos |
 | P9 | Os scripts da demo (`apply_config.py`, `check_reboot.sh`, build, sondas M365) entram no repositório (e onde) ou ficam em `~/.cache/claude-pm`? | Ficam onde estão, até a decisão. O operador já mandou não versionar o `smoke-demo.sh`. | Seção 3 |
+| P12 | Lente PostgreSQL (T1.6): o rótulo `public_readable` engana em Postgres comum, onde RLS desligado é o padrão. | Manter o rótulo e pôr uma nota fixa na aba do relatório. | T1.6 |
+| P13 | A lente PostgreSQL roda sempre que a licença permite, ou só com opt-in no config? | Sempre que a licença permite. | T1.6 |
+| P14 | Na retomada de uma varredura interrompida, as tabelas já concluídas ficam de fora da lente? | Sim, com a marca `partial_resume` visível no relatório. | T1.6 |
 | P11 | Senha escrita no config (#2367, P-1 do desenho): recusar já ou avisar por uma versão antes? | Aviso de depreciação por uma versão, com modo estrito opcional; recusa vira padrão na versão seguinte. | #2367 |
 
 — project-manager

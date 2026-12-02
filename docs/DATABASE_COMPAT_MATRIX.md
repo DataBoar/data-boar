@@ -36,6 +36,15 @@ smoke results upgrade cells one at a time.
 
 ## PostgreSQL family (epic #2410, plan `docs/plans/PLAN_POSTGRES_FAMILY_COMPAT.md` — internal)
 
+**T1 posture lenses (exposure, RAG catalog, Supabase Storage phase A)** are **wired into the main
+`SQLConnector` PostgreSQL scan path** when Enterprise licensing allows (`postgres_exposure_lens`).
+Operator-facing behavior and tier gates:
+[TECH_GUIDE.md — T1 PostgreSQL features](TECH_GUIDE.md#t1-postgresql-features-posture-storage-inventory-rag-detector),
+[USAGE.md — T1 PostgreSQL features](USAGE.md#t1-postgresql-features-posture-storage-inventory-rag-detector).
+Portuguese mirrors:
+[TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md#t1-postgresql-features-posture-storage-inventory-rag-detector),
+[USAGE.pt_BR.md](USAGE.pt_BR.md#t1-postgresql-features-posture-storage-inventory-rag-detector).
+
 Baseline facts (verified in `origin/main`, 2026-11-30): every `type: database` target
 with `driver: postgresql` (alias `postgres`) already flows through the `SQLConnector`
 with hostaddr guard pins, per-session `statement_timeout`, `TABLESAMPLE SYSTEM`

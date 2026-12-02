@@ -1073,6 +1073,46 @@ PMO: this checklist is the **scan protocol** you attach to the audit file. CISO:
 
 Independent validation and certification are a large part of why commercial forensic workbenches (examples: **FTK**, **Magnet AXIOM**) are expensive. Data Boar’s **open-core** model does **not** claim equivalence with those products or with CFTT-listed imagers. It is a **complementary** path: **transparent code** plus **ADR-0007** synthetic validation, appropriate for **PII inventory and compliance support**. Official *laudo* and disk/RAM acquisition stay with accredited DFIR tools and experts ([ADR-0025](adr/ADR-0025-compliance-positioning-evidence-inventory-not-legal-conclusion-engine.md)).
 
+## T1 PostgreSQL features (posture, storage inventory, RAG detector)
+
+These features ship in epic **#2410** and are described in the design **`docs/desenho/T1.6.md`** and the plan **`docs/plans/PLAN_POSTGRES_FAMILY_COMPAT.md`**.
+
+**Scan integration:** after each PostgreSQL target finishes column sampling, `SQLConnector` calls `collect_postgres_posture` when `postgres_posture_allowed(config)` is true (Enterprise feature `postgres_exposure_lens`). Results land in `data_source_inventory`, the audit inventory protocol `postgresql_posture`, and the Excel worksheet **PostgreSQL exposure** — no separate YAML toggle beyond licensing / effective tier.
+
+### T1.3 — Posture / exposure lens (Enterprise)
+
+The **posture lens** (`core/postgres_posture.py`) runs after a SQL scan and enriches `data_source_inventory.raw_details` with three sub‑payloads: **exposure** (tables with RLS flagged `public_readable`), **RAG** (tables with `vector` + `text` columns), and **Storage phase A** (Supabase bucket metadata). It is **read‑only on the PostgreSQL catalog**: it queries `pg_class`, `pg_policies`, `pg_proc`, and `information_schema.table_privileges` using the same read‑only driver the `SQLConnector` already holds — no credential amplification, no schema change, no migration.
+
+- **Enterprise tier:** the key `postgres_exposure_lens` is set to `Tier.ENTERPRISE` in `core/licensing/tier_features.py`; the feature is on by default in mode `open` and gated by effective tier in restricted tiers.
+- **`public_readable` marker:** when a table has `relrowsecurity = false` (RLS off, the Postgres default) and a HIGH‑sensitivity finding, the lens flags `access_exposure_flag = public_readable`. A table with RLS and a permissive policy (`USING (true)`) gets `policy_risk = permissive_no_tenant`. A `SECURITY DEFINER` function whose grantee role is broad gets `security_definer_exposed`. A `PUBLIC` grant in `table_privileges` produces the same `public_readable` flag (re‑using the primitive from issue #1083).
+- **Fail‑soft contract:** every lens query lives in its own `try/except Exception`; a failure turns the status to `unavailable` with `error` set to the exception class name (never the cell message, per the #2370 pattern). The other two lenses continue unaffected.
+- **Catalog queries only:** the lens never reads user data — it reads only catalog metadata (`pg_class.relrowsecurity`, `pg_policies.qual`, `information_schema.table_privileges.grantee = 'PUBLIC'`). The `public_readable` flag means “row‑level security is off or the `PUBLIC` role holds a grant: any role with access reads every row. It is internet exposure only where an API layer (for example Supabase PostgREST) serves the table. This report is evidence, not a legal conclusion.” (fixed note in the report sheet).
+
+**Perguntas em aberto (para o PM; suposição adotada entre parênteses):**
+
+- **Q1** (cliente/produto) O marcador `public_readable` deve continuar com esse nome em Postgres não‑Supabase, ou o relatório deve mostrar o fato (“RLS off”, “PUBLIC grant”) em vez do rótulo? (Adotada: rótulo do T1.3 como está + nota fixa na aba. Se a resposta for “fato”, muda o módulo T1.3 e as colunas da aba: R2.)
+- **Q2** (produto) Com a licença permitindo, a postura roda sempre ou só com opt‑in no config? (Adotada: sempre que o tier permite, como pede o aceite da #2432. Se for opt‑in, acrescenta‑se uma chave de config lida em `postgres_posture_allowed` e um DT.)
+- **Q3** (técnica) Na retomada, cobrir as tabelas concluídas antes lendo os achados HIGH da sessão no banco? (Adotada: não; `partial_resume` declarado.)
+
+### T1.4 — Supabase Storage inventory (Enterprise)
+
+Phase A of Supabase Storage inventory (`core/postgres_storage_inventory.py`) reads `storage.buckets` metadata columns and a sample of `storage.objects` metadata — **never** object bodies. It is **fail‑soft by design**: a missing `storage` schema, a catalog error or an HTTP failure means “no row / empty page”, never a broken scan. Phase B (content via the Storage API) is out of scope for this acceptance suite.
+
+- **Enterprise tier:** the feature is behind the `postgres_exposure_lens` Enterprise key; the SQL query and REST fallback both require a `*.supabase.co` host allowlist (review #2415).
+- **Buckets catalog query:** `_BUCKETS_QUERY` selects `id`, `name`, `public`, `file_size_limit`, and `allowed_mime_types` from `storage.buckets` (matches current Supabase schema; acceptance fixtures aligned on this branch). Phase B object-body collection via the Storage API remains outside posture phase A.
+- **Fail‑soft contract:** `_fetch_all` catches any exception and returns `[]`; `_require_supabase_host` raises `ValueError` if the host is not `*.supabase.co`; REST paths stream-read with byte caps (review #2415) and abort before buffering past the cap.
+
+### T1.5 — RAG / pgvector table detector (Enterprise)
+
+The RAG detector (`core/rag_table_detector.py`) flags tables that have both a `vector` column (`udt_name = 'vector'`) and a text/varchar/bytea sibling column on the same table (the “embedding + content” pattern). It reuses `core/postgres_exposure_lens.py` from T1.3 for the RLS / permissive-policy signal. The detector is **call‑scoped**: every invocation without the `exposure_lens` parameter always uses the canonical default module, never the lens a previous call left behind (review #2416).
+
+- **Enterprise tier:** the feature is behind the `postgres_exposure_lens` Enterprise key; in mode `open` it runs by default; in restricted tiers it is gated by `effective_tier`.
+- **Positive case:** a table with columns `embedding vector(1536)` and `content text` is flagged as a RAG table; the detector also identifies the text column (the one that goes to `scan_column`), never the vector column.
+- **Negative cases:** a vector‑only table (no text sibling) is not flagged; a text‑only table (no vector column) is not flagged.
+- **Call‑scope dependency injection:** the detector accepts an `exposure_lens` parameter (or a constructor / module‑level setter) so the QA test can inject a stub; a call without the parameter always uses the canonical default module, never the lens left behind by a previous call.
+
+Open questions for the RAG detector align with **T1.3** (exposure lens Q1–Q3); posture opt‑in and partial‑resume defaults apply the same adopted answers unless a future DT narrows RAG‑only behaviour.
+
 ## License and copyright
 
 See [LICENSE](../LICENSE). Project and copyright notice: [NOTICE](../NOTICE). For making copyright and trademark official (registration, registries): [COPYRIGHT_AND_TRADEMARK.md](COPYRIGHT_AND_TRADEMARK.md) ([pt-BR](COPYRIGHT_AND_TRADEMARK.pt_BR.md)).

@@ -115,6 +115,7 @@ except ImportError:
     pass  # optional connector not installed
 
 from core.connector_registry import connector_for_target
+from core.postgres_posture import postgres_posture_allowed
 from core.crypto_audit import (
     StrongCryptoSignal,
     summarize_crypto_from_connection_info,
@@ -578,6 +579,7 @@ class AuditEngine:
             "file_scan": fs_config,
             "_scan_progress": self._scan_progress,
             "_validate_crypto": validate_crypto_enabled(self.config),
+            "_postgres_posture": postgres_posture_allowed(self.config),
         }
         if t in _INTRA_TARGET_POOL_TYPES:
             # #1820: local/NFS-mounted trees get a pool inside the tier budget.

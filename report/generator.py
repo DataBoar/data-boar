@@ -307,6 +307,200 @@ def _coverage_rows(inv_rows: list[dict], finding_targets: set[str]) -> list[dict
     return rows
 
 
+_SHEET_POSTGRES_POSTURE = "PostgreSQL exposure"
+_POSTURE_COLUMNS = (
+    "Target",
+    "Kind",
+    "Schema",
+    "Object",
+    "High findings",
+    "Access exposure",
+    "Policy risk",
+    "SECURITY DEFINER exposed",
+    "Vector column",
+    "Text column",
+    "Bucket public",
+    "Objects (sample)",
+    "Bytes (sample)",
+    "Status",
+    "Note",
+)
+_POSTURE_NOTE = (
+    "Catalog evidence read with the scan credential. 'public_readable' means row-level "
+    "security is off or PUBLIC holds a grant: any role with access reads every row. It is "
+    "internet exposure only where an API layer (for example Supabase PostgREST) serves the "
+    "table. This report is evidence, not a legal conclusion."
+)
+
+
+def _fmt_posture_cell(value: object) -> str:
+    if value is None:
+        return ""
+    if value is False:
+        return "no"
+    if value is True:
+        return "yes"
+    return str(value)
+
+
+def _postgres_posture_rows(inv_rows: list[dict]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for inv in inv_rows:
+        target = str(inv.get("target_name") or "")
+        try:
+            payload = json.loads(str(inv.get("raw_details") or ""))
+        except (json.JSONDecodeError, TypeError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        block = payload.get("postgres_posture")
+        if not isinstance(block, dict):
+            continue
+        _exp_raw = block.get("exposure")
+        exposure: dict[str, Any] = _exp_raw if isinstance(_exp_raw, dict) else {}
+        _rag_raw = block.get("rag")
+        rag: dict[str, Any] = _rag_raw if isinstance(_rag_raw, dict) else {}
+        _stor_raw = block.get("storage")
+        storage: dict[str, Any] = _stor_raw if isinstance(_stor_raw, dict) else {}
+        partial = bool(block.get("partial_resume"))
+        for t in exposure.get("tables") or []:
+            if not isinstance(t, dict):
+                continue
+            rows.append(
+                {
+                    "Target": target,
+                    "Kind": "table",
+                    "Schema": t.get("schema", ""),
+                    "Object": t.get("table", ""),
+                    "High findings": t.get("high_findings", ""),
+                    "Access exposure": _fmt_posture_cell(t.get("access_exposure_flag")),
+                    "Policy risk": _fmt_posture_cell(t.get("policy_risk")),
+                    "SECURITY DEFINER exposed": _fmt_posture_cell(
+                        t.get("security_definer_exposed")
+                    ),
+                    "Vector column": "",
+                    "Text column": "",
+                    "Bucket public": "",
+                    "Objects (sample)": "",
+                    "Bytes (sample)": "",
+                    "Status": "",
+                    "Note": "",
+                }
+            )
+        for t in rag.get("tables") or []:
+            if not isinstance(t, dict):
+                continue
+            rows.append(
+                {
+                    "Target": target,
+                    "Kind": "rag_table",
+                    "Schema": t.get("schema", ""),
+                    "Object": t.get("table", ""),
+                    "High findings": "",
+                    "Access exposure": _fmt_posture_cell(t.get("access_exposure_flag")),
+                    "Policy risk": _fmt_posture_cell(t.get("policy_risk")),
+                    "SECURITY DEFINER exposed": "",
+                    "Vector column": t.get("vector_column", ""),
+                    "Text column": t.get("text_column", ""),
+                    "Bucket public": "",
+                    "Objects (sample)": "",
+                    "Bytes (sample)": "",
+                    "Status": "",
+                    "Note": "",
+                }
+            )
+        for b in storage.get("buckets") or []:
+            if not isinstance(b, dict):
+                continue
+            rows.append(
+                {
+                    "Target": target,
+                    "Kind": "storage_bucket",
+                    "Schema": "",
+                    "Object": b.get("name", ""),
+                    "High findings": "",
+                    "Access exposure": "",
+                    "Policy risk": "",
+                    "SECURITY DEFINER exposed": "",
+                    "Vector column": "",
+                    "Text column": "",
+                    "Bucket public": _fmt_posture_cell(b.get("public")),
+                    "Objects (sample)": b.get("object_count", ""),
+                    "Bytes (sample)": _readable_bytes(int(b.get("total_bytes") or 0)),
+                    "Status": "",
+                    "Note": "",
+                }
+            )
+
+        def _lens_row(kind: str, status: str, error: str | None, note: str) -> None:
+            rows.append(
+                {
+                    "Target": target,
+                    "Kind": "lens",
+                    "Schema": "",
+                    "Object": kind,
+                    "High findings": "",
+                    "Access exposure": "",
+                    "Policy risk": "",
+                    "SECURITY DEFINER exposed": "",
+                    "Vector column": "",
+                    "Text column": "",
+                    "Bucket public": "",
+                    "Objects (sample)": "",
+                    "Bytes (sample)": "",
+                    "Status": status,
+                    "Note": note,
+                }
+            )
+
+        if exposure.get("status") == "unavailable":
+            _lens_row(
+                "exposure",
+                "unavailable",
+                exposure.get("error"),
+                str(exposure.get("error") or ""),
+            )
+        if rag.get("status") == "unavailable":
+            _lens_row(
+                "rag", "unavailable", rag.get("error"), str(rag.get("error") or "")
+            )
+        if storage.get("status") == "unavailable":
+            _lens_row(
+                "storage",
+                "unavailable",
+                storage.get("error"),
+                str(storage.get("error") or ""),
+            )
+        if exposure.get("truncated"):
+            _lens_row("exposure", "", None, "truncated at 500")
+        if rag.get("truncated"):
+            _lens_row("rag", "", None, "truncated at 500")
+        if storage.get("truncated"):
+            _lens_row("storage", "", None, "truncated at 500")
+        if partial:
+            _lens_row(
+                "scan",
+                "",
+                None,
+                "resumed run: tables completed before the interruption are not in this sheet",
+            )
+    return rows
+
+
+def _write_postgres_posture_sheet(writer: Any, rows: list[dict[str, Any]]) -> None:
+    if not rows:
+        return
+    _excel_safe_dataframe(pd.DataFrame(rows, columns=list(_POSTURE_COLUMNS))).to_excel(
+        writer, sheet_name=_SHEET_POSTGRES_POSTURE, index=False
+    )
+    if getattr(writer, "engine", None) == "openpyxl":
+        try:
+            ws = writer.sheets[_SHEET_POSTGRES_POSTURE]
+            ws.cell(row=1, column=len(_POSTURE_COLUMNS) + 2, value=_POSTURE_NOTE)
+        except Exception:
+            pass
+
+
 def _write_target_coverage_sheet(writer: Any, coverage_rows: list[dict]) -> None:
     if not coverage_rows:
         return
@@ -1394,8 +1588,8 @@ def _write_excel_sheets(
     for r in app_rows_for_sheets or []:
         t = r.get("target_name", "")
         if t and t not in inv_target_names:
-            targets_with_findings[t] = targets_config_lookup.get(
-                t, r.get("source_type", "application")
+            targets_with_findings[t] = (
+                targets_config_lookup.get(t) or r.get("source_type") or "application"
             )
 
     # Build inventory sheet rows: persisted rows first, then not_probed for uncovered targets
@@ -1455,6 +1649,7 @@ def _write_excel_sheets(
             _excel_safe_dataframe(internal_inv_rows).to_excel(
                 writer, sheet_name=_SHEET_DATA_SOURCE_INVENTORY_INTERNAL, index=False
             )
+    _write_postgres_posture_sheet(writer, _postgres_posture_rows(inv_rows))
     # Opt-in strong-crypto sheet (Order 5): only when rows exist (flag was on).
     crypto_rows: list[dict] = []
     if hasattr(db_manager, "get_crypto_controls_audit"):
