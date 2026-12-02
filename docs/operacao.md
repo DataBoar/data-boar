@@ -4,7 +4,7 @@ Modo: autonomo
 Desde: 2026-12-01
 Decidido por: usuario
 Duelo: não
-Dev externo: opencode (plano B: pi) — em tudo o que der para ir por harness externo, inclusive a fila do v1.8.1 (ordem do operador de 2026-11-26: "é para ir pelo harness ext como tudo o q der"). Nas tarefas #2264 e #2270, depois do desenho do arquiteto e dos testes do QA. Cursor segue eventual: só em tarefa crítica (o PM propõe com justificativa escrita na issue; o operador confirma) ou quando o autor pedir. Todo patch de dev externo passa, antes do merge, por uma segunda opinião somente leitura de um harness diferente do que escreveu (hoje, em geral, o Hermes).
+Dev externo: opencode (plano B: pi) — em tudo o que der para ir por harness externo, inclusive a fila do v1.8.1 (ordem do operador de 2026-11-26: "é para ir pelo harness ext como tudo o q der"). Nas tarefas #2264 e #2270, depois do desenho do arquiteto e dos testes do QA. Cursor (composer-2.5, sem fast) executa o restante do T1 na PR épica #2436, por ordem do operador de 2026-12-01 (velocidade; o opencode parava em pedidos de permissão), com o opencode só na documentação. Fora disso, o Cursor segue eventual: só em tarefa crítica (o PM propõe com justificativa escrita na issue; o operador confirma) ou quando o autor pedir. Todo patch de dev externo passa, antes do merge, por uma segunda opinião somente leitura de um harness diferente do que escreveu (hoje, em geral, o Hermes).
 Harness por papel: todos os papéis (arquiteto, QA, devs, revisor, cyber, documentador e os demais) são agnósticos de harness e podem ir por opencode, Cursor, codex, agy, grok, pi, zero ou outro, à escolha do operador (ordem de 2026-11-26). Só o adversarial está combinado com o Hermes, para dar diversidade, e o operador pode mudar isso também. Quem audita ou revisa segue somente leitura.
 Pausa: não
 
@@ -31,6 +31,7 @@ Este arquivo é a fonte do modo do projeto: uma sessão nova do PM lê **este** 
 - **Novas funcionalidades nascem Enterprise** (regra pública do projeto); só descem de tier por decisão do operador, com validação.
 - **Honestidade comercial**: evidência, não conclusão jurídica; nenhuma capacidade ou desempenho afirmado sem artefato. Este repositório é público: nenhum parceiro, cliente, preço, plano comercial ou vetor sob embargo entra em issue, PR, documento ou commit.
 - **Corrigir o que está errado, não só deixar verde**: sem correção frágil, sem teste flaky, sem relaxar uma verificação para passar.
+- **Nenhuma trava de hook impede git ou escrita de agente** (ordem do operador, 2026-12-01: "NUNCA MANDEI IMPEDIR GIT"). Cursor, opencode e Claude Code escrevem, commitam e empurram branch de tarefa neste clone, sob todas as regras acima (ADRs, rituais, um agente por branch, `check-all` com saída 0 lida, pré-voo, o "vai <SHA8>" do operador antes de push e PR, merge só por `merge-green`). O `guard-ops.py` está desligado por ordem do operador; ninguém o reativa nem cria trava nova. Se uma regra ou hook barrar o trabalho, o agente avisa o operador na hora, em vez de contornar.
 - **Não tocar** em PRs de outros agentes ou autores.
 
 ## Documentos: quem responde o quê
