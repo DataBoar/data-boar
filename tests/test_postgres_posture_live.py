@@ -13,6 +13,9 @@ from sqlalchemy.exc import NotSupportedError, ProgrammingError
 
 from core.postgres_posture import collect_postgres_posture
 
+# Excluded from default collection (pyproject addopts); run with `pytest -m pg_live` (#2451).
+pytestmark = pytest.mark.pg_live
+
 DT16_ISOLATED_STORAGE_TABLE = "dt16_hygiene_buckets"
 DT16_NO_STORAGE_ROLE = "dt16_posture_no_storage_usage"
 
