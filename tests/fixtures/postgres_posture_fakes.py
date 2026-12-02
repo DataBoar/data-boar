@@ -72,7 +72,7 @@ def make_autocommit_engine(conn: FakeConn) -> MagicMock:
 
 def exposure_base_script() -> dict[str, list[tuple[Any, ...]]]:
     return {
-        "select relrowsecurity from pg_catalog.pg_class limit 1": [()],
+        "select relrowsecurity from pg_catalog.pg_class limit 1": [(False,)],
         "select c.relname, c.relrowsecurity from pg_class c join pg_namespace n": [],
         "select schemaname, tablename, policyname, qual from pg_policies": [],
         "select p.oid, p.proname, p.prosecdef, p.proacl from pg_proc p": [],

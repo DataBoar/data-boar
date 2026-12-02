@@ -133,7 +133,11 @@ def test_dt1_6_5_exposure_preflight_unavailable_rag_storage_ran():
             sql = str(stmt).strip().lower()
             self.calls.append(sql)
             if sql.startswith("select relrowsecurity from pg_catalog.pg_class limit 1"):
-                raise ProgrammingError("stmt", "params", "SECRET-CELL leaked")
+                raise ProgrammingError(
+                    "stmt",
+                    {},
+                    RuntimeError("preflight failed"),
+                )
             return super().execute(stmt, params)
 
     eng = make_autocommit_engine(_Conn(script))

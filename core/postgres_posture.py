@@ -31,7 +31,7 @@ _STORAGE_COUNT = text("SELECT count(*) FROM storage.buckets")
 def postgres_posture_allowed(config: dict[str, Any]) -> bool:
     try:
         return bool(get_license_guard(config).is_allowed(POSTURE_FEATURE))
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 
@@ -53,7 +53,7 @@ def collect_postgres_posture(
             exposure = _run_exposure(conn, high_tables, inter_query_delay_s)
             rag = _run_rag(conn, inter_query_delay_s)
             storage, supabase_storage_schema = _run_storage(conn, inter_query_delay_s)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         err = type(exc).__name__
         exposure = _unavailable_lens_block("tables", err)
         rag = _unavailable_lens_block("tables", err)
@@ -117,7 +117,7 @@ def _run_exposure(
     try:
         _maybe_sleep(delay_s)
         conn.execute(_EXPOSURE_PREFLIGHT)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return {
             "status": "unavailable",
             "error": type(exc).__name__,
@@ -132,7 +132,7 @@ def _run_exposure(
         _maybe_sleep(delay_s)
         try:
             enriched = postgres_exposure_lens.correlate_exposure_for_table(conn, probe)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug(
                 "exposure_table_failed schema=%s table=%s err=%s",
                 schema,
@@ -163,7 +163,7 @@ def _run_rag(conn: Any, delay_s: float) -> dict[str, Any]:
     try:
         _maybe_sleep(delay_s)
         conn.execute(_RAG_PREFLIGHT)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return {
             "status": "unavailable",
             "error": type(exc).__name__,
@@ -173,7 +173,7 @@ def _run_rag(conn: Any, delay_s: float) -> dict[str, Any]:
     _maybe_sleep(delay_s)
     try:
         rows = rag_table_detector.detect_rag_tables(conn)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return {
             "status": "unavailable",
             "error": type(exc).__name__,
@@ -193,7 +193,7 @@ def _run_storage(conn: Any, delay_s: float) -> tuple[dict[str, Any], bool]:
     _maybe_sleep(delay_s)
     try:
         reg = conn.execute(_STORAGE_REGCLASS).scalar()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return (
             {
                 "status": "unavailable",
@@ -208,7 +208,7 @@ def _run_storage(conn: Any, delay_s: float) -> tuple[dict[str, Any], bool]:
     _maybe_sleep(delay_s)
     try:
         raw = postgres_storage_inventory.collect_bucket_inventory(conn)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return (
             {
                 "status": "unavailable",
@@ -232,7 +232,7 @@ def _run_storage(conn: Any, delay_s: float) -> tuple[dict[str, Any], bool]:
         try:
             _maybe_sleep(delay_s)
             count = int(conn.execute(_STORAGE_COUNT).scalar() or 0)
-        except Exception:  # noqa: BLE001
+        except Exception:
             count = 0
         if count > 0:
             return (

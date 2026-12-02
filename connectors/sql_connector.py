@@ -8,6 +8,7 @@ import logging
 import os
 import threading
 import time
+import warnings
 from collections import deque
 from collections.abc import Set
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -15,6 +16,7 @@ from typing import Any, NamedTuple
 from urllib.parse import quote
 
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.exc import SAWarning
 from sqlalchemy.pool import QueuePool
 
 from connectors.sample_value_dedup import (
@@ -191,7 +193,9 @@ def _tables_from_schema(inspector: Any, schema: str) -> list[dict[str, Any]]:
     out = []
     try:
         for table in inspector.get_table_names(schema=schema):
-            columns = inspector.get_columns(table, schema=schema)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", category=SAWarning)
+                columns = inspector.get_columns(table, schema=schema)
             out.append(
                 {
                     "schema": schema or "",
@@ -213,6 +217,43 @@ def _tables_from_schema(inspector: Any, schema: str) -> list[dict[str, Any]]:
     except Exception:
         pass
     return out
+
+
+_PG_COLUMN_UDT_QUERY = text(
+    """
+    SELECT column_name, udt_name
+    FROM information_schema.columns
+    WHERE table_schema = :schema AND table_name = :table
+    """
+)
+
+
+def _enrich_postgresql_udt_names(engine: Any, tables: list[dict[str, Any]]) -> None:
+    """Fill ``udt_name`` when SQLAlchemy inspector omits it (pgvector reports type NULL)."""
+    if not tables:
+        return
+    try:
+        with engine.connect() as conn:
+            for item in tables:
+                schema = (item.get("schema") or "public").strip() or "public"
+                table = str(item.get("table") or "")
+                if not table:
+                    continue
+                rows = conn.execute(
+                    _PG_COLUMN_UDT_QUERY,
+                    {"schema": schema, "table": table},
+                ).fetchall()
+                by_name = {
+                    str(row[0]): str(row[1])
+                    for row in rows
+                    if row[0] is not None and row[1] is not None
+                }
+                for col in item.get("columns") or []:
+                    name = str(col.get("name") or "")
+                    if name in by_name:
+                        col["udt_name"] = by_name[name]
+    except Exception:
+        pass
 
 
 def _discover_fallback_no_schemas(inspector: Any) -> list[dict[str, Any]]:
@@ -863,6 +904,8 @@ class SQLConnector:
             result.extend(_tables_from_schema(inspector, schema))
         if not result:
             result = _discover_fallback_no_schemas(inspector)
+        if self.engine and (dialect or "").lower() in ("postgresql", "postgres"):
+            _enrich_postgresql_udt_names(self.engine, result)
         return result
 
     def _process_one_finding(
@@ -1261,7 +1304,7 @@ class SQLConnector:
         if self.engine is None:
             raise RuntimeError("SQLConnector.fetch_column_values requires connect()")
         use_limit = max(1, min(int(limit), 10_000))
-        dialect = self.engine.dialect.name if self.engine else ""
+        dialect = self._effective_sampling_dialect()
         safe_col = column_name.replace('"', '""')
         safe_table = table.replace('"', '""')
         safe_schema = (schema or "").replace('"', '""')
@@ -1372,6 +1415,8 @@ class SQLConnector:
         dtype = (data_type or "").strip().lower()
         if not udt and dtype == "vector":
             return True
+        if "nulltype" in dtype or dtype == "null":
+            return udt == "vector"
         return False
 
     def _effective_sampling_dialect(self) -> str:

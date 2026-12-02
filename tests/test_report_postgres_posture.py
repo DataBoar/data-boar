@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from io import BytesIO
+from typing import Any, cast
 
 import pandas as pd
 from openpyxl import load_workbook
@@ -73,7 +74,9 @@ def _sample_payload(**overrides: object) -> dict:
         },
     }
     if overrides:
-        base["postgres_posture"].update(overrides.get("postgres_posture", {}))  # type: ignore[arg-type]
+        pp = overrides.get("postgres_posture")
+        if isinstance(pp, dict):
+            base["postgres_posture"].update(pp)
     return base
 
 
@@ -121,7 +124,7 @@ def test_dt1_6_25_sheet_and_note():
     rows = _postgres_posture_rows(
         [{"target_name": "pg", "raw_details": json.dumps(_sample_payload())}]
     )
-    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+    with pd.ExcelWriter(cast(Any, buf), engine="openpyxl") as writer:
         _write_postgres_posture_sheet(writer, [])
         assert _SHEET_POSTGRES_POSTURE not in writer.sheets
         _write_postgres_posture_sheet(writer, rows)

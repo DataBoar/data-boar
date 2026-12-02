@@ -11,6 +11,9 @@ def test_r2_catalog_uses_table_privileges_not_role_table_grants():
     src = inspect.getsource(lens)
     assert "table_privileges" in src
     assert "role_table_grants" not in src
+    grants_sql = str(lens._PUBLIC_GRANT_QUERY).lower()
+    assert "information_schema.table_privileges" in grants_sql
+    assert ":table" in grants_sql
 
 
 def test_r2_rls_query_binds_schema():

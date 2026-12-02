@@ -71,8 +71,8 @@ Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de s
 | 5.8 | Transformar as lições de 01/dez em testes, gates ou regras | #2429 | Não iniciada | a definir |
 | 5.9 | Endurecer a regra de merge autônomo e alinhar ADRs antes de instalar o `merge-green --pm` | #2431 | Não iniciada | a definir |
 | T1.6 | Ligar a lente de exposição, o inventário de Storage e o detector RAG à varredura (inclui R1: coluna `id` de `storage.buckets`; R2: `table_privileges`) | #2432 | Desenho na PR do épico T1; testes do QA e implementação a seguir | backend |
-| T1.7 | Fazer o T1.2 (Redshift e Citus) valer na varredura | #2433 | Não iniciada | backend |
-| T1.8 | Varredura principal não amostra a coluna pgvector | #2434 | Não iniciada | backend |
+| T1.7 | Fazer o T1.2 (Redshift e Citus) valer na varredura | #2433 | Em revisão na PR épica #2436 | backend |
+| T1.8 | Varredura principal não amostra a coluna pgvector | #2434 | Em revisão na PR épica #2436 | backend |
 | T1.9 | CI: serviço PostgreSQL para os testes de lente (arquivo de gate; PR dedicada, por último, com selo) | #2435 | Não iniciada | backend |
 
 ## Trilhas aprovadas (ordem do operador, 30/nov/2026)

@@ -1059,7 +1059,7 @@ Essas funcionalidades enviadas no **épico #2410** e descritas no desenho **`doc
 
 **Integração na varredura:** após o fim da amostragem de colunas de cada alvo PostgreSQL, o `SQLConnector` chama `collect_postgres_posture` quando `postgres_posture_allowed(config)` é verdadeiro (feature Enterprise `postgres_exposure_lens`). O resultado vai para `data_source_inventory`, o protocolo de inventário `postgresql_posture` e a planilha **PostgreSQL exposure** — não há chave YAML dedicada além de licenciamento / tier efetivo.
 
-### T1.3 — Postura / lente de exposão (Enterprise)
+### T1.3 — Postura / lente de exposição (Enterprise)
 
 A **lente de postura** (`core/postgres_posture.py`) roda após um scan SQL e enriquece `data_source_inventory.raw_details` com três sub-cargas: **exposição** (tabelas com RLS sinalizadas `public_readable`), **RAG** (tabelas com `vector` + `text` colunas) e **Fase A de Storage** (metadados de buckets Supabase). É **apenas-leitura no catalog do PostgreSQL**: consulta `pg_class`, `pg_policies`, `pg_proc` e `information_schema.table_privileges` usando o mesmo driver de leitura já usado pelo `SQLConnector` — sem amplificação de credenciais, sem mudança de schema, sem migração.
 
@@ -1091,11 +1091,7 @@ O detetor RAG (`core/rag_table_detector.py`) sinaliza tabelas que têm tanto uma
 - **Casos negativos:** uma tabela apenas de vector (sem irmã text) não é sinalizada; uma tabela apenas de text (sem coluna vector) não é sinalizada.
 - **Injeção de dependência call‑scope:** o detetor aceita um parâmetro `exposure_lens` (ou um constructor / setter de nível de módulo) para que o teste QA possa injetar um stub; uma chamada sem o parâmetro sempre usa o módulo canonical default, nunca a lente deixada para trás por uma chamada anterior.
 
-**Perguntas em aberto (para o PM; suposição adotada entre parênteses):**
-
-- **Q1** (cliente/produto) O marcador `public_readable` deve continuar com esse nome em Postgres não‑Supabase, ou o relatório deve mostrar o fato ("RLS off", "PUBLIC grant") em vez do rótulo? (Adotada: rótulo do T1.3 como está + nota fixa na aba. Se a resposta for "fato", muda o módulo T1.3 e as colunas da aba: R2.)
-- **Q2** (produto) Com a licença permitindo, a postura roda sempre ou só com opt‑in no config? (Adotada: sempre que o tier permite, como pede o aceite da #2432. Se for opt‑in, acrescenta‑se uma chave de config lida em `postgres_posture_allowed` e um DT.)
-- **Q3** (técnica) Na retomada, cobrir as tabelas concluídas antes lendo os achados HIGH da sessão no banco? (Adotada: não; `partial_resume` declarado.)
+As perguntas em aberto do detetor RAG seguem as **Q1–Q3** da **T1.3** (lente de exposição); opt‑in de postura e `partial_resume` usam as mesmas respostas adotadas salvo DT futuro só para RAG.
 
 ## Licença e direitos autorais
 

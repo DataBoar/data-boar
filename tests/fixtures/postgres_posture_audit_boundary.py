@@ -12,40 +12,14 @@ from connectors.sql_connector import SQLConnector
 from core.engine import AuditEngine
 from core.licensing.guard import reset_license_guard_for_tests
 from report.generator import _SHEET_POSTGRES_POSTURE
-from tests.fixtures.postgres_posture_fakes import FakeConn
+from tests.fixtures.postgres_posture_fakes import FakeConn, FakeCursorResult
 
 _VALID_CPF = "529.982.247-25"
 
 
-class FakeRow:
-    def __init__(self, *values: Any) -> None:
-        self._values = values
-
-    def __getitem__(self, idx: int) -> Any:
-        return self._values[idx]
-
-
-class _FakeCursorResult:
-    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
-        self._rows = rows
-
-    def fetchall(self) -> list[FakeRow]:
-        return [FakeRow(*r) for r in self._rows]
-
-    def fetchone(self):
-        if not self._rows:
-            return None
-        return FakeRow(*self._rows[0])
-
-    def scalar(self) -> Any:
-        if not self._rows:
-            return None
-        return self._rows[0][0]
-
-
 def _base_script() -> dict[str, list[tuple[Any, ...]]]:
     return {
-        "select relrowsecurity from pg_catalog.pg_class limit 1": [()],
+        "select relrowsecurity from pg_catalog.pg_class limit 1": [(False,)],
         "select schemaname, tablename, policyname, qual from pg_policies": [],
         "select p.oid, p.proname, p.prosecdef, p.proacl from pg_proc p": [],
         "select table_schema, table_name, grantee, privilege_type from info": [],
@@ -67,18 +41,18 @@ def conn_factory_at1_6_2() -> FakeConn:
     script = _base_script()
 
     class _Conn(FakeConn):
-        def execute(self, stmt: Any, params: dict | None = None) -> _FakeCursorResult:
+        def execute(self, stmt: Any, params: dict | None = None) -> FakeCursorResult:
             sql = str(stmt).strip().lower()
             table = (params or {}).get("table", "")
             if "select c.relname, c.relrowsecurity" in sql:
                 if table == "permissive_tbl":
-                    return _FakeCursorResult([("permissive_tbl", True)])
+                    return FakeCursorResult([("permissive_tbl", True)])
                 if table == "tenant_tbl":
-                    return _FakeCursorResult([("tenant_tbl", True)])
+                    return FakeCursorResult([("tenant_tbl", True)])
             if "pg_policies" in sql and table == "permissive_tbl":
-                return _FakeCursorResult([("public", "permissive_tbl", "p", "true")])
+                return FakeCursorResult([("public", "permissive_tbl", "p", "true")])
             if "pg_policies" in sql and table == "tenant_tbl":
-                return _FakeCursorResult(
+                return FakeCursorResult(
                     [("public", "tenant_tbl", "p", "(tenant_id = current_setting")]
                 )
             return super().execute(stmt, params)
@@ -207,18 +181,21 @@ def run_pg_audit(
     return Path(report_path)
 
 
-def sheet_rows(xlsx: Path) -> tuple[list[str], list[tuple[Any, ...]]]:
+def sheet_rows(xlsx: Path) -> tuple[list[str | None], list[tuple[Any, ...]]]:
     wb = load_workbook(xlsx, read_only=True, data_only=True)
     try:
         if _SHEET_POSTGRES_POSTURE not in wb.sheetnames:
             return [], []
         ws = wb[_SHEET_POSTGRES_POSTURE]
-        header = [c.value for c in next(ws.iter_rows(min_row=1, max_row=1))]
+        header_cells = next(ws.iter_rows(min_row=1, max_row=1))
+        header: list[str | None] = [
+            str(c.value) if c.value is not None else None for c in header_cells
+        ]
         body = [tuple(row) for row in ws.iter_rows(min_row=2, values_only=True)]
         return header, body
     finally:
         wb.close()
 
 
-def col_index(header: list[str], name: str) -> int:
+def col_index(header: list[str | None], name: str) -> int:
     return header.index(name)

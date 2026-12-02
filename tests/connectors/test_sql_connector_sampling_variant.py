@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 from connectors.sql_connector import SQLConnector
@@ -94,9 +95,12 @@ def test_dt1_7_sample_redshift_variant_sets_local_statement_timeout(
 
     connector.sample("public", "events", "payload", limit=3)
 
-    assert _set_local_statement_timeout_calls(executed), (
+    timeout_calls = _set_local_statement_timeout_calls(executed)
+    assert timeout_calls, (
         "redshift variant must SET LOCAL statement_timeout before sampling"
     )
+    stmt = cast(Any, timeout_calls[0])
+    assert int(stmt._bindparams["mt"].value) == 4200
 
 
 @patch(

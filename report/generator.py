@@ -343,8 +343,8 @@ def _fmt_posture_cell(value: object) -> str:
     return str(value)
 
 
-def _postgres_posture_rows(inv_rows: list[dict]) -> list[dict]:
-    rows: list[dict] = []
+def _postgres_posture_rows(inv_rows: list[dict]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
     for inv in inv_rows:
         target = str(inv.get("target_name") or "")
         try:
@@ -356,11 +356,12 @@ def _postgres_posture_rows(inv_rows: list[dict]) -> list[dict]:
         block = payload.get("postgres_posture")
         if not isinstance(block, dict):
             continue
-        exposure = (
-            block.get("exposure") if isinstance(block.get("exposure"), dict) else {}
-        )
-        rag = block.get("rag") if isinstance(block.get("rag"), dict) else {}
-        storage = block.get("storage") if isinstance(block.get("storage"), dict) else {}
+        _exp_raw = block.get("exposure")
+        exposure: dict[str, Any] = _exp_raw if isinstance(_exp_raw, dict) else {}
+        _rag_raw = block.get("rag")
+        rag: dict[str, Any] = _rag_raw if isinstance(_rag_raw, dict) else {}
+        _stor_raw = block.get("storage")
+        storage: dict[str, Any] = _stor_raw if isinstance(_stor_raw, dict) else {}
         partial = bool(block.get("partial_resume"))
         for t in exposure.get("tables") or []:
             if not isinstance(t, dict):
@@ -486,7 +487,7 @@ def _postgres_posture_rows(inv_rows: list[dict]) -> list[dict]:
     return rows
 
 
-def _write_postgres_posture_sheet(writer: Any, rows: list[dict]) -> None:
+def _write_postgres_posture_sheet(writer: Any, rows: list[dict[str, Any]]) -> None:
     if not rows:
         return
     _excel_safe_dataframe(pd.DataFrame(rows, columns=list(_POSTURE_COLUMNS))).to_excel(
@@ -1587,8 +1588,8 @@ def _write_excel_sheets(
     for r in app_rows_for_sheets or []:
         t = r.get("target_name", "")
         if t and t not in inv_target_names:
-            targets_with_findings[t] = targets_config_lookup.get(
-                t, r.get("source_type", "application")
+            targets_with_findings[t] = (
+                targets_config_lookup.get(t) or r.get("source_type") or "application"
             )
 
     # Build inventory sheet rows: persisted rows first, then not_probed for uncovered targets

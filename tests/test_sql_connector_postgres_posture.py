@@ -147,6 +147,7 @@ def test_dt1_6_16_non_postgres_engine_skips(monkeypatch: pytest.MonkeyPatch) -> 
         }
         connector = SQLConnector(target, MagicMock(), db)
         _stub_connector_basics(connector, monkeypatch)
+        assert connector.engine is not None
         connector.engine.dialect.name = dialect
         monkeypatch.setattr(
             connector,

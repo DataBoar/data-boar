@@ -1662,7 +1662,9 @@ Essas funcionalidades enviadas no **épico #2410** e descritas no desenho **`doc
 
 **Configuração hoje:** as lentes rodam **automaticamente no caminho principal de varredura SQL** em alvos `postgresql` / `postgres` quando o licenciamento permite — use `licensing.mode: open` (padrão em lab) ou `licensing.effective_tier: enterprise` (ou equivalente OPEN). **Não** há bloco YAML `scan.postgres_*` dedicado ainda. Detalhes: [TECH_GUIDE.pt_BR.md — T1 PostgreSQL features](TECH_GUIDE.pt_BR.md#t1-postgresql-features-posture-storage-inventory-rag-detector) ([EN](TECH_GUIDE.md#t1-postgresql-features-posture-storage-inventory-rag-detector)).
 
-### T1.3 — Postura / lente de exposão (Enterprise)
+**Variantes PostgreSQL (T1.7):** em um alvo `postgresql` você pode definir `variant: redshift` ou `variant: citus` para que a amostragem use os ramos T1.2 (Redshift: só LIMIT; Citus: probes compatíveis com PostgreSQL). O driver SQLAlchemy continua `postgresql`; `SET LOCAL statement_timeout` segue valendo na conexão pooled.
+
+### T1.3 — Postura / lente de exposição (Enterprise)
 
 A **lente de postura** (`core/postgres_posture.py`) roda após um scan SQL e enriquece `data_source_inventory.raw_details` com três sub-cargas: **exposição** (tabelas com RLS sinalizadas `public_readable`), **RAG** (tabelas com `vector` + `text` colunas) e **Fase A de Storage** (metadados de buckets Supabase). É **apenas-leitura no catalog do PostgreSQL**: consulta `pg_class`, `pg_policies`, `pg_proc` e `information_schema.table_privileges` usando o mesmo driver de leitura já usado pelo `SQLConnector` — sem amplificação de credenciais, sem mudança de schema, sem migração.
 
