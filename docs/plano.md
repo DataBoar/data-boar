@@ -74,7 +74,7 @@ Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de s
 | T1.7 | Fazer o T1.2 (Redshift e Citus) valer na varredura | #2433 | Mesclado na PR épica #2436 | backend |
 | T1.8 | Varredura principal não amostra a coluna pgvector | #2434 | Mesclado na PR épica #2436 | backend |
 | T1.9 | CI: serviço PostgreSQL para os testes de lente (arquivo de gate; PR dedicada, por último, com selo) | #2435 | Não iniciada | backend |
-| T1.10 | Higiene do teste live de postura PostgreSQL (achados da cyber na #2436); entra antes das demais trilhas T | #2439 | Em PR própria | backend |
+| T1.10 | Higiene do teste live de postura PostgreSQL (achados da cyber na #2436); entra antes das demais trilhas T | #2439 | Mesclada na PR #2448 | backend |
 
 ## Trilhas aprovadas (ordem do operador, 30/nov/2026)
 
@@ -92,6 +92,16 @@ Estados conferidos por issues e arquivos no `origin/main` em 30/nov; "não inici
 | T5, T6 | CRM, ondas 1 e 2 (fecha o #2013) | Não iniciada: #2014 a #2017 e #2404 a #2407 abertas; divisão em ondas não definida |
 | T7 | Azure | Leitura de Blob entregue antes da trilha (#2307); autenticação aberta (#2368, #2369) |
 | T8 | Microsoft 365 | Leitor delegado entregue antes da trilha (#2261); #2260, #2262, #2266 e #2272 abertas |
+
+**Tarefas da T8 (desenhos em `docs/desenho/T8.*.md`):**
+
+| ID | Tarefa | Issue | Estado | Área |
+| --- | --- | --- | --- | --- |
+| T8.1 | Fase 0: prova real em modo delegado, pasta sintética (precisa do login por device code do operador) | #2260 | Desenho pronto | gestão (project-manager) |
+| T8.2 | Origem do conector nos achados e no relatório (tarefa mista) | #2272 | Desenho pronto | backend, ux |
+| T8.3 | Governança do Microsoft 365 (documentação) | #2266 | Desenho pronto | gestão (project-manager) |
+| T8.4 | Modo app-only (risco alto; fases na mesma PR épica) | #2262 | Desenho pronto | backend |
+
 | T9 a T13 | Pesquisa, bases vetoriais, extras, Google Workspace, ITSM | Não iniciada (ex.: #2298, #1158, #534, #535 abertas); divisão por trilha não detalhada |
 | T15 | Vertical "intermediário que ingere dados de terceiros" (reunião de 02/dez), épico #2444, **depois da T1 e das trilhas em andamento**; PR única do épico a confirmar pelo operador | Não iniciada; ordem: #2442 (Data Chewing, nome provisório), #2440 (pseudo-anonimização e desanonimização com as gêmeas Clojure, licenciadas e opt-in), #2306 e #2313 (S3/MinIO com http interno), #2358 (só pesquisa e plano), #2441 (profundidade BACEN 4.893 e PCI), #2443 (use case, EN e pt-BR). Cada frente leva seu `PLAN_*.md`; sem draft; `check-all` 0 no SHA exato. Dependências do lado do Boar **a conferir no código** [H]: linhas alinhadas por registro (o L3 emite uma célula por coluna) e `co_columns` no manifesto L1. Possível ligação com a T1: Postgres gerenciado pago no tier pago, a confirmar |
 
@@ -191,6 +201,9 @@ Itens P1 abertos [V]:
 | P12 | Lente PostgreSQL (T1.6): o rótulo `public_readable` engana em Postgres comum, onde RLS desligado é o padrão. | Manter o rótulo e pôr uma nota fixa na aba do relatório. | T1.6 |
 | P13 | A lente PostgreSQL roda sempre que a licença permite, ou só com opt-in no config? | Sempre que a licença permite. | T1.6 |
 | P14 | Na retomada de uma varredura interrompida, as tabelas já concluídas ficam de fora da lente? | Sim, com a marca `partial_resume` visível no relatório. | T1.6 |
+| P15 | A coluna "Origens" na tela de sessões basta para o cliente ver de qual conector veio cada achado? | Sim, basta; filtro por origem fica para depois. | T8.2 |
+| P16 | `object_storage` conta como família `cloud` na origem dos achados? | Sim, conta como `cloud`. | T8.2 |
+| P17 | Os rótulos de origem (ex.: "Microsoft 365") ficam em inglês no dashboard em português? | Nome do produto em inglês; o resto traduzido. | T8.2 |
 | P11 | Senha escrita no config (#2367, P-1 do desenho): recusar já ou avisar por uma versão antes? | Aviso de depreciação por uma versão, com modo estrito opcional; recusa vira padrão na versão seguinte. | #2367 |
 
 — project-manager
