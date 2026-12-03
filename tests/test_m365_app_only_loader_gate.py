@@ -44,3 +44,19 @@ def test_B7_null_passphrase_name_loads(tmp_path: Path) -> None:
     out = normalize_config(_config(tmp_path, None))
     cred = out["targets"][0]["auth"]["credential"]
     assert cred["private_key_passphrase_from_env"] is None
+
+
+def test_B7_strict_mode_with_approved_hosts_loads_passphrase_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Strict mode: with the login and Graph hosts approved by the operator, a
+    target naming an ordinary passphrase variable still loads."""
+    monkeypatch.setenv("DATA_BOAR_CREDENTIAL_STRICT", "1")
+    monkeypatch.setenv(
+        "DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS",
+        "login.microsoftonline.com,graph.microsoft.com",
+    )
+    monkeypatch.setenv("DATA_BOAR_M365_KEY_PASSPHRASE", "unit-test-passphrase")
+    out = normalize_config(_config(tmp_path, "DATA_BOAR_M365_KEY_PASSPHRASE"))
+    cred = out["targets"][0]["auth"]["credential"]
+    assert cred["private_key_passphrase_from_env"] == "DATA_BOAR_M365_KEY_PASSPHRASE"

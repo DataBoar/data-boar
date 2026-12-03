@@ -16,7 +16,6 @@ Simulated tenant only; no network, no real credential.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import httpx
 import pytest
@@ -24,6 +23,7 @@ import pytest
 from tests.acceptance.t8_m365 import test_sharepoint_online_app_only_acceptance as A
 from tests.m365_fake_graph import TEST_CLIENT_ID, install_fake_dns
 from tests.m365_fake_graph_app_only import (
+    Credentials,
     FakeTenant,
     UserSpec,
     group_member,
@@ -153,7 +153,7 @@ def _guid(n: int) -> str:
     return f"{n:08x}-0000-4000-8000-{n:012x}"
 
 
-def _group_target(creds: Any, **users: Any) -> dict[str, Any]:
+def _group_target(creds: Credentials, **users: object) -> dict[str, object]:
     return A.with_users(
         A.make_app_only_target(creds),
         source="group",
@@ -192,7 +192,7 @@ def test_B4_members_pagination_bounded_by_max_pages(
     class Endless(FakeTenant):
         def _members(self, request: httpx.Request, group_id: str) -> httpx.Response:
             n = int(dict(request.url.params).get("$skiptoken", "0")) + 1
-            body: dict[str, Any] = {"value": [group_member(_guid(n))]}
+            body: dict[str, object] = {"value": [group_member(_guid(n))]}
             if n < _SAFETY_STOP:  # keeps a red run finite; the bound is far lower
                 body["@odata.nextLink"] = (
                     f"https://graph.microsoft.com/v1.0/groups/{group_id}/members"
@@ -222,7 +222,7 @@ def test_B4_empty_members_page_with_nextLink_is_a_violation(
     class EmptyPages(FakeTenant):
         def _members(self, request: httpx.Request, group_id: str) -> httpx.Response:
             n = int(dict(request.url.params).get("$skiptoken", "0")) + 1
-            body: dict[str, Any] = {"value": []}
+            body: dict[str, object] = {"value": []}
             if n < _SAFETY_STOP:  # keeps a red run finite
                 body["@odata.nextLink"] = (
                     f"https://graph.microsoft.com/v1.0/groups/{group_id}/members"

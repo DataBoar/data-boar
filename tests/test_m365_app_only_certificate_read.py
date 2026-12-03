@@ -7,16 +7,15 @@ and an oversized file is refused before any parsing.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
-
 import pytest
+from cryptography import x509
 
 from connectors import m365_app_only_auth
 from connectors.m365_app_only_auth import AppOnlyCredentialPaths
-from tests.m365_fake_graph_app_only import make_credentials
+from tests.m365_fake_graph_app_only import Credentials, make_credentials
 
 
-def _paths(creds: Any) -> AppOnlyCredentialPaths:
+def _paths(creds: Credentials) -> AppOnlyCredentialPaths:
     return AppOnlyCredentialPaths(
         certificate_path=creds.certificate_path,
         private_key_path=creds.private_key_path,
@@ -35,7 +34,7 @@ def test_adv_oversized_certificate_refused_before_parsing(
     parsed: list[int] = []
     real = m365_app_only_auth.x509.load_pem_x509_certificate
 
-    def spy(data: bytes) -> Any:
+    def spy(data: bytes) -> x509.Certificate:
         parsed.append(len(data))
         return real(data)
 

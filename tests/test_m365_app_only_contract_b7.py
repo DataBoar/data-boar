@@ -13,7 +13,6 @@ import ast
 import base64
 import json
 from pathlib import Path
-from typing import Any
 
 import httpx
 import pytest
@@ -24,14 +23,19 @@ from connectors import m365_app_only_auth
 from connectors.m365_app_only_auth import AppOnlyCredentialPaths
 from tests.acceptance.t8_m365 import test_sharepoint_online_app_only_acceptance as A
 from tests.m365_fake_graph import OTHER_DRIVE_ID, TEST_CLIENT_ID, File, install_fake_dns
-from tests.m365_fake_graph_app_only import FakeTenant, UserSpec, make_credentials
+from tests.m365_fake_graph_app_only import (
+    Credentials,
+    FakeTenant,
+    UserSpec,
+    make_credentials,
+)
 
 
 def _b64(part: str) -> bytes:
     return base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
 
 
-def _paths(creds: Any, lifetime: int = 300) -> AppOnlyCredentialPaths:
+def _paths(creds: Credentials, lifetime: int = 300) -> AppOnlyCredentialPaths:
     return AppOnlyCredentialPaths(
         certificate_path=creds.certificate_path,
         private_key_path=creds.private_key_path,

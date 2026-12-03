@@ -11,7 +11,6 @@ Simulated tenant only; no network, no real credential.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import httpx
 import pytest
@@ -41,7 +40,7 @@ def _holds_private_key(obj: object, seen: set[int] | None = None) -> bool:
         return any(_holds_private_key(v, seen) for v in obj)
     if isinstance(obj, (str, bytes, int, float, bool, type(None))):
         return False
-    attrs: dict[str, Any] = {}
+    attrs: dict[str, object] = {}
     if hasattr(obj, "__dict__"):
         attrs.update(vars(obj))
     for slot in getattr(type(obj), "__slots__", ()):
@@ -58,7 +57,7 @@ def test_B3_no_private_key_on_connector_during_scan(
     """While the scan reads the drives, no connector attribute holds the key."""
     creds = make_credentials(tmp_path / "creds")
     seen_during_scan: list[bool] = []
-    holder: dict[str, Any] = {}
+    holder: dict[str, object] = {}
 
     class Probe(FakeTenant):
         def _user_drive(
