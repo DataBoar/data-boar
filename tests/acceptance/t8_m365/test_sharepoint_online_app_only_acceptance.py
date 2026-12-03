@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import io
 import logging
+import os
 import re
 import stat
 from pathlib import Path
@@ -540,11 +541,39 @@ def test_AT8_4_8_cada_chave_obrigatoria_ausente_e_config_error_sem_requisicao(
 
 
 def test_AT8_4_9_chave_privada_0644_e_config_error_sem_post_de_token(
-    make_tenant, tmp_path: Path
+    make_tenant, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """AT8.4-9: a private key readable by others is refused before any token request."""
+    """AT8.4-9: a private key readable by others is refused before any token request.
+
+    POSIX: ``chmod(0o644)`` produces exact mode 0644 (420) → the assertion is exact.
+    Windows: ``chmod`` has no group/other bits; it only toggles the read-only
+    attribute. ``chmod(0o644)`` leaves the file writable and ``st_mode`` reads
+    0o666 (438). DT8.4-11 prescribes that on Windows the loose-key refusal is
+    exercised by simulating a permissive DACL (same refusal reason), so this
+    precondition asserts the documented Windows ``chmod`` effect (438) and the
+    test injects the permissive DACL below.
+    """
     loose = make_credentials(tmp_path / "m365-loose", key_mode=0o644)
-    assert stat.S_IMODE(loose.private_key_path.stat().st_mode) == 0o644
+    mode = stat.S_IMODE(loose.private_key_path.stat().st_mode)
+    if os.name == "posix":
+        assert mode == 0o644
+    else:
+        # Windows: documented chmod semantics for a file made writable.
+        assert mode == 0o666
+        # DT8.4-11: simulate the loose key on Windows by feeding a permissive DACL
+        # to the fd-based classifier (Everyone = S-1-1-0, non-owner unprivileged).
+        # This exercises the real verify_owner_containment_fd -> classify path.
+
+        def permissive_dacl(fd: int):
+            # owner (real current user SID from the real fd reader would be here)
+            # we supply a fake owner + Everyone ACE; classify_windows_acl_sids
+            # raises "non-owner unprivileged SID S-1-1-0".
+            owner = "S-1-5-21-1000-1"
+            return owner, [(owner, False), ("S-1-1-0", False)]
+
+        import core.l3_transformed_rows as l3_mod
+
+        monkeypatch.setattr(l3_mod, "_windows_acl_sids_from_fd", permissive_dacl)
     fake = make_tenant(default_users())
     out = scan(fake, make_app_only_target(loose))
 

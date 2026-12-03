@@ -77,6 +77,18 @@ _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _OFFICIAL_LINK_RE = re.compile(
     r"https://[^\s|]*(?:planalto\.gov\.br|eur-lex\.europa\.eu)[^\s|)]*"
 )
+_PLACEHOLDER_EMAIL_DOMAIN = "example.com"
+
+
+def _allowed_placeholder_email(email: str) -> bool:
+    """True when the address is @example.com or a subdomain thereof (not substring match)."""
+    local, sep, domain = email.lower().rpartition("@")
+    if not sep or not local:
+        return False
+    if domain == _PLACEHOLDER_EMAIL_DOMAIN:
+        return True
+    suffix = f".{_PLACEHOLDER_EMAIL_DOMAIN}"
+    return domain.endswith(suffix) and len(domain) > len(suffix)
 
 
 def _read(path: Path) -> str:
@@ -244,10 +256,21 @@ def _assert_no_real_identifiers(rel: str, text: str) -> None:
     for match in _EMAIL_RE.finditer(text):
         snippet = text[max(0, match.start() - 20) : match.end() + 20]
         assert (
-            "example.com" in match.group(0).lower() or "placeholder" in snippet.lower()
+            _allowed_placeholder_email(match.group(0))
+            or "placeholder" in snippet.lower()
         ), f"{rel}: non-placeholder email {match.group(0)!r}"
     for match in _ONMICROSOFT_RE.finditer(text):
         assert False, f"{rel}: tenant hostname outside placeholder {match.group(0)!r}"
+
+
+def test_DT8_3_4_rejects_example_com_substring_spoof_email() -> None:
+    """CodeQL py/incomplete-url-substring-sanitization: evil-example.com is not example.com."""
+    spoof = "team@evil-example.com"
+    with pytest.raises(AssertionError, match="non-placeholder email"):
+        _assert_no_real_identifiers("synthetic", f"Contact {spoof} for info.")
+    assert _allowed_placeholder_email("user@example.com")
+    assert _allowed_placeholder_email("user@mail.example.com")
+    assert not _allowed_placeholder_email("user@evil-example.com")
 
 
 @pytest.mark.parametrize("rel", _M365_STRICT_IDENTIFIER_REL)

@@ -882,6 +882,53 @@ class SharePointOnlineConnector:
         try:
             client = self._session()
             try:
+                settings = self._settings
+                if (
+                    settings is not None
+                    and settings.mode == "app_only"
+                    and settings.users is not None
+                ):
+                    entries: list[ScopeEntry] = []
+                    extra = {
+                        "not_a_user": 0,
+                        "disabled": 0,
+                        "no_drive": 0,
+                        "excluded": 0,
+                    }
+                    users_scope = settings.users
+                    user_ids = self._app_only_user_ids(client, extra)
+                    self._app_only_extra = extra
+                    for guid in user_ids:
+                        self._display_user_guid = guid
+                        self._drive_api_prefix = f"users/{guid}/drive"
+                        if not users_scope.include_disabled:
+                            enabled = self._app_only_account_enabled(client, guid)
+                            if enabled is False:
+                                extra["disabled"] += 1
+                                continue
+                            if enabled is None:
+                                raise SharePointOnlineError(
+                                    "permission_denied",
+                                    "cannot confirm the account is enabled "
+                                    "(users.include_disabled is false)",
+                                )
+                        try:
+                            for item in self._walk(client, stats):
+                                entries.append(
+                                    ScopeEntry(
+                                        item.display_path,
+                                        item.size,
+                                        item.kind,
+                                        item.skipped_reason,
+                                    )
+                                )
+                        except SharePointOnlineError as failure:
+                            if failure.reason == "not_found":
+                                extra["no_drive"] += 1
+                                continue
+                            raise
+                    self._app_only_extra = None
+                    return entries
                 return [
                     ScopeEntry(i.display_path, i.size, i.kind, i.skipped_reason)
                     for i in self._walk(client, stats)
@@ -1273,7 +1320,10 @@ class SharePointOnlineConnector:
                 link, self._settings.graph_host, self._settings.graph_prefix
             )
             if next_url is None or str(next_url) in seen_links:
-                break
+                raise SharePointOnlineError(
+                    "scope_violation",
+                    "users.group_id: unexpected @odata.nextLink rejected",
+                )
             seen_links.add(str(next_url))
             url = next_url
         if len(members) > scope.max_users:

@@ -50,6 +50,31 @@ def test_load_app_only_credential_refuses_key_inside_git_repository(
         load_app_only_credential(paths)
 
 
+def test_git_ancestor_refuses_key_when_system_temp_dir_has_stray_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A8: a temp-directory exemption must never return, on any host.
+
+    The stray ``.git`` is simulated through ``os.path.lexists`` (nothing is created
+    outside ``tmp_path``): only the system temp directory itself reports one. The
+    current rule refuses the key; a reintroduced temp-dir exemption would skip that
+    ancestor and return ``None``, failing this test on every host.
+    """
+    import tempfile
+
+    tmp_root = Path(tempfile.gettempdir())
+    probe = tmp_root / f"databoar-a8-{uuid.uuid4().hex}" / "key.pem"
+    real_lexists = os.path.lexists
+
+    def only_tmp_git(path: Path | str) -> bool:
+        if Path(path) == tmp_root / ".git":
+            return True
+        return real_lexists(path)
+
+    monkeypatch.setattr(os.path, "lexists", only_tmp_git)
+    assert _git_ancestor_problem(probe) == "it is inside a git repository"
+
+
 @pytest.mark.skipif(os.name != "posix", reason="POSIX temp layout")
 def test_git_ancestor_refuses_path_under_system_temp_when_only_tmp_has_git() -> None:
     """Stray ``/tmp/.git`` on the host must refuse keys under ``/tmp`` (no special case)."""

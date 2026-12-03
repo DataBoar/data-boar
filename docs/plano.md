@@ -74,9 +74,9 @@ Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de s
 | T1.7 | Fazer o T1.2 (Redshift e Citus) valer na varredura | #2433 | Mesclado na PR épica #2436 | backend |
 | T1.8 | Varredura principal não amostra a coluna pgvector | #2434 | Mesclado na PR épica #2436 | backend |
 | ~~T1.9~~ | ~~CI: serviço PostgreSQL para os testes de lente~~ Cancelada por ordem do operador (2026-12-02): sem Postgres nem contêiner no CI. O live roda local e descartável, com a saída colada na PR. ID não volta. | #2435 | Encerrada, não planejada | backend |
-| T1.11 | Manifesto de integridade git-ignored entra no wheel da release (risco alto; merge do operador) | #2449 | Não iniciada | backend |
-| T1.12 | Acabamento do teste live de postura (N1 a N3 da revisão da #2448) | #2450 | Não iniciada | backend |
-| T1.13 | Teste live de postura PostgreSQL só no bump de versão, pelo Maestro; fora do CI e do check-all (ordem do operador, 2026-12-02) | #2451 | Não iniciada | backend |
+| T1.11 | Manifesto de integridade git-ignored entra no wheel da release (risco alto; merge do operador) | #2449 | Em revisão (PR #2453) | backend |
+| T1.12 | Acabamento do teste live de postura (N1 a N3 da revisão da #2448) | #2450 | Em revisão (PR #2453) | backend |
+| T1.13 | Teste live de postura PostgreSQL só no bump de versão, pelo Maestro; fora do CI e do check-all (ordem do operador, 2026-12-02) | #2451 | Em revisão (PR #2453) | backend |
 | T1.10 | Higiene do teste live de postura PostgreSQL (achados da cyber na #2436); entra antes das demais trilhas T | #2439 | Mesclada na PR #2448 | backend |
 
 ## Trilhas aprovadas (ordem do operador, 30/nov/2026)
@@ -101,9 +101,9 @@ Estados conferidos por issues e arquivos no `origin/main` em 30/nov; "não inici
 | ID | Tarefa | Issue | Estado | Área |
 | --- | --- | --- | --- | --- |
 | T8.1 | Fase 0: prova real em modo delegado, pasta sintética (precisa do login por device code do operador) | #2260 | Desenho pronto | gestão (project-manager) |
-| T8.2 | Origem do conector nos achados e no relatório (tarefa mista) | #2272 | Desenho pronto | backend, ux |
-| T8.3 | Governança do Microsoft 365 (documentação) | #2266 | Desenho pronto | gestão (project-manager) |
-| T8.4 | Modo app-only (risco alto; fases na mesma PR épica) | #2262 | Desenho pronto | backend |
+| T8.2 | Origem do conector nos achados e no relatório (tarefa mista) | #2272 | Em revisão (PR #2453) | backend, ux |
+| T8.3 | Governança do Microsoft 365 (documentação) | #2266 | Em revisão (PR #2453) | gestão (project-manager) |
+| T8.4 | Modo app-only (risco alto; fases na mesma PR épica) | #2262 | Em revisão (PR #2453) | backend |
 
 | T9 a T13 | Pesquisa, bases vetoriais, extras, Google Workspace, ITSM | Não iniciada (ex.: #2298, #1158, #534, #535 abertas); divisão por trilha não detalhada |
 | T15 | Vertical "intermediário que ingere dados de terceiros" (reunião de 02/dez), épico #2444, **depois da T1 e das trilhas em andamento**; PR única do épico a confirmar pelo operador | Não iniciada; ordem: #2442 (Data Chewing, nome provisório), #2440 (pseudo-anonimização e desanonimização com as gêmeas Clojure, licenciadas e opt-in), #2306 e #2313 (S3/MinIO com http interno), #2358 (só pesquisa e plano), #2441 (profundidade BACEN 4.893 e PCI), #2443 (use case, EN e pt-BR). Cada frente leva seu `PLAN_*.md`; sem draft; `check-all` 0 no SHA exato. Dependências do lado do Boar **a conferir no código** [H]: linhas alinhadas por registro (o L3 emite uma célula por coluna) e `co_columns` no manifesto L1. Possível ligação com a T1: Postgres gerenciado pago no tier pago, a confirmar |
@@ -121,7 +121,7 @@ A tabela de trilhas dá a T1 e a T2 o escopo que o épico #2410 e o `PLANS_TODO.
 | 2206.0 (#2260) | Fase 0: prova real em modo delegado contra OneDrive pessoal | Provada na máquina de desenvolvimento e na VPS [V]; a issue ainda está aberta e deve ser fechada com a evidência |
 | 2206.1 (#2261) | Fase 1: leitor `sharepoint_online`, modo delegado, Enterprise | Concluída: PR #2265 mesclada em 17/nov [V] |
 | 2206.7 (#2269) | Correção do cache do token (só toca arquivo com marcador do Boar) | Concluída: PR #2271 mesclada em 18/nov [V] |
-| 2206.2 (#2262) | Fase 1c: app-only para tenant de trabalho | Desenho local (`design/m365-app-only`); decisões O-1 a O-7 do operador pendentes; sem prova real, por falta de tenant [H] |
+| 2206.2 (#2262) | Fase 1c: app-only para tenant de trabalho | Implementado na PR #2453 pelas suposições de O-1 a O-7 (`Files.Read.All`; só certificado; `User-Agent` no formato da Microsoft só neste conector; nome do arquivo mantido no achado; só membros diretos; só PEM; usuários em sequência), ainda sem confirmação; sem prova real, por falta de tenant [H] |
 | 2206.3 (#2263) | ADR das decisões DEC-1 a DEC-8 | Pendente; precisa do selo do operador |
 | 2206.4 (#2264) | Ocultar Bearer e URLs pré-autenticadas nos logs | Pendente; dev externo: opencode (plano B: pi), depois do desenho e dos testes do QA |
 | 2206.5 (#2266) | Documentação de governança, pitches CISO e DPO | Branch `docs/m365-governance` (03f1ecf7), local; falta o `check-all` completo e a decisão sobre uma PR só |
@@ -167,7 +167,7 @@ Itens P1 abertos [V]:
 
 1. ~~**PR #2257** (docs): reassinar o commit 6ea907f2.~~ Encerrado: a PR foi mesclada (conferido em 30/nov).
 2. **Reboot da VPS** antes ou depois da reunião; hoje o §7 do runbook está pendente.
-3. **App-only (#2262):** decisões O-1 a O-7 e o ADR.
+3. **App-only (#2262):** implementado na PR #2453 pelas suposições de O-1 a O-7; confirmar ou mudar, e o ADR.
 4. **Raiz do OneDrive (P3, tarefa 2206.10):** o operador pediu para completar a raiz; falta ele confirmar a proposta (chave explícita, fluxo normal, imagem nova só quando ele mandar).
 5. **Entra:** remover `Files.Read.All` do app registrado.
 6. **Docs de governança:** uma PR só, ou junto do épico #2262.
@@ -189,7 +189,7 @@ Itens P1 abertos [V]:
 |---|---|---|
 | P1 | A visão deve ter datas por versão? | Não: só ordem e andamento. |
 | P2 | Ordem das etapas: 1.8.1, depois 1.8.2, 1.8.3, e 1.8.4 e 1.8.5 em paralelo? | Sim (a ordem veio da numeração das versões). |
-| P4 | Há tenant de trabalho para provar o app-only (#2262)? | Não: segue como roadmap, sem prova, com O-1 a O-7 pendentes. |
+| P4 | Há tenant de trabalho para provar o app-only (#2262)? | Não: segue como roadmap, sem prova, com O-1 a O-7 implementadas pela suposição e sem confirmação. |
 | P5 | E-mail (Exchange Online): escopo por caixa postal ou por grupo? | Por caixa ou grupo, só depois do app-only. |
 | P6 | Mostrar "Microsoft 365" como origem nos achados e relatórios (#2272)? | Sim. |
 | P7 | Documentação de governança do M365 (CISO e DPO): uma PR só ou junto do app-only? | Uma PR só, junto da épica. |

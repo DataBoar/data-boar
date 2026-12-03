@@ -25,6 +25,7 @@ from __future__ import annotations
 import base64
 import datetime as dt
 import hashlib
+import os
 import re
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -86,7 +87,17 @@ class Credentials(NamedTuple):
 def make_credentials(
     directory: Path, *, key_mode: int = 0o600, days_valid: int = 365
 ) -> Credentials:
-    """Self-signed certificate and PKCS#8 PEM key, in a 0700 directory. Synthetic."""
+    """Self-signed certificate and PKCS#8 PEM key, in a 0700 directory. Synthetic.
+
+    POSIX: chmod 0700/0600 gives the mode-bit guarantee.
+    Windows: mode bits are not enforced; the equivalent is a DACL restricted to the
+    current user (icacls /inheritance:r /grant:r). The directory is restricted for
+    every key_mode, so the design's directory-DACL check passes and never masks the
+    file-level verdict. Only for the secure default (key_mode == 0o600) is the key
+    FILE restricted too; for key_mode == 0o644 (the DT8.4-11 loose-key case) it is
+    left unrestricted and the acceptance test simulates the permissive file DACL to
+    exercise the same refusal path.
+    """
     directory.mkdir(mode=0o700, exist_ok=True)
     directory.chmod(0o700)
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -114,6 +125,19 @@ def make_credentials(
         )
     )
     key_path.chmod(key_mode)
+
+    # Windows: the DIRECTORY is always restricted to the current user (the design's
+    # DACL check refuses inherited or shared ACEs, on every key_mode); only the key
+    # FILE stays unrestricted when key_mode != 0o600, so the DT8.4-11 loose-key case
+    # is decided by the file's DACL (simulated in AT8.4-9), not masked by a
+    # directory refusal.
+    if os.name == "nt":
+        from core.l3_transformed_rows import _restrict_to_owner
+
+        _restrict_to_owner(directory)
+        if key_mode == 0o600:
+            _restrict_to_owner(key_path)
+
     der = cert.public_bytes(serialization.Encoding.DER)
     return Credentials(
         directory,

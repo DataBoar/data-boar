@@ -6,6 +6,7 @@ import base64
 import os
 import re
 import stat
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -344,6 +345,10 @@ def _private_key_refusal_from_containment(exc: Exception) -> str:
     return f"auth.credential.private_key_path is refused: {exc}"
 
 
+def _on_windows() -> bool:
+    return os.name == "nt"
+
+
 def _git_ancestor_problem(path: Path) -> str | None:
     parent = path.parent
     for ancestor in (parent, *parent.parents):
@@ -356,10 +361,30 @@ def _private_dir_problem(path: Path) -> str | None:
     st = os.lstat(path)
     if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
         return "its directory is a symlink or not a directory"
+    if _on_windows():
+        return _windows_private_dir_problem(path)
     if st.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
         return "its directory must be mode 0700"
     if hasattr(os, "getuid") and st.st_uid != os.getuid():
         return "its directory is not owned by the current user"
+    return None
+
+
+def _windows_private_dir_problem(path: Path) -> str | None:
+    """Windows: the parent directory is proven by its DACL (design T8.4 §3), not by
+    POSIX mode bits, which Windows does not carry. Reuse the repo's SID-only
+    containment proof; an over-permissive or unreadable DACL fails closed."""
+    from core.l3_transformed_rows import (
+        L3ContainmentError,
+        _windows_acl_sid_snapshot,
+        classify_windows_acl_sids,
+    )
+
+    try:
+        current, aces = _windows_acl_sid_snapshot(path)
+        classify_windows_acl_sids(aces, current)
+    except L3ContainmentError:
+        return "its directory DACL is not restricted to the current user"
     return None
 
 
@@ -553,6 +578,10 @@ def check_request_allowed(
 ) -> str | None:
     if mode != "app_only":
         return None
+    if url.scheme != "https":
+        return "request not in the read-only allowlist"
+    if url.port not in (None, 443) or url.userinfo:
+        return "request not in the read-only allowlist"
     method_u = method.upper()
     host = (url.host or "").lower()
     path = url.raw_path.decode("ascii").split("?", 1)[0]
@@ -586,9 +615,14 @@ def folder_path_excluded(
     relative_segments: tuple[str, ...],
     exclude_folder_segments: tuple[tuple[str, ...], ...],
 ) -> bool:
-    folded = tuple(s.casefold() for s in relative_segments)
+    def fold(s: str) -> str:
+        # NFKC normalization + casefold gives a stable form for Unicode strings.
+        # This ensures NFC "Saúde" (composed) matches NFD "Saúde" (decomposed).
+        return unicodedata.normalize("NFKC", s).casefold()
+
+    folded = tuple(fold(s) for s in relative_segments)
     for excl in exclude_folder_segments:
-        ex = tuple(s.casefold() for s in excl)
+        ex = tuple(fold(s) for s in excl)
         if len(folded) >= len(ex) and folded[: len(ex)] == ex:
             return True
     return False
