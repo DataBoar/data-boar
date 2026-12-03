@@ -22,7 +22,10 @@ import threading
 import time
 import zipfile
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
+
+if TYPE_CHECKING:
+    from core.database import LocalDBManager
 from urllib.parse import urlsplit
 
 import httpx
@@ -150,18 +153,19 @@ def build(
     scanner: Any = None,
     transport: Any = None,
     clock: FakeClock | None = None,
-    db: FakeDB | None = None,
+    db: FakeDB | LocalDBManager | None = None,
     **kwargs: Any,
 ) -> Out:
     m = mod()
-    db = db if db is not None else FakeDB()
+    connector_db = db if db is not None else FakeDB()
+    record_db = connector_db if isinstance(connector_db, FakeDB) else FakeDB()
     clock = clock if clock is not None else FakeClock()
     if stream is None:
         stream = TtyStream() if tty else io.StringIO()
     conn = m.SharePointOnlineConnector(
         target if target is not None else make_target(),
         scanner if scanner is not None else RegexScanner(),
-        db,
+        connector_db,
         _transport=transport if transport is not None else fake.transport,
         _sleep=clock.sleep,
         _monotonic=clock.monotonic,
@@ -169,7 +173,7 @@ def build(
         _interactive=interactive,
         **kwargs,
     )
-    return Out(conn, db, clock, stream)
+    return Out(conn, record_db, clock, stream)
 
 
 def scan(fake: FakeGraph, target: dict[str, Any] | None = None, **kw: Any) -> Out:
@@ -315,7 +319,7 @@ class _QuietHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, *_args: Any) -> None:
+    def log_message(self, format: str, *args: Any) -> None:
         return
 
 
@@ -2341,7 +2345,7 @@ class _RecordingHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, *_args: Any) -> None:
+    def log_message(self, format: str, *args: Any) -> None:
         return
 
 

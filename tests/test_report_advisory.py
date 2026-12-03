@@ -14,8 +14,8 @@ _META = {
 _PENDING = "sev=critical · 1.7.4 → 1.7.6 · fix disponível · visto em 2026-08-26T14:02Z"
 
 
-def _about(**overrides: object) -> dict:
-    about = {
+def _about(**overrides: str) -> dict[str, str]:
+    about: dict[str, str] = {
         "name": "Data Boar",
         "version": "1.8.0-rc",
         "author": "Fabio Leitao",
@@ -28,7 +28,7 @@ def _about(**overrides: object) -> dict:
     return about
 
 
-def _rows(about: dict) -> list[dict]:
+def _rows(about: dict[str, str]) -> list[dict]:
     return _build_report_info(
         session_id="s-advisory",
         meta=_META,
