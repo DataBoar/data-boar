@@ -1438,7 +1438,11 @@ class SQLConnector:
         eng = (self.engine.dialect.name if self.engine else "").lower()
         if eng not in ("postgresql", "postgres"):
             return
-        conn.execute(text("SET LOCAL statement_timeout = :mt").bindparams(mt=int(to)))
+        # SET is a utility command: PostgreSQL rejects bind parameters
+        # (`SET LOCAL statement_timeout = %(mt)s` / `$1`). The value is already
+        # clamped to 250..60000 in ``_resolve_sample_statement_timeout_ms``.
+        ms = int(to)
+        conn.execute(text(f"SET LOCAL statement_timeout = {ms}"))
 
     def _save_postgres_posture(
         self, target_name: str, engine_name: str, *, partial_resume: bool
