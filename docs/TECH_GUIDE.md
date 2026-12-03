@@ -801,9 +801,9 @@ The Windows check reads the ACL as security identifiers, not as display names, s
 
 **Risk.** Refresh tokens are valid for 90 days for this kind of client and replace themselves on every use ([refresh tokens](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens)); with `Files.Read` the file is a credential that reads the user's whole drive at rest. Keep it on an encrypted disk of the scanning host, outside any repository or backup that leaves the host. To revoke it: delete the file **and** revoke the consent as above (personal account, work user, or the administrator under Enterprise applications).
 
-### App-only mode: planned, not delivered
+### App-only mode: implemented, not validated
 
-Unattended scans of a work tenant would use **app-only** access with a **certificate** credential and the `Sites.Selected` permission, which limits the app to site collections (and, per Microsoft, lists, folders or files) that an administrator grants explicitly ([selected permissions overview](https://learn.microsoft.com/en-us/graph/permissions-selected-overview)). This is **planned** in [#2262](https://github.com/DataBoar/data-boar/issues/2262): **not delivered and not validated**. Today `auth.mode: app_only` fails with `config_error`.
+Unattended scans of a work tenant use **app-only** access with a **certificate** credential and application permissions (default `Files.Read.All`; `Sites.Selected` documented as a future, tenant-proven option — [selected permissions overview](https://learn.microsoft.com/en-us/graph/permissions-selected-overview)). Delivered in [#2262](https://github.com/DataBoar/data-boar/issues/2262) / T8.4: **`auth.mode: app_only`** with `drive: users`, simulated tests only — **not validated on any customer tenant** (proof P-1 through P-11). Operator runbook: [M365_GRAPH_APP_ONLY_RUNBOOK.md](ops/M365_GRAPH_APP_ONLY_RUNBOOK.md). Configuration keys: [USAGE.md](USAGE.md).
 
 ### Governance (customer responsibility)
 

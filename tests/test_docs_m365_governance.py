@@ -31,9 +31,16 @@ M365_DOC_PROHIBITED_TERMS: tuple[str, ...] = (
 _GOVERNANCE_EN = REPO_ROOT / "docs" / "ops" / "M365_GRAPH_GOVERNANCE.md"
 _GOVERNANCE_PT = REPO_ROOT / "docs" / "ops" / "M365_GRAPH_GOVERNANCE.pt_BR.md"
 
+_APP_ONLY_RUNBOOK_EN = REPO_ROOT / "docs" / "ops" / "M365_GRAPH_APP_ONLY_RUNBOOK.md"
+_APP_ONLY_RUNBOOK_PT = (
+    REPO_ROOT / "docs" / "ops" / "M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md"
+)
+
 _M365_STRICT_IDENTIFIER_REL: tuple[str, ...] = (
     "docs/ops/M365_GRAPH_GOVERNANCE.md",
     "docs/ops/M365_GRAPH_GOVERNANCE.pt_BR.md",
+    "docs/ops/M365_GRAPH_APP_ONLY_RUNBOOK.md",
+    "docs/ops/M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md",
     "docs/ops/M365_GRAPH_CUSTOMER_PILOT.md",
     "docs/ops/M365_GRAPH_CUSTOMER_PILOT.pt_BR.md",
     "docs/pitch/PITCH_CISO.md",
@@ -174,6 +181,13 @@ def test_DT8_3_1_governance_docs_avoid_prohibited_terms() -> None:
         assert not hits, f"{path.name}: prohibited terms {hits}"
 
 
+def test_DT8_3_1_app_only_runbooks_avoid_prohibited_terms() -> None:
+    for path in (_APP_ONLY_RUNBOOK_EN, _APP_ONLY_RUNBOOK_PT):
+        assert path.is_file(), f"missing {path.relative_to(REPO_ROOT)}"
+        hits = _prohibited_hits(_read(path))
+        assert not hits, f"{path.name}: prohibited terms {hits}"
+
+
 def test_DT8_3_1_pitch_m365_sections_avoid_prohibited_terms() -> None:
     for path, marker in _PITCH_M365_HEADINGS:
         assert path.is_file(), f"missing {path.relative_to(REPO_ROOT)}"
@@ -293,3 +307,25 @@ def test_DT8_3_5_new_governance_relative_links_resolve() -> None:
             if _resolve_md_link(link, base_file) is None:
                 broken.append(f"{base_file.name}: broken link {link!r}")
     assert not broken, broken
+
+
+# --- T8.4 doc guards (design T8.4, documentation section) ---
+
+
+def test_DT8_4_governance_mentions_app_only_implemented_not_validated() -> None:
+    for path in (_GOVERNANCE_EN, _GOVERNANCE_PT):
+        text = _read(path)
+        lowered = text.lower()
+        assert "app-only" in lowered or "app-only" in text
+        assert "not validated" in lowered or "não validado" in lowered
+        assert "7.4" in text
+        assert "Modo app-only" in text or "App-only mode (customer" in text
+
+
+def test_DT8_4_app_only_runbook_links_governance() -> None:
+    for path in (_APP_ONLY_RUNBOOK_EN, _APP_ONLY_RUNBOOK_PT):
+        text = _read(path)
+        assert "M365_GRAPH_GOVERNANCE" in text
+        assert "implemented" in text.lower() or "implementado" in text.lower()
+        hits = _prohibited_hits(text)
+        assert not hits, f"{path.name}: prohibited terms {hits}"

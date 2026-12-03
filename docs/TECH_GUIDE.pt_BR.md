@@ -801,9 +801,9 @@ A conferência no Windows lê a ACL como identificadores de segurança (SIDs), n
 
 **Risco.** O refresh token vale 90 dias para esse tipo de cliente e se renova a cada uso ([refresh tokens](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens)); com `Files.Read`, o arquivo é uma credencial em repouso que lê o drive inteiro do usuário. Guarde-o em disco criptografado do host da varredura, fora de qualquer repositório ou backup que saia do host. Para revogar: apague o arquivo **e** revogue o consentimento como acima (conta pessoal, usuário de trabalho ou o administrador em Aplicativos empresariais).
 
-### Modo app-only: planejado, não entregue
+### Modo app-only: implementado, não validado
 
-Varreduras sem pessoa de um tenant de trabalho usariam acesso **app-only** com credencial de **certificado** e a permissão `Sites.Selected`, que limita o aplicativo aos conjuntos de sites (e, segundo a Microsoft, listas, pastas ou arquivos) que um administrador concede explicitamente ([visão geral das permissões Selected](https://learn.microsoft.com/en-us/graph/permissions-selected-overview)). Isso está **planejado** na [#2262](https://github.com/DataBoar/data-boar/issues/2262): **não entregue e não validado**. Hoje `auth.mode: app_only` falha com `config_error`.
+Varreduras sem pessoa em tenant de trabalho usam acesso **app-only** com credencial de **certificado** e permissões de aplicativo (padrão `Files.Read.All`; `Sites.Selected` documentado como opção futura, com prova em tenant — [visão geral das permissões Selected](https://learn.microsoft.com/en-us/graph/permissions-selected-overview)). Entregue na [#2262](https://github.com/DataBoar/data-boar/issues/2262) / T8.4: **`auth.mode: app_only`** com `drive: users`, apenas testes simulados — **não validado em nenhum tenant de cliente** (provas P-1 a P-11). Runbook do operador: [M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md](ops/M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md). Chaves de configuração: [USAGE.pt_BR.md](USAGE.pt_BR.md).
 
 ### Governança (responsabilidade do cliente)
 

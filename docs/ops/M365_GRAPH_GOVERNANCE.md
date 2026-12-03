@@ -2,11 +2,11 @@
 
 **Português (Brasil):** [M365_GRAPH_GOVERNANCE.pt_BR.md](M365_GRAPH_GOVERNANCE.pt_BR.md)
 
-**Status (read first).** The `sharepoint_online` reader runs in **delegated** mode (a person signs in with the device code). It is in **pilot**. Its real-account proof covers a **personal OneDrive** test account only; operator evidence from **2026-11-18** is in [m365_graph_onedrive_delegated_2260_2026-11-18.md](evidence/m365_graph_onedrive_delegated_2260_2026-11-18.md) ([#2260](https://github.com/DataBoar/data-boar/issues/2260)). The **synthetic-folder** evidence chain from T8.1 ([#2260](https://github.com/DataBoar/data-boar/issues/2260)) is **pending**; this document does not claim it until that file exists. The reader has **not** been tested against SharePoint Online or a work or school tenant. The **app-only** mode ([#2262](https://github.com/DataBoar/data-boar/issues/2262), design T8.4) is **roadmap**: planned, not validated, and not run against any tenant. Every statement about app-only in this document is a plan, not a result.
+**Status (read first).** The `sharepoint_online` reader runs in **delegated** mode (a person signs in with the device code). It is in **pilot**. Its real-account proof covers a **personal OneDrive** test account only; operator evidence from **2026-11-18** is in [m365_graph_onedrive_delegated_2260_2026-11-18.md](evidence/m365_graph_onedrive_delegated_2260_2026-11-18.md) ([#2260](https://github.com/DataBoar/data-boar/issues/2260)). The **synthetic-folder** evidence chain from T8.1 ([#2260](https://github.com/DataBoar/data-boar/issues/2260)) is **pending**; this document does not claim it until that file exists. The reader has **not** been tested against SharePoint Online or a work or school tenant. The **app-only** mode ([#2262](https://github.com/DataBoar/data-boar/issues/2262), design T8.4) is **implemented in the product, not validated, and not run against any work tenant**. CI and acceptance tests use a simulated Graph only; proof items P-1 through P-11 in the design remain **not validated**. Nothing here claims a successful scan of a customer's production tenant.
 
 **What this document is.** Technical evidence about how the tool behaves and how the customer can configure it. It is **not legal advice**. The customer decides the purpose, the legal basis, the scope, the retention and the communication to employees. Its CISO, DPO and legal team make those decisions, not Data Boar. Nothing here promises compliance with any law or regulation.
 
-Background: [TECH_GUIDE.md, "Microsoft 365 via Graph"](../TECH_GUIDE.md#microsoft-365-via-graph). Customer pilot script: [M365_GRAPH_CUSTOMER_PILOT.md](M365_GRAPH_CUSTOMER_PILOT.md). Operator runbook: [M365_GRAPH_DELEGATED_RUNBOOK.md](M365_GRAPH_DELEGATED_RUNBOOK.md).
+Background: [TECH_GUIDE.md, "Microsoft 365 via Graph"](../TECH_GUIDE.md#microsoft-365-via-graph). Customer pilot script: [M365_GRAPH_CUSTOMER_PILOT.md](M365_GRAPH_CUSTOMER_PILOT.md). Operator runbooks: [M365_GRAPH_DELEGATED_RUNBOOK.md](M365_GRAPH_DELEGATED_RUNBOOK.md) (delegated), [M365_GRAPH_APP_ONLY_RUNBOOK.md](M365_GRAPH_APP_ONLY_RUNBOOK.md) (app-only, not validated).
 
 Use placeholders in every document and ticket: `<APP_CLIENT_ID>`, `<TENANT_ID>`, `user@example.com`. Never paste real identifiers, tokens or codes.
 
@@ -42,15 +42,26 @@ Use placeholders in every document and ticket: `<APP_CLIENT_ID>`, `<TENANT_ID>`,
 - It does not sign in unattended. The delegated reader needs a person at a terminal (see the pilot script).
 - It does not decide the legal basis, the lawfulness of the processing or whether a finding is a breach. The findings are technical signals for the customer's review.
 
+### App-only mode (customer responsibility, not validated on a tenant)
+
+1. **Who decides:** the customer is the controller. Purpose, legal basis, scan scope, retention and any notice to employees are the customer's decisions (CISO, DPO, legal), not Data Boar's.
+2. **Purpose:** inventory personal data in OneDrive accounts named in configuration (read-only, metadata findings). The tool does not copy file contents into reports, does not modify files and does not notify users.
+3. **Legal basis:** for the customer to define; Data Boar does not recommend a specific basis.
+4. **Scope:** `users.source` (group or list), `users.root_folder`, `users.exclude_folders`, `include_names`, `max_depth` and `users.max_users` in the customer's YAML; review before each run.
+5. **Admin consent and permissions:** each application permission is granted by the customer's administrator. `Files.Read.All` reaches every OneDrive in the tenant at the API level; the reader enforces the YAML scope.
+6. **Audit log:** Microsoft 365 is expected to record app access with the registered app identity (**not confirmed** on a customer tenant — proof P-3). The reader identifies itself with `User-Agent` and does not add headers to disguise traffic.
+7. **Retention of results:** where findings are stored and who may access them is the customer's decision.
+8. **Optional notice to employees:** section 7.4 below; the customer may use, adapt or ignore it.
+
 ### Recorded by the platform (expected behaviour, not yet confirmed on a tenant)
 
 Microsoft 365 records the sign-in and the access of a registered app in the tenant's audit log, under the control of the customer's administrator. This is the **expected** behaviour of the platform. Data Boar has **not** yet confirmed the record for a work tenant. Confirming it is part of the validation of app-only mode ([#2262](https://github.com/DataBoar/data-boar/issues/2262)). Until that confirmation exists, do not describe the audit log entry as proven.
 
-### Roadmap (app-only, planned, not validated, no tenant)
+### App-only (implemented, not validated, no tenant)
 
-- Unattended scans that run on a schedule, with a certificate instead of a person signing in.
-- Scope limited by the administrator through `Sites.Selected`, when the tenant allows it.
-- Certificate rotation and revocation, described in the app-only runbook when it exists.
+**Delivered in software (not tenant-proven):** unattended scans with a certificate credential (`auth.mode: app_only`), user list or direct group members, read-only Graph calls, findings without file content, no `auth.token_cache_path`. Operator steps: [M365_GRAPH_APP_ONLY_RUNBOOK.md](M365_GRAPH_APP_ONLY_RUNBOOK.md).
+
+**Still not validated:** any work-tenant proof (P-1 through P-11), including audit log visibility (P-3), end-user visibility (P-4), download host suffixes on a real tenant (P-5), and `Sites.Selected` as a narrower permission model.
 
 ## 3. Least privilege
 
@@ -58,14 +69,14 @@ Microsoft 365 records the sign-in and the access of a registered app in the tena
 - **Reach of the token:** `Files.Read` gives the token read access to the whole drive of the signed-in user. The **reader** limits the scan to `root_folder`. The customer should treat the token as broader than the scan and keep the scope small in the configuration.
 - **Scope in the configuration:** keep `root_folder`, `include_names` and `max_depth` as narrow as the question requires. Review the scope before each run.
 - **Read-only scopes:** the configuration accepts only read permissions (`<Resource>.Read`, `.Read.All` or `.Read.Selected`, plus `offline_access`). Any write permission fails the configuration check.
-- **Roadmap (app-only):** `Sites.Selected` instead of `Files.Read.All` whenever the tenant allows it, which limits the app to the sites the administrator chooses. Until it is validated, this is a plan.
+- **App-only (not tenant-validated):** default application permission is `Files.Read.All`; the reader limits scope in YAML. `Sites.Selected` remains a documented future option when P-6 is proven on a tenant.
 - **Credentials:** the client ID is not a secret, but keep the customer's configuration (with the tenant and the client ID) outside any shared repository.
 
 ## 4. Zero trust
 
 Zero trust here means: check each access explicitly, assume that a credential may be misused, and limit access in time and in scope. What exists today and what is planned is marked separately.
 
-| Principle | Today (delegated pilot) | Roadmap (app-only, not validated) |
+| Principle | Today (delegated pilot) | App-only (implemented, not validated) |
 | --- | --- | --- |
 | **Verify explicitly** | The person signs in with their own account and MFA; the admin decides whether the device code flow is allowed by Conditional Access. | The app proves its identity with a certificate, not a shared secret. Conditional Access for workload identities depends on the customer's tenant licence and is not verified. |
 | **Assume breach** | To stop access, the administrator removes the consent of the app, and the user revokes the refresh token ([TECH_GUIDE, "Revoking consent"](../TECH_GUIDE.md#revoking-consent)). | Certificate rotation on a schedule and immediate revocation by removing the certificate or the consent. |
@@ -158,6 +169,18 @@ The tool stores the copy in a temporary folder during the analysis and deletes i
 **Can I ask what the organisation holds about me?**
 [Describe how to submit a request about personal data to the organization, and the contact. Requests are answered by the organization, not by the tool.]
 
+### 7.4 Short notice for app-only scans (optional)
+
+Use only if the controller decides to inform employees. **Do not** state that audit-log review is available until the customer has confirmed P-3 on its tenant.
+
+> **Template (optional, edit before use). Data inventory in Microsoft 365 (app-only)**
+>
+> [Organization] uses an automated tool, Data Boar, to build an inventory of personal data stored in [scope, for example: OneDrive accounts of the following teams]. The purpose is [purpose defined by the organization].
+>
+> The tool works in read-only mode through an application authorized by [Organization]'s Microsoft 365 administrator. It records findings as metadata (file location, type of data detected and sensitivity level) and does not keep copies of file contents.
+>
+> Legal basis, retention of the results and contact for questions: [defined by the organization].
+
 ## 8. Who to inform, when and how; data subject requests
 
 - **Who decides:** the controller, with the DPO and legal. Data Boar does not contact employees, owners of files or data subjects.
@@ -170,5 +193,6 @@ The tool stores the copy in a temporary folder during the analysis and deletes i
 - [TECH_GUIDE.md, "Microsoft 365 via Graph"](../TECH_GUIDE.md#microsoft-365-via-graph): how the reader works and what is tested.
 - [USAGE.md](../USAGE.md): configuration keys, including the read-only scope rules.
 - [M365_GRAPH_CUSTOMER_PILOT.md](M365_GRAPH_CUSTOMER_PILOT.md): the pilot script for the customer's administrator, including what to say about transparency.
-- [M365_GRAPH_DELEGATED_RUNBOOK.md](M365_GRAPH_DELEGATED_RUNBOOK.md): the operator's steps.
+- [M365_GRAPH_DELEGATED_RUNBOOK.md](M365_GRAPH_DELEGATED_RUNBOOK.md): delegated operator steps.
+- [M365_GRAPH_APP_ONLY_RUNBOOK.md](M365_GRAPH_APP_ONLY_RUNBOOK.md): app-only operator steps (not tenant-validated).
 - [pitch/PITCH_CISO.md](../pitch/PITCH_CISO.md) and [pitch/PITCH_DPO.md](../pitch/PITCH_DPO.md): the briefing for each role, with the delivered and roadmap parts separated.

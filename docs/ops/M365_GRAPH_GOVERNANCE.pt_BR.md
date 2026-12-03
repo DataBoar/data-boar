@@ -2,11 +2,11 @@
 
 **English:** [M365_GRAPH_GOVERNANCE.md](M365_GRAPH_GOVERNANCE.md)
 
-**Situação (leia primeiro).** O leitor `sharepoint_online` roda no modo **delegado** (uma pessoa entra com o código de dispositivo). Está em **piloto**. A prova com conta real cobre apenas uma conta de teste de **OneDrive pessoal**; a evidência do operador em **2026-11-18** está em [m365_graph_onedrive_delegated_2260_2026-11-18.pt_BR.md](evidence/m365_graph_onedrive_delegated_2260_2026-11-18.pt_BR.md) ([#2260](https://github.com/DataBoar/data-boar/issues/2260)). A cadeia de evidência com **pasta sintética** da T8.1 ([#2260](https://github.com/DataBoar/data-boar/issues/2260)) está **pendente**; este documento não afirma nada até esse arquivo existir. **Não** foi testado contra o SharePoint Online nem contra um tenant de trabalho ou escola. O modo **app-only** ([#2262](https://github.com/DataBoar/data-boar/issues/2262), desenho T8.4) é **roadmap**: planejado, não validado e não executado em nenhum tenant. Toda afirmação sobre o app-only neste documento é um plano, não um resultado.
+**Situação (leia primeiro).** O leitor `sharepoint_online` roda no modo **delegado** (uma pessoa entra com o código de dispositivo). Está em **piloto**. A prova com conta real cobre apenas uma conta de teste de **OneDrive pessoal**; a evidência do operador em **2026-11-18** está em [m365_graph_onedrive_delegated_2260_2026-11-18.pt_BR.md](evidence/m365_graph_onedrive_delegated_2260_2026-11-18.pt_BR.md) ([#2260](https://github.com/DataBoar/data-boar/issues/2260)). A cadeia de evidência com **pasta sintética** da T8.1 ([#2260](https://github.com/DataBoar/data-boar/issues/2260)) está **pendente**; este documento não afirma nada até esse arquivo existir. **Não** foi testado contra o SharePoint Online nem contra um tenant de trabalho ou escola. O modo **app-only** ([#2262](https://github.com/DataBoar/data-boar/issues/2262), desenho T8.4) está **implementado no produto, não validado e não executado em nenhum tenant de trabalho**. Testes de CI e de aceitação usam apenas um Graph simulado; os itens de prova P-1 a P-11 do desenho seguem **não validados**. Nada aqui afirma varredura bem-sucedida em tenant de produção do cliente.
 
 **O que este documento é.** Evidência técnica sobre como a ferramenta se comporta e como o cliente pode configurá-la. **Não é aconselhamento jurídico.** O cliente decide a finalidade, a base legal, o escopo, a retenção dos resultados e a comunicação aos colaboradores. Quem decide são o CISO, o DPO e o jurídico do cliente, e não o Data Boar. Nada aqui promete conformidade com qualquer lei ou regulamento.
 
-Contexto: [TECH_GUIDE.pt_BR.md, "Microsoft 365 via Graph"](../TECH_GUIDE.pt_BR.md#microsoft-365-via-graph). Roteiro do piloto: [M365_GRAPH_CUSTOMER_PILOT.pt_BR.md](M365_GRAPH_CUSTOMER_PILOT.pt_BR.md). Runbook do operador: [M365_GRAPH_DELEGATED_RUNBOOK.pt_BR.md](M365_GRAPH_DELEGATED_RUNBOOK.pt_BR.md).
+Contexto: [TECH_GUIDE.pt_BR.md, "Microsoft 365 via Graph"](../TECH_GUIDE.pt_BR.md#microsoft-365-via-graph). Roteiro do piloto: [M365_GRAPH_CUSTOMER_PILOT.pt_BR.md](M365_GRAPH_CUSTOMER_PILOT.pt_BR.md). Runbooks do operador: [M365_GRAPH_DELEGATED_RUNBOOK.pt_BR.md](M365_GRAPH_DELEGATED_RUNBOOK.pt_BR.md) (delegado), [M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md](M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md) (app-only, não validado).
 
 Use marcadores em todo documento e ticket: `<APP_CLIENT_ID>`, `<TENANT_ID>`, `user@example.com`. Nunca cole identificadores, tokens ou códigos reais.
 
@@ -42,15 +42,26 @@ Use marcadores em todo documento e ticket: `<APP_CLIENT_ID>`, `<TENANT_ID>`, `us
 - Não entra sem uma pessoa presente. O leitor delegado precisa de uma pessoa no terminal (veja o roteiro do piloto).
 - Não decide a base legal, a licitude do tratamento nem se um achado é uma violação. Os achados são sinais técnicos para a revisão do cliente.
 
+### Modo app-only (responsabilidade do cliente, não validado em tenant)
+
+1. **Quem decide:** o cliente é o controlador. Finalidade, base legal, escopo da varredura, retenção e eventual aviso aos colaboradores são decisões do cliente (CISO, DPO, jurídico), não do Data Boar.
+2. **Finalidade:** inventariar dados pessoais em contas OneDrive indicadas na configuração (somente leitura, achados em metadados). A ferramenta não copia conteúdo de arquivo para relatórios, não altera arquivos e não notifica usuários.
+3. **Base legal:** a definir pelo cliente; o Data Boar não recomenda uma base específica.
+4. **Escopo:** `users.source` (grupo ou lista), `users.root_folder`, `users.exclude_folders`, `include_names`, `max_depth` e `users.max_users` no YAML do cliente; revisar antes de cada execução.
+5. **Consentimento do administrador e permissões:** cada permissão de aplicativo é concedida pelo administrador do cliente. `Files.Read.All` alcança todo OneDrive do tenant na API; o leitor aplica o escopo do YAML.
+6. **Audit log:** espera-se que o Microsoft 365 registre o acesso do aplicativo com a identidade registrada (**não confirmado** em tenant de cliente — prova P-3). O leitor se identifica com `User-Agent` e não acrescenta cabeçalhos para disfarçar o tráfego.
+7. **Retenção dos resultados:** onde os achados ficam e quem pode acessá-los é decisão do cliente.
+8. **Aviso opcional aos colaboradores:** seção 7.4 abaixo; o cliente pode usar, adaptar ou ignorar.
+
 ### Registrado pela plataforma (comportamento esperado, ainda não confirmado em tenant)
 
 O Microsoft 365 registra no registro de auditoria do tenant o acesso de um aplicativo registrado, sob o controle do administrador do cliente. Este é o comportamento **esperado** da plataforma. O Data Boar **ainda não** confirmou esse registro em um tenant de trabalho. Confirmar isso faz parte da validação do modo app-only ([#2262](https://github.com/DataBoar/data-boar/issues/2262)). Até essa confirmação existir, não descreva a entrada do registro de auditoria como comprovada.
 
-### Roadmap (app-only, planejado, não validado, sem tenant)
+### App-only (implementado, não validado, sem tenant)
 
-- Varreduras sem pessoa presente, agendadas, com um certificado no lugar do login interativo.
-- Escopo limitado pelo administrador por meio de `Sites.Selected`, quando o tenant permitir.
-- Rotação e revogação do certificado, descritas no runbook do app-only quando ele existir.
+**Entregue no software (sem prova em tenant):** varreduras sem pessoa com credencial de certificado (`auth.mode: app_only`), lista de usuários ou membros diretos de grupo, chamadas Graph somente leitura, achados sem conteúdo de arquivo, sem `auth.token_cache_path`. Passos do operador: [M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md](M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md).
+
+**Ainda não validado:** qualquer prova em tenant de trabalho (P-1 a P-11), inclusive visibilidade no audit log (P-3), visibilidade ao usuário final (P-4), sufixos de host de download em tenant real (P-5) e `Sites.Selected` como modelo de permissão mais restrito.
 
 ## 3. Menor privilégio
 
@@ -58,14 +69,14 @@ O Microsoft 365 registra no registro de auditoria do tenant o acesso de um aplic
 - **Alcance do token:** `Files.Read` dá ao token leitura de todo o drive do usuário que entrou. O **leitor** é quem limita a varredura ao `root_folder`. O cliente deve tratar o token como mais amplo do que a varredura e manter o escopo pequeno na configuração.
 - **Escopo na configuração:** mantenha `root_folder`, `include_names` e `max_depth` tão restritos quanto a pergunta exige. Revise o escopo antes de cada execução.
 - **Escopos somente leitura:** a configuração aceita apenas permissões de leitura (`<Recurso>.Read`, `.Read.All` ou `.Read.Selected`, mais `offline_access`). Qualquer permissão de escrita faz a verificação da configuração falhar.
-- **Roadmap (app-only):** `Sites.Selected` no lugar de `Files.Read.All` sempre que o tenant permitir, o que limita o aplicativo aos sites que o administrador escolher. Até ser validado, é um plano.
+- **App-only (sem validação em tenant):** permissão de aplicativo padrão é `Files.Read.All`; o leitor limita o escopo no YAML. `Sites.Selected` permanece opção futura documentada quando P-6 for provado em tenant.
 - **Credenciais:** o client ID não é segredo, mas guarde a configuração do cliente (com o tenant e o client ID) fora de qualquer repositório compartilhado.
 
 ## 4. Zero trust
 
 Zero trust aqui significa: verificar explicitamente cada acesso, supor que uma credencial pode ser mal usada e limitar o acesso no tempo e no escopo. O que existe hoje e o que está planejado estão marcados separadamente.
 
-| Princípio | Hoje (piloto delegado) | Roadmap (app-only, não validado) |
+| Princípio | Hoje (piloto delegado) | App-only (implementado, não validado) |
 | --- | --- | --- |
 | **Verificar explicitamente** | A pessoa entra com a própria conta e MFA; o administrador decide se o fluxo de código de dispositivo é permitido pelo Acesso Condicional. | O aplicativo comprova a sua identidade com certificado, e não com segredo compartilhado. O Acesso Condicional para identidades de carga de trabalho depende da licença do tenant do cliente e não foi verificado. |
 | **Supor violação** | Para cortar o acesso, o administrador remove o consentimento do aplicativo, e o usuário revoga o refresh token ([TECH_GUIDE, "Revogar o consentimento"](../TECH_GUIDE.pt_BR.md#revogar-o-consentimento)). | Rotação do certificado em calendário e revogação imediata, removendo o certificado ou o consentimento. |
@@ -158,6 +169,18 @@ A ferramenta guarda a cópia em uma pasta temporária durante a análise e a apa
 **Posso perguntar quais dados a organização tem sobre mim?**
 [Descreva como enviar um pedido sobre dados pessoais à organização, e o contato. Os pedidos são respondidos pela organização, e não pela ferramenta.]
 
+### 7.4 Aviso curto para varreduras app-only (opcional)
+
+Use somente se o controlador decidir informar os colaboradores. **Não** afirme que o audit log pode ser consultado até o cliente confirmar P-3 no tenant dele.
+
+> **Modelo (opcional, edite antes de usar). Inventário de dados no Microsoft 365 (app-only)**
+>
+> A [Organização] usa uma ferramenta automatizada, o Data Boar, para inventariar dados pessoais armazenados em [escopo, por exemplo: contas OneDrive das seguintes equipes]. A finalidade é [finalidade definida pela organização].
+>
+> A ferramenta funciona somente em leitura, por meio de um aplicativo autorizado pelo administrador do Microsoft 365 da [Organização]. Ela registra os achados como metadados (local do arquivo, tipo de dado encontrado e nível de sensibilidade) e não guarda cópia do conteúdo dos arquivos.
+>
+> Base legal, retenção dos resultados e contato para dúvidas: [definidos pela organização].
+
 ## 8. Quem informar, quando e como; pedidos dos titulares
 
 - **Quem decide:** o controlador, com o DPO e o jurídico. O Data Boar não entra em contato com colaboradores, donos de arquivos nem titulares.
@@ -170,5 +193,6 @@ A ferramenta guarda a cópia em uma pasta temporária durante a análise e a apa
 - [TECH_GUIDE.pt_BR.md, "Microsoft 365 via Graph"](../TECH_GUIDE.pt_BR.md#microsoft-365-via-graph): como o leitor funciona e o que foi testado.
 - [USAGE.pt_BR.md](../USAGE.pt_BR.md): chaves de configuração, incluindo as regras de escopo somente leitura.
 - [M365_GRAPH_CUSTOMER_PILOT.pt_BR.md](M365_GRAPH_CUSTOMER_PILOT.pt_BR.md): roteiro do piloto para o administrador do cliente, inclusive o que dizer sobre transparência.
-- [M365_GRAPH_DELEGATED_RUNBOOK.pt_BR.md](M365_GRAPH_DELEGATED_RUNBOOK.pt_BR.md): os passos do operador.
+- [M365_GRAPH_DELEGATED_RUNBOOK.pt_BR.md](M365_GRAPH_DELEGATED_RUNBOOK.pt_BR.md): passos do operador (delegado).
+- [M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md](M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md): passos do operador (app-only, não validado em tenant).
 - [pitch/PITCH_CISO.pt_BR.md](../pitch/PITCH_CISO.pt_BR.md) e [pitch/PITCH_DPO.pt_BR.md](../pitch/PITCH_DPO.pt_BR.md): o material para cada papel, com a parte entregue separada do roadmap.

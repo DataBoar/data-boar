@@ -1345,9 +1345,11 @@ Findings use the **Filesystem findings** sheet; partial-scan reasons appear unde
 
 All share types use the same `file_scan` settings (extensions, recursive, scan_sqlite_as_db, `sample_limit`, `file_sample_max_chars`, file_passwords). Findings appear in the **Filesystem findings** sheet.
 
-### Microsoft Graph, delegated mode (`type: sharepoint_online`)
+### Microsoft Graph (`type: sharepoint_online`)
 
-Read-only reader for **one folder of the signed-in user's OneDrive** through Microsoft Graph. **Enterprise** tier. It needs only the core install (`httpx`), not the `shares` extra. **Evidence:** CI and local tests use a **simulated** Graph; operator proof against a **personal** OneDrive in **delegated** mode through this connector is recorded in [m365_graph_onedrive_delegated_2260_2026-11-18.md](ops/evidence/m365_graph_onedrive_delegated_2260_2026-11-18.md) ([#2260](https://github.com/DataBoar/data-boar/issues/2260)). SharePoint Online site libraries and **work or school** tenants remain **not validated**.
+Read-only Microsoft 365 reader through Graph. **Enterprise** tier. Core install only (`httpx`), not the `shares` extra. **Two modes:** `auth.mode: delegated` with `drive: me` (human device-code sign-in) and `auth.mode: app_only` with `drive: users` (certificate, unattended — **implemented, not validated on any work tenant**, [#2262](https://github.com/DataBoar/data-boar/issues/2262)). CI uses a **simulated** Graph for both modes. Delegated proof on a **personal** OneDrive: [m365_graph_onedrive_delegated_2260_2026-11-18.md](ops/evidence/m365_graph_onedrive_delegated_2260_2026-11-18.md) ([#2260](https://github.com/DataBoar/data-boar/issues/2260)). SharePoint Online libraries and customer tenants remain **not validated**.
+
+#### Delegated mode (`drive: me`)
 
 ```yaml
 
@@ -1355,7 +1357,7 @@ Read-only reader for **one folder of the signed-in user's OneDrive** through Mic
 
     type: sharepoint_online
     auth:
-      mode: delegated                       # only value accepted now; app_only is #2262
+      mode: delegated
       tenant: consumers                     # tenant GUID or alias: <TENANT_ID>, consumers, organizations, common
       client_id: <APP_CLIENT_ID>            # Application (client) ID, a GUID; not a secret
       login_host: login.microsoftonline.com # Microsoft Entra authority host of your cloud
@@ -1384,12 +1386,55 @@ Read-only reader for **one folder of the signed-in user's OneDrive** through Mic
 - **Optional token cache:** `auth.token_cache_path` is the only optional key. Absent, nothing is written anywhere and the refresh token lives in memory only (one device code per run). Present, the refresh token is kept in that file so the next run renews **without** a device code or a new MFA prompt, including a run without a terminal. Refused on Windows (no POSIX permissions). Rules and risk: [TECH_GUIDE.md](TECH_GUIDE.md#optional-refresh-token-cache).
 - **Who approves the hosts:** the login host and the Graph host come from the YAML, but the YAML does not approve them. The operator does, outside the YAML, through the existing credential host gate: with `DATA_BOAR_CREDENTIAL_STRICT=1`, both hosts must be in `DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS` (for the global cloud, `DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS=login.microsoftonline.com,graph.microsoft.com`), at load time and again when the scan starts; a YAML `allowed_hosts` can only narrow that list. **Without strict mode the gate does not run** (the same #2103 semantics as every other connector): the reader then checks only the host format, so production should set strict mode.
 - **Read-only scopes:** `auth.scopes` accepts only read permissions, `<Resource>.Read`, `.Read.All` or `.Read.Selected` (bare, or on the `graph.base_url` host), plus `offline_access`. Anything with `Write`, `Manage` or `FullControl`, or any other shape, fails with `config_error` citing `auth.scopes`.
-- **A human at a terminal is required.** Only the one-shot CLI scan (`python main.py --config ...`, or `docker run -it`) may sign in. The web dashboard, the API and schedulers never sign in: a target started from them fails with `auth_required`. Unattended scans need app-only mode ([#2262](https://github.com/DataBoar/data-boar/issues/2262), not available yet).
+- **A human at a terminal is required** in delegated mode. Only the one-shot CLI scan (`python main.py --config ...`, or `docker run -it`) may sign in. The web dashboard, the API and schedulers never sign in: a delegated target started from them fails with `auth_required`. Unattended scans use [app-only mode](#app-only-mode-drive-users) below.
 - **Scope:** `Files.Read` gives the token read access to the **whole drive**. The reader, not the token, restricts the scan: it resolves `root_folder` once and walks only item ids below it. Shortcuts to other drives, packages, items flagged as malware or deleted and items from another drive are skipped and reported as one `skipped` failure with counts only.
 - **Tokens** stay in memory for the duration of the scan and are never written to disk, logs, reports or findings.
 - **No secret:** delegated mode has none. The client ID is not a secret and stays in the YAML; keep the customer's configuration (with its tenant and client ID) outside any repository, and use placeholders such as `<APP_CLIENT_ID>` and `<TENANT_ID>` in documents and tickets.
 - **Findings** go to the **Filesystem findings** sheet with paths such as `onedrive:/DataBoar-Sintetico/sub/a.txt` (no item ids, account names or URLs).
 - Operator steps (app registration, consent, revocation, evidence): [M365_GRAPH_DELEGATED_RUNBOOK.md](ops/M365_GRAPH_DELEGATED_RUNBOOK.md). Customer administrator pilot: [M365_GRAPH_CUSTOMER_PILOT.md](ops/M365_GRAPH_CUSTOMER_PILOT.md). Entra registration, consent and the unverified publisher limit: [TECH_GUIDE.md](TECH_GUIDE.md#microsoft-365-via-graph). Governance (customer responsibility, impact assessment, optional notice templates): [M365_GRAPH_GOVERNANCE.md](ops/M365_GRAPH_GOVERNANCE.md).
+
+#### App-only mode (`drive: users`) {#app-only-mode-drive-users}
+
+Unattended scans of OneDrive accounts in a **customer tenant** using a **certificate** (no client secret, no refresh token, no `auth.token_cache_path`). **Not validated** against any real work tenant — simulated tests only ([#2262](https://github.com/DataBoar/data-boar/issues/2262), design T8.4).
+
+```yaml
+targets:
+  - name: m365-onedrive-rh
+    type: sharepoint_online
+    auth:
+      mode: app_only
+      tenant: <TENANT_ID>                   # customer tenant GUID only (not consumers/common)
+      client_id: <APP_CLIENT_ID>
+      login_host: login.microsoftonline.com
+      scopes: https://graph.microsoft.com/.default
+      credential:
+        type: certificate
+        certificate_path: /etc/databoar/m365/app-cert.pem
+        private_key_path: /etc/databoar/m365/app-key.pem
+        private_key_passphrase_from_env: null
+        certificate_sha256: <64_HEX_SHA256_OF_CERT_DER>
+        assertion_lifetime_seconds: 300
+    graph:
+      base_url: https://graph.microsoft.com/v1.0
+    download_host_suffixes: [".sharepoint.com"]
+    drive: users
+    users:
+      source: group                         # group | list
+      group_id: <GROUP_OBJECT_GUID>         # with source: group; use user_ids with source: list
+      include_disabled: false
+      max_users: 500
+      root_folder: /
+      exclude_folders: []
+    include_names: []
+    max_depth: 32
+    max_file_bytes: 104857600
+    page_size: 200
+    max_pages_per_folder: 10000
+    http_timeout_seconds: 30
+    throttle_max_wait_seconds: 120
+```
+
+**Every key is required; there is no default.** Top-level `root_folder` / `root_folder_id` and `auth.token_cache_path` are **rejected** in app-only mode (use `users.root_folder`). `users.user_ids` replaces `users.group_id` when `users.source: list`. Private key files must be mode `0600` outside any Git tree. Operator runbook: [M365_GRAPH_APP_ONLY_RUNBOOK.md](ops/M365_GRAPH_APP_ONLY_RUNBOOK.md). Governance: [M365_GRAPH_GOVERNANCE.md](ops/M365_GRAPH_GOVERNANCE.md).
 
 ### Global options (excerpt)
 

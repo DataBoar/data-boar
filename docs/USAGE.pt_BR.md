@@ -1449,9 +1449,11 @@ Os achados usam a planilha **Filesystem findings**; motivos de varredura parcial
 
 Todos os tipos de *share* usam as mesmas chaves de `file_scan` (extensões, recursividade, `scan_sqlite_as_db`, `sample_limit`, `file_sample_max_chars`, `file_passwords`). Os achados entram na planilha **Filesystem findings**.
 
-### Microsoft Graph em modo delegado (`type: sharepoint_online`)
+### Microsoft Graph (`type: sharepoint_online`)
 
-Leitor somente leitura de **uma pasta do OneDrive do usuário que entrou**, pelo Microsoft Graph. Tier **Enterprise**. Precisa só da instalação base (`httpx`), não do extra `shares`. **Evidência:** o CI usa um Graph **simulado**; prova do operador em OneDrive **pessoal** em modo **delegado** pelo conector está registrada em [m365_graph_onedrive_delegated_2260_2026-11-18.pt_BR.md](ops/evidence/m365_graph_onedrive_delegated_2260_2026-11-18.pt_BR.md) ([#2260](https://github.com/DataBoar/data-boar/issues/2260)). Bibliotecas **SharePoint Online** e tenants de **trabalho ou escola** seguem **sem validação**.
+Leitor somente leitura do Microsoft 365 via Graph. Tier **Enterprise**. Instalação base (`httpx`), sem o extra `shares`. **Dois modos:** `auth.mode: delegated` com `drive: me` (entrada humana por device code) e `auth.mode: app_only` com `drive: users` (certificado, sem pessoa — **implementado, não validado em tenant de trabalho**, [#2262](https://github.com/DataBoar/data-boar/issues/2262)). O CI usa Graph **simulado** nos dois modos. Prova delegada em OneDrive **pessoal**: [m365_graph_onedrive_delegated_2260_2026-11-18.pt_BR.md](ops/evidence/m365_graph_onedrive_delegated_2260_2026-11-18.pt_BR.md) ([#2260](https://github.com/DataBoar/data-boar/issues/2262)). Bibliotecas SharePoint Online e tenants de cliente seguem **sem validação**.
+
+#### Modo delegado (`drive: me`)
 
 ```yaml
 
@@ -1459,7 +1461,7 @@ Leitor somente leitura de **uma pasta do OneDrive do usuário que entrou**, pelo
 
     type: sharepoint_online
     auth:
-      mode: delegated                       # único valor aceito agora; app_only é a #2262
+      mode: delegated
       tenant: consumers                     # GUID ou apelido do tenant: <TENANT_ID>, consumers, organizations, common
       client_id: <APP_CLIENT_ID>            # ID do aplicativo (cliente), um GUID; não é segredo
       login_host: login.microsoftonline.com # host de autoridade do Microsoft Entra da sua nuvem
@@ -1488,12 +1490,55 @@ Leitor somente leitura de **uma pasta do OneDrive do usuário que entrou**, pelo
 - **Cache opcional do token:** `auth.token_cache_path` é a única chave opcional. Ausente, nada é gravado em lugar nenhum e o refresh token fica só na memória (um device code por execução). Presente, o refresh token fica nesse arquivo e a execução seguinte renova **sem** device code nem novo MFA, inclusive numa execução sem terminal. Recusada no Windows (sem permissões POSIX). Regras e risco: [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md#cache-opcional-do-refresh-token).
 - **Quem aprova os hosts:** os hosts de login e de Graph vêm do YAML, mas o YAML não os aprova. Quem aprova é o operador, fora do YAML, pelo gate de host de credencial que já existe: com `DATA_BOAR_CREDENTIAL_STRICT=1`, os dois hosts precisam estar em `DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS` (na nuvem global, `DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS=login.microsoftonline.com,graph.microsoft.com`), na carga e de novo quando a varredura começa; um `allowed_hosts` no YAML só consegue estreitar essa lista. **Sem o modo estrito, o gate não roda** (a mesma semântica da #2103 de todos os outros conectores): o leitor confere então só o formato do host, por isso produção deve usar o modo estrito.
 - **Escopos só de leitura:** `auth.scopes` aceita só permissões de leitura, `<Recurso>.Read`, `.Read.All` ou `.Read.Selected` (simples ou no host do `graph.base_url`), mais `offline_access`. Qualquer coisa com `Write`, `Manage` ou `FullControl`, ou fora desse formato, falha com `config_error` citando `auth.scopes`.
-- **Precisa de uma pessoa num terminal.** Só a varredura única da CLI (`python main.py --config ...`, ou `docker run -it`) pode fazer a entrada. O dashboard web, a API e os agendadores nunca fazem: um alvo disparado por eles falha com `auth_required`. Varredura sem pessoa precisa do modo app-only ([#2262](https://github.com/DataBoar/data-boar/issues/2262), ainda não disponível).
+- **Precisa de uma pessoa num terminal** no modo delegado. Só a varredura única da CLI (`python main.py --config ...`, ou `docker run -it`) pode fazer a entrada. O dashboard web, a API e os agendadores nunca fazem: alvo delegado disparado por eles falha com `auth_required`. Varredura sem pessoa usa o [modo app-only](#modo-app-only-drive-users) abaixo.
 - **Escopo:** `Files.Read` dá ao token leitura do **drive inteiro**. Quem restringe a varredura é o leitor, não o token: ele resolve o `root_folder` uma vez e só anda pelos ids dos itens abaixo dele. Atalhos para outros drives, pacotes, itens marcados como malware ou apagados e itens de outro drive são ignorados e informados numa única falha `skipped`, só com contagens.
 - **Tokens** ficam na memória durante a varredura e nunca vão para disco, log, relatório ou achado.
 - **Sem segredo:** o modo delegado não tem nenhum. O client ID não é segredo e fica no YAML; guarde a configuração do cliente (com o tenant e o client ID) fora de qualquer repositório, e use placeholders como `<APP_CLIENT_ID>` e `<TENANT_ID>` em documentos e chamados.
 - **Achados** vão para a planilha **Filesystem findings** com caminhos como `onedrive:/DataBoar-Sintetico/sub/a.txt` (sem id de item, nome de conta nem URL).
 - Passos do operador (registro do aplicativo, consentimento, revogação, evidência): [M365_GRAPH_DELEGATED_RUNBOOK.pt_BR.md](ops/M365_GRAPH_DELEGATED_RUNBOOK.pt_BR.md). Piloto do administrador do cliente: [M365_GRAPH_CUSTOMER_PILOT.pt_BR.md](ops/M365_GRAPH_CUSTOMER_PILOT.pt_BR.md). Registro no Entra, consentimento e o limite do publicador não verificado: [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md#microsoft-365-via-graph). Governança (responsabilidade do cliente, avaliação de impacto, modelos opcionais de aviso): [M365_GRAPH_GOVERNANCE.pt_BR.md](ops/M365_GRAPH_GOVERNANCE.pt_BR.md).
+
+#### Modo app-only (`drive: users`) {#modo-app-only-drive-users}
+
+Varredura sem pessoa em contas OneDrive num **tenant do cliente**, com **certificado** (sem client secret, sem refresh token, sem `auth.token_cache_path`). **Não validado** em tenant de trabalho real — só testes simulados ([#2262](https://github.com/DataBoar/data-boar/issues/2262), desenho T8.4).
+
+```yaml
+targets:
+  - name: m365-onedrive-rh
+    type: sharepoint_online
+    auth:
+      mode: app_only
+      tenant: <TENANT_ID>
+      client_id: <APP_CLIENT_ID>
+      login_host: login.microsoftonline.com
+      scopes: https://graph.microsoft.com/.default
+      credential:
+        type: certificate
+        certificate_path: /etc/databoar/m365/app-cert.pem
+        private_key_path: /etc/databoar/m365/app-key.pem
+        private_key_passphrase_from_env: null
+        certificate_sha256: <64_HEX_SHA256_OF_CERT_DER>
+        assertion_lifetime_seconds: 300
+    graph:
+      base_url: https://graph.microsoft.com/v1.0
+    download_host_suffixes: [".sharepoint.com"]
+    drive: users
+    users:
+      source: group
+      group_id: <GROUP_OBJECT_GUID>
+      include_disabled: false
+      max_users: 500
+      root_folder: /
+      exclude_folders: []
+    include_names: []
+    max_depth: 32
+    max_file_bytes: 104857600
+    page_size: 200
+    max_pages_per_folder: 10000
+    http_timeout_seconds: 30
+    throttle_max_wait_seconds: 120
+```
+
+**Toda chave é obrigatória; não há default.** `root_folder` / `root_folder_id` de topo e `auth.token_cache_path` são **rejeitados** no app-only (use `users.root_folder`). Com `users.source: list`, use `users.user_ids` no lugar de `users.group_id`. A chave privada deve estar em arquivo `0600` fora de qualquer árvore Git. Runbook: [M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md](ops/M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md). Governança: [M365_GRAPH_GOVERNANCE.pt_BR.md](ops/M365_GRAPH_GOVERNANCE.pt_BR.md).
 
 ---
 
