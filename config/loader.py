@@ -1673,6 +1673,22 @@ def _normalize_config_body(
             # No env secret, but a runtime bearer token: the operator host list
             # approves the YAML login and Graph hosts (#2103 semantics, 2206.1).
             assert_explicit_destination_allowlisted(t, "sharepoint_online target")
+            # Design T8.4 §2: the key passphrase name goes through the same gate
+            # as other non-REST names; the value is read by the connector only
+            # when it opens the key, never copied into the config.
+            auth = t.get("auth")
+            cred = auth.get("credential") if isinstance(auth, dict) else None
+            passphrase_env = (
+                cred.get("private_key_passphrase_from_env")
+                if isinstance(cred, dict)
+                else None
+            )
+            if isinstance(passphrase_env, str) and passphrase_env.strip():
+                _gate_non_rest_env_credential(
+                    t,
+                    passphrase_env.strip(),
+                    "auth.credential.private_key_passphrase_from_env",
+                )
         env_pass_key = (
             t.get("pass_from_env") or t.get("password_from_env") or ""
         ).strip()
