@@ -793,7 +793,6 @@ class SharePointOnlineConnector:
         self._user_agent = get_http_user_agent()
         self._drive_api_prefix: str = "me/drive"
         self._display_user_guid: str = ""
-        self._loaded_cred: m365_app_only_auth.LoadedAppOnlyCredential | None = None
         self._app_only_extra: dict[str, int] | None = None
 
         fs_opts = target_config.get("file_scan") or {}
@@ -871,7 +870,6 @@ class SharePointOnlineConnector:
             )
         finally:
             self._tokens = None
-            self._loaded_cred = None
             if self._tmpdir:
                 shutil.rmtree(self._tmpdir, ignore_errors=True)
                 self._tmpdir = None
@@ -958,13 +956,6 @@ class SharePointOnlineConnector:
         client = self._open_api_client()
         try:
             if self._settings.mode == "app_only":
-                assert self._settings.cred_paths is not None
-                try:
-                    self._loaded_cred = m365_app_only_auth.load_app_only_credential(
-                        self._settings.cred_paths
-                    )
-                except ValueError as problem:
-                    raise _config_error(str(problem)) from None
                 self._app_only_fetch_token(client)
             else:
                 cached = self._load_cache()
@@ -1204,20 +1195,19 @@ class SharePointOnlineConnector:
 
     def _app_only_fetch_token(self, client: httpx.Client) -> None:
         settings = self._settings
-        cred = self._loaded_cred
-        assert (
-            settings is not None
-            and settings.cred_paths is not None
-            and cred is not None
-        )
-        assertion = m365_app_only_auth.build_client_assertion(
-            private_key=cred.private_key,
-            client_id=settings.client_id,
-            tenant=settings.tenant,
-            login_host=settings.login_host,
-            certificate_sha256=cred.certificate_sha256,
-            lifetime_seconds=settings.assertion_lifetime,
-        )
+        if settings is None or settings.cred_paths is None:
+            raise _config_error("app_only mode has no credential configured")
+        # The key is opened (every file control again), used and dropped inside
+        # sign_client_assertion; it is never kept on the connector (design T8.4 §3).
+        try:
+            assertion = m365_app_only_auth.sign_client_assertion(
+                settings.cred_paths,
+                client_id=settings.client_id,
+                tenant=settings.tenant,
+                login_host=settings.login_host,
+            )
+        except ValueError as problem:
+            raise _config_error(str(problem)) from None
         status, body = self._login_post(
             client,
             "token",

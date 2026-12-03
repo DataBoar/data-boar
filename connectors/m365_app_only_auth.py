@@ -82,12 +82,6 @@ class AppOnlyUserScope:
     exclude_folder_segments: tuple[tuple[str, ...], ...]
 
 
-@dataclass
-class LoadedAppOnlyCredential:
-    private_key: PrivateKeyTypes
-    certificate_sha256: str
-
-
 def config_error(message: str) -> ValueError:
     return ValueError(message)
 
@@ -388,7 +382,10 @@ def _windows_private_dir_problem(path: Path) -> str | None:
     return None
 
 
-def load_app_only_credential(paths: AppOnlyCredentialPaths) -> LoadedAppOnlyCredential:
+def load_app_only_credential(paths: AppOnlyCredentialPaths) -> rsa.RSAPrivateKey:
+    """Open the private key through every file control and prove it matches the
+    certificate. The caller signs and drops the key; it is never stored (design
+    T8.4 §3). Every call repeats every control."""
     git_problem = _git_ancestor_problem(paths.private_key_path)
     if git_problem:
         raise config_error(
@@ -478,9 +475,29 @@ def load_app_only_credential(paths: AppOnlyCredentialPaths) -> LoadedAppOnlyCred
         raise config_error(
             "auth.credential.certificate_sha256 does not match certificate_path"
         ) from None
-    return LoadedAppOnlyCredential(
-        private_key=private_key, certificate_sha256=paths.certificate_sha256.lower()
-    )
+    return private_key
+
+
+def sign_client_assertion(
+    paths: AppOnlyCredentialPaths,
+    *,
+    client_id: str,
+    tenant: str,
+    login_host: str,
+) -> str:
+    """Open the key (every control again), sign one assertion and drop the key."""
+    private_key = load_app_only_credential(paths)
+    try:
+        return build_client_assertion(
+            private_key=private_key,
+            client_id=client_id,
+            tenant=tenant,
+            login_host=login_host,
+            certificate_sha256=paths.certificate_sha256.lower(),
+            lifetime_seconds=paths.assertion_lifetime_seconds,
+        )
+    finally:
+        del private_key
 
 
 def build_client_assertion(
