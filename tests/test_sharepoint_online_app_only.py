@@ -241,15 +241,28 @@ def _key_never_parsed(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     return parsed
 
 
+# Design T8.4 §1: "<motivo fixo>". A closed set: no OS message, mode string,
+# path or account identifier can reach the failure row.
+_FIXED_KEY_REASONS = {
+    "it is inside a git repository",
+    "its directory is a symlink or not a directory",
+    "its directory must be mode 0700",
+    "its directory is not owned by the current user",
+    "its directory DACL is not restricted to the current user",
+    "path is a symbolic link",
+    "the file could not be opened",
+    "the file is not private to the current user",
+}
+
+
 def _assert_key_refused_fixed(
     fake: FakeTenant, target: dict[str, object], parsed: list[int]
 ) -> None:
     details = _refused(fake, target)
     assert parsed == [], "the key was read"
-    assert all(
-        d.startswith("auth.credential.private_key_path is refused: ") for d in details
-    ), details
-    assert not any("Errno" in d or "[" in d for d in details), details
+    prefix = "auth.credential.private_key_path is refused: "
+    assert all(d.startswith(prefix) for d in details), details
+    assert {d.removeprefix(prefix) for d in details} <= _FIXED_KEY_REASONS, details
 
 
 @pytest.mark.skipif(not _POSIX, reason="POSIX modes; Windows is AT8.4-9 (DACL)")
@@ -732,17 +745,50 @@ def _module_source(module: object) -> str:
     return Path(path).read_text(encoding="utf-8")
 
 
-def test_DT8_4_32_only_get_and_post_method_literals() -> None:
-    """Static: in the app-only module, the only HTTP method literals are GET and
-    POST, and POST appears only in the token request check."""
-    methods = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
-    tree = ast.parse(_module_source(m365_app_only_auth))
+_HTTP_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
+_VERB_CALLS = {"post", "put", "patch", "delete", "head", "options", "request"}
+
+
+def _post_owners(tree: ast.Module) -> set[str]:
+    """Names of the functions that hold a "POST" literal."""
+    owners: set[str] = set()
+    for fn in ast.walk(tree):
+        if isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
+            for node in ast.walk(fn):
+                if isinstance(node, ast.Constant) and node.value == "POST":
+                    owners.add(fn.name)
+    return owners
+
+
+@pytest.mark.parametrize(
+    ("module", "post_only_in"),
+    [
+        (m365_app_only_auth, {"check_request_allowed"}),
+        (spo, {"_login_post"}),
+    ],
+)
+def test_DT8_4_32_only_get_and_post_method_literals(
+    module: object, post_only_in: set[str]
+) -> None:
+    """Static: the app-only module and the connector have no HTTP method literal
+    other than GET and POST, POST lives only where the token request is built or
+    checked, and no verb helper (client.put and the like) is called."""
+    tree = ast.parse(_module_source(module))
     found = {
         node.value
         for node in ast.walk(tree)
-        if isinstance(node, ast.Constant) and node.value in methods
+        if isinstance(node, ast.Constant) and node.value in _HTTP_METHODS
     }
     assert found <= {"GET", "POST"}, found
+    assert _post_owners(tree) <= post_only_in, _post_owners(tree)
+    verb_calls = [
+        node.func.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in _VERB_CALLS
+    ]
+    assert verb_calls == [], verb_calls
 
 
 def test_DT8_4_35_no_disguise_header_literals() -> None:
