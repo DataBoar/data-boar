@@ -1280,47 +1280,62 @@ class SharePointOnlineConnector:
     def _app_only_user_ids(
         self, client: httpx.Client, extra: dict[str, int]
     ) -> list[str]:
-        assert self._settings is not None and self._settings.users is not None
-        scope = self._settings.users
+        settings = self._settings
+        if settings is None or settings.users is None:
+            raise _config_error("app_only mode has no users scope")
+        scope = settings.users
         if scope.source == "list":
             return list(scope.user_ids)
-        assert scope.group_id is not None
+        if scope.group_id is None:
+            raise _config_error("users.group_id is required when users.source is group")
         members: list[str] = []
         url = httpx.URL(
-            f"{self._settings.graph_root}/groups/{quote(scope.group_id, safe='')}/members"
+            f"{settings.graph_root}/groups/{quote(scope.group_id, safe='')}/members"
         )
         seen_links = {str(url)}
+        pages = 0
         while True:
             body = self._graph_json(client, url, "users.group_id")
+            pages += 1
             values = body.get("value")
-            if isinstance(values, list):
-                for row in values:
-                    if not isinstance(row, dict):
-                        extra["not_a_user"] += 1
-                        continue
-                    if row.get("@odata.type") != m365_app_only_auth.GRAPH_USER_TYPE:
-                        extra["not_a_user"] += 1
-                        continue
-                    uid = row.get("id")
-                    if isinstance(uid, str) and _GUID.fullmatch(uid):
-                        members.append(uid)
-                    else:
-                        extra["not_a_user"] += 1
+            rows = values if isinstance(values, list) else []
+            for row in rows:
+                if not isinstance(row, dict):
+                    extra["not_a_user"] += 1
+                    continue
+                if row.get("@odata.type") != m365_app_only_auth.GRAPH_USER_TYPE:
+                    extra["not_a_user"] += 1
+                    continue
+                uid = row.get("id")
+                if isinstance(uid, str) and _GUID.fullmatch(uid):
+                    members.append(uid)
+                else:
+                    extra["not_a_user"] += 1
+            # design T8.4 §4.1: fail before reading any file, and before reading
+            # more pages, as soon as the group is known to be over the limit
+            if len(members) > scope.max_users:
+                raise _config_error("the group has more users than users.max_users")
             link = body.get("@odata.nextLink")
             if link is None:
                 break
-            next_url = _safe_next_link(
-                link, self._settings.graph_host, self._settings.graph_prefix
-            )
+            if not rows:
+                raise SharePointOnlineError(
+                    "scope_violation",
+                    "users.group_id: empty page with @odata.nextLink rejected",
+                )
+            next_url = _safe_next_link(link, settings.graph_host, settings.graph_prefix)
             if next_url is None or str(next_url) in seen_links:
                 raise SharePointOnlineError(
                     "scope_violation",
                     "users.group_id: unexpected @odata.nextLink rejected",
                 )
+            if pages >= settings.max_pages:
+                raise SharePointOnlineError(
+                    "scope_violation",
+                    "users.group_id: too many pages in the members listing",
+                )
             seen_links.add(str(next_url))
             url = next_url
-        if len(members) > scope.max_users:
-            raise _config_error("the group has more users than users.max_users")
         return members
 
     def _app_only_account_enabled(self, client: httpx.Client, guid: str) -> bool | None:
