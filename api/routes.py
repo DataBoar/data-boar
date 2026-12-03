@@ -63,6 +63,7 @@ from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from core.about import get_about_info
+from core.connector_origin import ORIGIN_FIELDS, with_origin
 from core.canonical_trust import get_canonical_trust_snapshot
 from core.dashboard_transport import (
     effective_dashboard_transport,
@@ -1819,6 +1820,7 @@ _FINDINGS_UNIFIED_FIELDS = [
     "source_size",
     "content_fingerprint",
     "created_at",
+    *ORIGIN_FIELDS,
 ]
 
 
@@ -1873,6 +1875,14 @@ def _resolve_session_for_findings(engine, session_id: str | None) -> str | None:
     return sessions[0]["session_id"] if sessions else None
 
 
+def _unified_findings_for_session(engine, session_id: str) -> list[dict]:
+    """Merge findings for a session and attach connector origin fields (T8.2)."""
+    db_f, fs_f, app_f, _ = engine.db_manager.get_findings(session_id)
+    rows = _findings_to_unified(db_f, fs_f, app_f)
+    origins = engine.db_manager.get_target_origins(session_id)
+    return with_origin(rows, origins)
+
+
 def _build_findings_csv(rows: list[dict]) -> str:
     """Serialise a list of unified finding dicts to a CSV string (UTF-8)."""
     import csv as _csv
@@ -1906,8 +1916,7 @@ async def get_findings_latest():
     sid = _resolve_session_for_findings(engine, None)
     if not sid:
         raise HTTPException(status_code=404, detail="No scan sessions found.")
-    db_f, fs_f, app_f, _ = engine.db_manager.get_findings(sid)
-    rows = _findings_to_unified(db_f, fs_f, app_f)
+    rows = _unified_findings_for_session(engine, sid)
     return {"session_id": sid, "count": len(rows), "findings": rows}
 
 
@@ -1918,8 +1927,7 @@ async def get_findings_latest_csv():
     sid = _resolve_session_for_findings(engine, None)
     if not sid:
         raise HTTPException(status_code=404, detail="No scan sessions found.")
-    db_f, fs_f, app_f, _ = engine.db_manager.get_findings(sid)
-    rows = _findings_to_unified(db_f, fs_f, app_f)
+    rows = _unified_findings_for_session(engine, sid)
     csv_content = _build_findings_csv(rows)
     safe_sid = re.sub(r"[^\w-]", "_", sid)[:64]
     filename = f"findings_{safe_sid}.csv"
@@ -1944,7 +1952,7 @@ async def get_findings_by_session(session_id: str):
             status_code=404,
             detail=f"No findings for session {session_id}.",
         )
-    rows = _findings_to_unified(db_f, fs_f, app_f)
+    rows = _unified_findings_for_session(engine, session_id)
     return {"session_id": session_id, "count": len(rows), "findings": rows}
 
 
@@ -1953,8 +1961,7 @@ async def get_findings_by_session_csv(session_id: str):
     """Download all findings for ``session_id`` as a UTF-8 CSV attachment."""
     _validate_session_id(session_id)
     engine = _get_engine()
-    db_f, fs_f, app_f, _ = engine.db_manager.get_findings(session_id)
-    rows = _findings_to_unified(db_f, fs_f, app_f)
+    rows = _unified_findings_for_session(engine, session_id)
     csv_content = _build_findings_csv(rows)
     safe_sid = re.sub(r"[^\w-]", "_", session_id)[:64]
     filename = f"findings_{safe_sid}.csv"
@@ -2654,6 +2661,9 @@ async def reports_page(request: Request, locale_slug: LocaleSlug):
         sort = "date_asc"
     else:
         sort = "date_desc"
+    engine = _get_engine()
+    session_ids = [s["session_id"] for s in sessions]
+    origins_by_session = engine.db_manager.get_session_origin_labels(session_ids)
     return templates.TemplateResponse(
         request=request,
         name="reports.html",
@@ -2661,7 +2671,12 @@ async def reports_page(request: Request, locale_slug: LocaleSlug):
             request,
             locale_slug.value,
             tag,
-            {"sessions": sessions, "sort": sort, "about": _about_info()},
+            {
+                "sessions": sessions,
+                "sort": sort,
+                "about": _about_info(),
+                "origins_by_session": origins_by_session,
+            },
         ),
     )
 
