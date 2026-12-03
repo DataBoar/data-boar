@@ -43,8 +43,6 @@ def _as_orm_row(row: object | None) -> Any:
 
 
 def _as_sql_bytes(value: object) -> bytes:
-    if value is None:
-        return b""
     if isinstance(value, (bytes, bytearray, memoryview)):
         return bytes(value)
     return bytes(cast(Any, value))
