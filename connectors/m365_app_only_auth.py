@@ -342,7 +342,10 @@ def validate_app_only_target(
 
 
 def _private_key_refusal_from_containment(exc: Exception) -> str:
-    return f"auth.credential.private_key_path is refused: {exc}"
+    # Fixed reason (design T8.4 §1): the containment message may carry the file
+    # mode or an account identifier, and it is not repeated here.
+    del exc
+    return "auth.credential.private_key_path is refused: the file is not private to the current user"
 
 
 def _on_windows() -> bool:
