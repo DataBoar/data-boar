@@ -792,6 +792,9 @@ class SharePointOnlineConnector:
         self._settings: _Settings | None = None
         self._tokens: _Tokens | None = None
         self._drive_id: str = ""
+        # app-only, root_folder "/": the drive root may lack parentReference.driveId
+        # (design T8.4 §4.3, P-10); then the first child gives the reference.
+        self._drive_id_from_first_child = False
         self._tmpdir: str | None = None
         self._user_agent = get_http_user_agent()
         self._drive_api_prefix: str = "me/drive"
@@ -1243,35 +1246,40 @@ class SharePointOnlineConnector:
         extra = {"not_a_user": 0, "disabled": 0, "no_drive": 0, "excluded": 0}
         user_ids = self._app_only_user_ids(client, extra)
         self._app_only_extra = extra
-        account_failure_recorded = False
-        for guid in user_ids:
-            self._display_user_guid = guid
-            self._drive_api_prefix = f"users/{guid}/drive"
-            if not users_scope.include_disabled:
-                enabled = self._app_only_account_enabled(client, guid)
-                if enabled is False:
-                    extra["disabled"] += 1
-                    continue
-                if enabled is None:
-                    if not account_failure_recorded:
-                        self._save_failure(
-                            "permission_denied",
-                            "cannot confirm the account is enabled "
-                            "(users.include_disabled is false)",
-                        )
-                        account_failure_recorded = True
-                    continue
-            try:
-                for item in self._walk(client, stats):
-                    self._handle_item(client, item, counts, stats)
-            except SharePointOnlineError as failure:
-                if failure.reason == "not_found":
-                    extra["no_drive"] += 1
-                    continue
-                if failure.reason == "permission_denied":
-                    self._save_failure(failure.reason, failure.detail)
-                    continue
-                raise
+        unconfirmed = 0
+        try:
+            for guid in user_ids:
+                self._display_user_guid = guid
+                self._drive_api_prefix = f"users/{guid}/drive"
+                if not users_scope.include_disabled:
+                    enabled = self._app_only_account_enabled(client, guid)
+                    if enabled is False:
+                        extra["disabled"] += 1
+                        continue
+                    if enabled is None:
+                        unconfirmed += 1
+                        continue
+                try:
+                    for item in self._walk(client, stats):
+                        self._handle_item(client, item, counts, stats)
+                except SharePointOnlineError as failure:
+                    if failure.reason == "not_found":
+                        extra["no_drive"] += 1
+                        continue
+                    if failure.reason == "permission_denied":
+                        self._save_failure(failure.reason, failure.detail)
+                        continue
+                    raise
+        finally:
+            # design T8.4 §4.2: written once per target, with the count, even when
+            # a later user ends the target
+            if unconfirmed:
+                self._save_failure(
+                    "permission_denied",
+                    "cannot confirm the account is enabled "
+                    f"(users.include_disabled is false): {unconfirmed} "
+                    + ("user" if unconfirmed == 1 else "users"),
+                )
         self._app_only_extra = None
         parts = [f"{k}={v}" for k, v in extra.items() if v]
         if parts:
@@ -1635,11 +1643,12 @@ class SharePointOnlineConnector:
             bad_facets = ("root", "remoteItem", "package")
         is_folder = isinstance(body.get("folder"), dict)
         is_app_root = allow_root_facet and "root" in body
+        has_drive_id = isinstance(drive_id, str) and bool(drive_id)
+        first_child_reference = is_app_root and not has_drive_id
         if (
             not (is_folder or is_app_root)
             or any(k in body for k in bad_facets)
-            or not isinstance(drive_id, str)
-            or not drive_id
+            or not (has_drive_id or first_child_reference)
             or not isinstance(item_id, str)
             or not item_id
         ):
@@ -1650,7 +1659,8 @@ class SharePointOnlineConnector:
             raise _config_error(
                 "root_folder must be a folder inside the signed-in user's drive"
             )
-        self._drive_id = drive_id
+        self._drive_id = drive_id if isinstance(drive_id, str) and drive_id else ""
+        self._drive_id_from_first_child = first_child_reference
         if settings.mode == "app_only":
             tail = (
                 ""
@@ -1715,6 +1725,18 @@ class SharePointOnlineConnector:
         return m365_app_only_auth.folder_path_excluded(rel_segments, exclude_segments)
 
     def _classify(self, value: Any) -> str | None:
+        if self._drive_id_from_first_child:
+            # Only the first child sets the reference; without a usable driveId
+            # there is none, and every item counts as another drive (fail closed).
+            self._drive_id_from_first_child = False
+            first_parent = (
+                value.get("parentReference") if isinstance(value, dict) else None
+            )
+            first_drive = (
+                first_parent.get("driveId") if isinstance(first_parent, dict) else None
+            )
+            if isinstance(first_drive, str) and first_drive:
+                self._drive_id = first_drive
         if not isinstance(value, dict):
             return "no_facet"
         for facet, reason in (
@@ -1727,8 +1749,10 @@ class SharePointOnlineConnector:
                 return reason
         parent = value.get("parentReference")
         drive_id = parent.get("driveId") if isinstance(parent, dict) else None
-        if not isinstance(drive_id, str) or drive_id.casefold() != (
-            self._drive_id.casefold()
+        if (
+            not self._drive_id
+            or not isinstance(drive_id, str)
+            or drive_id.casefold() != self._drive_id.casefold()
         ):
             return "other_drive"
         item_id = value.get("id")
