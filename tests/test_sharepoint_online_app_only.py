@@ -312,6 +312,67 @@ def test_DT8_4_11_key_directory_0755_is_refused_unread(
     _assert_key_refused_fixed(fake, A.make_app_only_target(creds), parsed)
 
 
+class _OsOfAnotherAccount:
+    """``os`` as one module sees it when the process runs as another account: the
+    same files and the same ``stat``/``fstat`` results, only ``getuid`` differs.
+    A non-root test cannot give a file to another account, so the account changes
+    instead, and the real owner comparison runs on the real descriptor."""
+
+    def __init__(self) -> None:
+        self._real = os
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._real, name)
+
+    def getuid(self) -> int:
+        return self._real.getuid() + 1
+
+
+@pytest.mark.skipif(not _POSIX, reason="POSIX owner; Windows is the DACL test")
+def test_DT8_4_11_key_owned_by_another_account_is_refused_unread(
+    creds: Credentials, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The key file (0600) belongs to another account; its directory passes. Only
+    the owner check on the open descriptor (``verify_owner_containment_fd``) sees it."""
+    import core.l3_transformed_rows as l3
+
+    fake = _tenant(monkeypatch, creds)
+    parsed = _key_never_parsed(monkeypatch)
+    monkeypatch.setattr(l3, "os", _OsOfAnotherAccount())
+    details = _refused(fake, A.make_app_only_target(creds))
+    assert parsed == [], "the key was read"
+    assert details == [
+        "auth.credential.private_key_path is refused: "
+        "the file is not private to the current user"
+    ], details
+
+
+@pytest.mark.skipif(not _POSIX, reason="POSIX owner; Windows is the DACL test")
+def test_DT8_4_11_key_directory_owned_by_another_account_is_refused_unread(
+    creds: Credentials, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = _tenant(monkeypatch, creds)
+    parsed = _key_never_parsed(monkeypatch)
+    monkeypatch.setattr(m365_app_only_auth, "os", _OsOfAnotherAccount())
+    details = _refused(fake, A.make_app_only_target(creds))
+    assert parsed == [], "the key was read"
+    assert details == [
+        "auth.credential.private_key_path is refused: "
+        "its directory is not owned by the current user"
+    ], details
+
+
+def test_DT8_4_11_control_same_account_key_is_used(
+    creds: Credentials, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Control for the two tests above: without the other account, the same key
+    and directory are accepted and the key is read."""
+    fake = _tenant(monkeypatch, creds)
+    parsed = _key_never_parsed(monkeypatch)
+    A.scan_ok(fake, A.make_app_only_target(creds))
+    assert parsed, "the key was never read"
+
+
 def test_DT8_4_12_certificate_sha256_mismatch(
     creds: Credentials, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -585,6 +646,163 @@ def test_DT8_4_25_forbidden_user_is_permission_denied_others_continue(
     out = A.scan(fake, A.make_app_only_target(creds))
     assert len(A.failure_details(out.db, "permission_denied")) == 1, out.db.failures
     assert A.paths(out.db) == {f"onedrive:users/{A.U2}/b.txt"}
+
+
+# -- list_scope() in app-only (design T8.4 §4 item 9, DEC-A8) ----------------------------
+
+
+def _user_entry(guid: str) -> spo.ScopeEntry:
+    return spo.ScopeEntry(f"onedrive:users/{guid}", 0, "folder", "permission_denied")
+
+
+def _u1_account_answer(answer: str) -> httpx.Response | None:
+    """What ``/users/{U1}`` answers in each DT8.4-24c case (``None``: the default)."""
+    if answer == "missing":
+        return None
+    if answer == "null":
+        return httpx.Response(200, json={"id": A.U1, "accountEnabled": None})
+    if answer == "text-true":
+        return httpx.Response(200, json={"id": A.U1, "accountEnabled": "true"})
+    if answer == "403":
+        return httpx.Response(
+            403, json={"error": {"code": "Authorization_RequestDenied"}}
+        )
+    if answer == "404":
+        return httpx.Response(404, json={"error": {"code": "Request_ResourceNotFound"}})
+    if answer == "not-json":
+        return httpx.Response(
+            200, content=b"<html>no</html>", headers={"content-type": "text/html"}
+        )
+    raise AssertionError(answer)
+
+
+class _U1Account(FakeTenant):
+    """``/users/{U1}`` answers what the test sets; the other users are the default."""
+
+    u1_answer: str = "missing"
+
+    def _user(self, request: httpx.Request, guid: str) -> httpx.Response:
+        if guid == A.U1:
+            answer = _u1_account_answer(self.u1_answer)
+            if answer is not None:
+                return answer
+        return super()._user(request, guid)
+
+
+@pytest.mark.parametrize(
+    "answer", ["missing", "null", "text-true", "403", "404", "not-json"]
+)
+def test_DT8_4_24c_list_scope_unconfirmed_account_is_an_entry(
+    answer: str, creds: Credentials, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    users = {
+        A.U1: UserSpec({"a.txt": A.CPF_TXT}, enabled=None),
+        A.U2: UserSpec({"b.txt": A.CPF_TXT}),
+    }
+    fake = _U1Account(creds, TEST_CLIENT_ID, users)
+    fake.u1_answer = answer
+    install_fake_dns(monkeypatch, fake)
+    conn, _db, _clock, _stream = A._build(fake, A.make_app_only_target(creds))
+
+    entries = conn.list_scope()
+
+    assert entries[0] == _user_entry(A.U1), entries
+    rest = [e.display_path for e in entries[1:]]
+    assert all(p.startswith(f"onedrive:users/{A.U2}") for p in rest), rest
+    assert f"onedrive:users/{A.U2}/b.txt" in rest, rest
+    assert fake.drive_guids_requested() == {A.U2}
+    assert fake.violations == [], fake.violations
+
+
+class _U1AccountServerError(FakeTenant):
+    def _user(self, request: httpx.Request, guid: str) -> httpx.Response:
+        if guid == A.U1:
+            return httpx.Response(500, json={"error": {"code": "generalException"}})
+        return super()._user(request, guid)
+
+
+def test_DT8_4_24c_control_server_error_on_account_ends_list_scope(
+    creds: Credentials, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Control: a 5xx that persists after the retries is a transport failure, not an
+    unconfirmed account: ``list_scope()`` raises ``unreachable``."""
+    fake = _U1AccountServerError(creds, TEST_CLIENT_ID, _TWO)
+    install_fake_dns(monkeypatch, fake)
+    conn, _db, _clock, _stream = A._build(fake, A.make_app_only_target(creds))
+
+    with pytest.raises(spo.SharePointOnlineError) as raised:
+        conn.list_scope()
+
+    assert raised.value.reason == "unreachable"
+    assert fake.drive_guids_requested() == set()
+
+
+def test_DT8_4_24c_control_server_error_on_account_ends_run(
+    creds: Credentials, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Control, ``run()``: the same 5xx records ``unreachable`` and U2 is not read."""
+    fake = _U1AccountServerError(creds, TEST_CLIENT_ID, _TWO)
+    install_fake_dns(monkeypatch, fake)
+
+    out = A.scan(fake, A.make_app_only_target(creds))
+
+    assert A.failure_details(out.db, "unreachable"), out.db.failures
+    assert A.failure_details(out.db, "permission_denied") == [], out.db.failures
+    assert fake.drive_guids_requested() == set()
+    assert A.paths(out.db) == set()
+
+
+class _U1DriveForbidden(FakeTenant):
+    def _user_drive(
+        self, request: httpx.Request, guid: str, tail: str
+    ) -> httpx.Response:
+        if guid == A.U1:
+            return httpx.Response(403, json={"error": {"code": "accessDenied"}})
+        return super()._user_drive(request, guid, tail)
+
+
+def test_DT8_4_25b_list_scope_forbidden_user_is_an_entry_others_listed(
+    creds: Credentials, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = _U1DriveForbidden(creds, TEST_CLIENT_ID, _TWO)
+    install_fake_dns(monkeypatch, fake)
+    conn, _db, _clock, _stream = A._build(fake, A.make_app_only_target(creds))
+
+    entries = conn.list_scope()
+
+    assert _user_entry(A.U1) in entries, entries
+    display = [e.display_path for e in entries]
+    assert f"onedrive:users/{A.U2}/b.txt" in display, display
+    first_u2 = min(
+        i for i, p in enumerate(display) if p.startswith(f"onedrive:users/{A.U2}")
+    )
+    assert entries.index(_user_entry(A.U1)) < first_u2, display
+
+
+class _U1DriveUnauthorized(FakeTenant):
+    def _user_drive(
+        self, request: httpx.Request, guid: str, tail: str
+    ) -> httpx.Response:
+        if guid == A.U1:
+            return httpx.Response(
+                401, json={"error": {"code": "InvalidAuthenticationToken"}}
+            )
+        return super()._user_drive(request, guid, tail)
+
+
+def test_DT8_4_25b_control_unauthorized_drive_ends_list_scope(
+    creds: Credentials, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Control: a 401 that survives the token renewal ends the target (``auth_failed``)."""
+    fake = _U1DriveUnauthorized(creds, TEST_CLIENT_ID, _TWO)
+    install_fake_dns(monkeypatch, fake)
+    conn, _db, _clock, _stream = A._build(fake, A.make_app_only_target(creds))
+
+    with pytest.raises(spo.SharePointOnlineError) as raised:
+        conn.list_scope()
+
+    assert raised.value.reason == "auth_failed"
+    assert A.U2 not in fake.drive_guids_requested()
 
 
 @pytest.mark.parametrize(
