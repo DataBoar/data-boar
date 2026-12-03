@@ -45,7 +45,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeAlias, cast
 
 import yaml
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
@@ -87,7 +87,7 @@ from core.maturity_assessment.export_render import (
     render_maturity_export_markdown,
     score_for_export,
 )
-from core.maturity_assessment.pack import load_maturity_pack
+from core.maturity_assessment.pack import MaturityPack, load_maturity_pack
 from core.maturity_assessment.scoring import rubric_result_to_summary_dict
 from core.webauthn_rp.settings import webauthn_block
 from report.excel_sanitizer import excel_sanitize_cell
@@ -193,7 +193,8 @@ def _display_prog(argv0: str | None = None) -> str:
 
 def _maturity_self_assessment_poc_allowed(cfg: dict) -> bool:
     """POC route + nav: ``api.maturity_self_assessment_poc_enabled`` and tier feature map."""
-    api = cfg.get("api") if isinstance(cfg.get("api"), dict) else {}
+    api_raw = cfg.get("api")
+    api: dict[str, Any] = api_raw if isinstance(api_raw, dict) else {}
     if not api.get("maturity_self_assessment_poc_enabled"):
         return False
     return is_feature_available(
@@ -325,7 +326,7 @@ _sessions_cache: list[dict] | None = None
 _sessions_cache_time: float = 0.0
 
 # Cached maturity assessment pack (path key, mtime, pack).
-_maturity_pack_cache: tuple[str, float, object] | None = None
+_maturity_pack_cache: tuple[str, float, MaturityPack] | None = None
 
 
 def _maturity_pack_question_ids(cfg: dict) -> set[str]:
@@ -340,11 +341,12 @@ def _maturity_pack_question_ids(cfg: dict) -> set[str]:
     return out
 
 
-def _get_maturity_pack_cached(cfg: dict) -> object | None:
+def _get_maturity_pack_cached(cfg: dict) -> MaturityPack | None:
     """Load ``api.maturity_assessment_pack_path`` once per path mtime; None if unset or invalid."""
     global _maturity_pack_cache
 
-    api = cfg.get("api") if isinstance(cfg.get("api"), dict) else {}
+    api_raw = cfg.get("api")
+    api: dict[str, Any] = api_raw if isinstance(api_raw, dict) else {}
     path = str(api.get("maturity_assessment_pack_path") or "").strip()
     if not path:
         return None
@@ -715,18 +717,22 @@ def _restore_policy_subtrees(merged: dict, current: dict) -> dict:
     """
     import copy
 
-    current_api = current.get("api") if isinstance(current.get("api"), dict) else {}
+    current_api_raw = current.get("api")
+    current_api: dict[Any, Any] = (
+        current_api_raw if isinstance(current_api_raw, dict) else {}
+    )
     merged_api = merged.get("api")
     if not isinstance(merged_api, dict):
         merged_api = {}
         merged["api"] = merged_api
-    for key in set(current_api) | set(merged_api):
+    merged_api_typed: dict[Any, Any] = merged_api
+    for key in set(current_api.keys()) | set(merged_api_typed.keys()):
         if isinstance(key, str) and _api_key_is_editable(key):
             continue
         if key in current_api:
-            merged_api[key] = copy.deepcopy(current_api[key])
+            merged_api_typed[key] = copy.deepcopy(current_api[key])
         else:
-            merged_api.pop(key, None)
+            merged_api_typed.pop(key, None)
     if "licensing" in current:
         merged["licensing"] = copy.deepcopy(current["licensing"])
     else:
@@ -1028,7 +1034,8 @@ _resolve_effective_roles_for_request_fn = None
 def _audit_logs_settings(cfg: dict | None = None) -> dict[str, object]:
     """Return normalized audit-log download settings from config."""
     config = cfg or _get_config()
-    api_cfg = config.get("api") if isinstance(config.get("api"), dict) else {}
+    api_raw = config.get("api")
+    api_cfg: dict[str, Any] = api_raw if isinstance(api_raw, dict) else {}
     raw = api_cfg.get("audit_logs")
     if not isinstance(raw, dict):
         raw = {}
@@ -1527,19 +1534,21 @@ def _build_chart_data(sessions: list[dict]) -> list[dict]:
     return out
 
 
-_RATE_LIMIT_429 = {
+_OpenAPIResponses: TypeAlias = dict[int | str, dict[str, Any]]
+
+_RATE_LIMIT_429: _OpenAPIResponses = {
     429: {
         "description": "Rate limit exceeded (too many concurrent scans or scans started too frequently)."
     }
 }
-_SCAN_CONFLICT_409 = {
+_SCAN_CONFLICT_409: _OpenAPIResponses = {
     409: {
         "description": "Audit already in progress (process-wide singleton AuditEngine)."
     }
 }
-_SCAN_START_RESPONSES = {**_RATE_LIMIT_429, **_SCAN_CONFLICT_409}
-_NOT_FOUND_404 = {404: {"description": "Resource not found."}}
-_SESSION_RESPONSES = {
+_SCAN_START_RESPONSES: _OpenAPIResponses = {**_RATE_LIMIT_429, **_SCAN_CONFLICT_409}
+_NOT_FOUND_404: _OpenAPIResponses = {404: {"description": "Resource not found."}}
+_SESSION_RESPONSES: _OpenAPIResponses = {
     400: {"description": "Invalid session_id (empty or invalid format)."},
     404: {"description": "Session or resource not found."},
 }
@@ -1689,12 +1698,10 @@ async def get_status(request: Request):
     # #1411 — detection_prefilter / rust-regex-stage readiness next to runtime_trust.
     pf_status = {}
     try:
-        runtime = cfg.get("_runtime") if isinstance(cfg.get("_runtime"), dict) else {}
-        pf_status = (
-            dict(runtime.get("prefilter") or {})
-            if isinstance(runtime.get("prefilter"), dict)
-            else {}
-        )
+        runtime_raw = cfg.get("_runtime")
+        runtime: dict[str, Any] = runtime_raw if isinstance(runtime_raw, dict) else {}
+        prefilter_raw = runtime.get("prefilter")
+        pf_status = dict(prefilter_raw) if isinstance(prefilter_raw, dict) else {}
         if not pf_status and hasattr(engine, "scanner"):
             pf_status = dict(getattr(engine.scanner, "prefilter_status", {}) or {})
     except Exception:  # noqa: BLE001
@@ -1843,22 +1850,25 @@ def _findings_to_unified(
         row = dict.fromkeys(_FINDINGS_UNIFIED_FIELDS)
         row.update(f)
         row["source_type"] = "database"
-        if isinstance(row.get("created_at"), datetime):
-            row["created_at"] = row["created_at"].isoformat()
+        created_at = row.get("created_at")
+        if isinstance(created_at, datetime):
+            row["created_at"] = created_at.isoformat()
         rows.append({k: row.get(k) for k in _FINDINGS_UNIFIED_FIELDS})
     for f in fs_findings:
         row = dict.fromkeys(_FINDINGS_UNIFIED_FIELDS)
         row.update(f)
         row["source_type"] = "filesystem"
-        if isinstance(row.get("created_at"), datetime):
-            row["created_at"] = row["created_at"].isoformat()
+        created_at = row.get("created_at")
+        if isinstance(created_at, datetime):
+            row["created_at"] = created_at.isoformat()
         rows.append({k: row.get(k) for k in _FINDINGS_UNIFIED_FIELDS})
     for f in app_findings or []:
         row = dict.fromkeys(_FINDINGS_UNIFIED_FIELDS)
         row.update(f)
         row["source_type"] = "application"
-        if isinstance(row.get("created_at"), datetime):
-            row["created_at"] = row["created_at"].isoformat()
+        created_at = row.get("created_at")
+        if isinstance(created_at, datetime):
+            row["created_at"] = created_at.isoformat()
         rows.append({k: row.get(k) for k in _FINDINGS_UNIFIED_FIELDS})
     return rows
 
@@ -2165,7 +2175,8 @@ def _find_matching_configured_db_target(
     Matching fields: name, driver family, host, port, user, password, database.
     """
     cfg = _get_config()
-    targets = cfg.get("targets") if isinstance(cfg.get("targets"), list) else []
+    targets_raw = cfg.get("targets")
+    targets: list[Any] = targets_raw if isinstance(targets_raw, list) else []
     for target in targets:
         if not isinstance(target, dict):
             continue
@@ -2182,8 +2193,11 @@ def _find_matching_configured_db_target(
             != request_body.host.strip().lower()
         ):
             continue
+        port_raw = target.get("port")
+        if port_raw is None:
+            continue
         try:
-            target_port = int(target.get("port"))
+            target_port = int(port_raw)
         except (TypeError, ValueError):
             continue
         if target_port != int(request_body.port):
@@ -2219,11 +2233,9 @@ async def scan_database(config: DatabaseConfig, background_tasks: BackgroundTask
     try:
         # Apply same rate limiting as for full scans
         _check_rate_limit(source="scan_database")
-        api_cfg = (
-            _get_config().get("api")
-            if isinstance(_get_config().get("api"), dict)
-            else {}
-        )
+        cfg_snap = _get_config()
+        api_raw = cfg_snap.get("api")
+        api_cfg: dict[str, Any] = api_raw if isinstance(api_raw, dict) else {}
         if not bool(api_cfg.get("allow_adhoc_targets", False)):
             if not _scan_database_matches_configured_target(config):
                 raise HTTPException(
@@ -2454,7 +2466,20 @@ async def config_save(request: Request, locale_slug: LocaleSlug):
     ls = locale_slug.value
     form = await request.form()
     verify_html_form_csrf_or_raise(request, form)
-    yaml_content = form.get("yaml", "")
+    yaml_field = form.get("yaml", "")
+    if isinstance(yaml_field, str):
+        yaml_content = yaml_field
+    else:
+        read_fn = getattr(yaml_field, "read", None)
+        if callable(read_fn):
+            raw_blob = await cast(Any, read_fn)()
+            yaml_content = (
+                raw_blob.decode("utf-8", errors="replace")
+                if isinstance(raw_blob, (bytes, bytearray))
+                else str(raw_blob)
+            )
+        else:
+            yaml_content = str(yaml_field or "")
     if not yaml_content:
         t_call = make_t(
             tag,

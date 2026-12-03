@@ -13,7 +13,7 @@ import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from config.scan_defaults import DEFAULT_FILE_SAMPLE_MAX_CHARS
 
@@ -192,7 +192,8 @@ class AuditEngine:
         self._is_running = False
         self._run_gate = threading.Lock()
         self._last_report_path: str | None = None
-        scan_cfg = config.get("scan") if isinstance(config.get("scan"), dict) else {}
+        scan_raw = config.get("scan")
+        scan_cfg: dict[str, Any] = scan_raw if isinstance(scan_raw, dict) else {}
         self._max_workers = int(scan_cfg.get("max_workers", 1))
         self._adaptive_rate_limit = bool(scan_cfg.get("adaptive_rate_limit", False))
         try:
@@ -200,7 +201,9 @@ class AuditEngine:
         except (TypeError, ValueError):
             self._target_latency_ms = 200.0
         self._target_latency_ms = max(1.0, self._target_latency_ms)
-        self._extensions = config.get("file_scan", {}).get("extensions", [])
+        fs_raw = config.get("file_scan")
+        fs_cfg: dict[str, Any] = fs_raw if isinstance(fs_raw, dict) else {}
+        self._extensions = fs_cfg.get("extensions", [])
         # Internal: best-effort strong-crypto signals collected per-target during this run.
         # Phase 1: populated for database-style targets only; not yet persisted or exposed.
         self._crypto_signals: list[tuple[str, set[StrongCryptoSignal]]] = []
@@ -223,14 +226,10 @@ class AuditEngine:
 
         Relative directories are resolved against the config file parent when available.
         """
-        api_cfg = (
-            self.config.get("api") if isinstance(self.config.get("api"), dict) else {}
-        )
-        audit_cfg = (
-            api_cfg.get("audit_logs")
-            if isinstance(api_cfg.get("audit_logs"), dict)
-            else {}
-        )
+        api_raw = self.config.get("api")
+        api_cfg: dict[str, Any] = api_raw if isinstance(api_raw, dict) else {}
+        audit_raw = api_cfg.get("audit_logs")
+        audit_cfg: dict[str, Any] = audit_raw if isinstance(audit_raw, dict) else {}
         directory = str(audit_cfg.get("directory") or "").strip()
         if not directory:
             configure_audit_log_directory(None)
@@ -623,10 +622,11 @@ class AuditEngine:
         ext = fs_config.get("extensions")
         from core.validation import clean_error
 
+        connector_ctor = cast(Any, connector_class)
         try:
             if t == "filesystem":
                 if ext is not None:
-                    connector = connector_class(
+                    connector = connector_ctor(
                         target_with_fs,
                         self.scanner,
                         self.db_manager,
@@ -637,7 +637,7 @@ class AuditEngine:
                         file_passwords=file_passwords,
                     )
                 else:
-                    connector = connector_class(
+                    connector = connector_ctor(
                         target_with_fs,
                         self.scanner,
                         self.db_manager,
@@ -655,7 +655,7 @@ class AuditEngine:
                 "nfs",
                 "object_storage",
             ):
-                connector = connector_class(
+                connector = connector_ctor(
                     target_with_fs,
                     self.scanner,
                     self.db_manager,
@@ -666,7 +666,7 @@ class AuditEngine:
                     file_passwords=file_passwords,
                 )
             elif t in ("powerbi", "dataverse", "powerapps", "hubspot"):
-                connector = connector_class(
+                connector = connector_ctor(
                     target_with_fs,
                     self.scanner,
                     self.db_manager,
@@ -679,7 +679,7 @@ class AuditEngine:
                 extra_kw: dict[str, Any] = {}
                 if issubclass(connector_class, _CONNECTOR_SAMPLING_POLICY_BASES):
                     extra_kw["sampling_policy"] = self._sampling_policy
-                connector = connector_class(
+                connector = connector_ctor(
                     target_with_fs,
                     self.scanner,
                     self.db_manager,

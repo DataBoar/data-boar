@@ -7,7 +7,7 @@ Session id comes from core.session (UUID + timestamp); set via set_current_sessi
 import os
 import socket
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import (
     BigInteger,
@@ -35,6 +35,33 @@ Base = declarative_base()
 def _utc_now() -> datetime:
     """Timezone-aware UTC now for SQLAlchemy column defaults."""
     return datetime.now(UTC)
+
+
+def _as_orm_row(row: object | None) -> Any:
+    """ORM instance at runtime; class-level Column descriptors confuse static checkers."""
+    return row
+
+
+def _as_sql_bytes(value: object) -> bytes:
+    if value is None:
+        return b""
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value)
+    return bytes(cast(Any, value))
+
+
+def _as_sql_int(value: object) -> int:
+    return int(cast(Any, value))
+
+
+def _as_sql_str(value: object) -> str:
+    return str(cast(Any, value))
+
+
+def _as_dt_iso(value: object | None) -> str | None:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return None
 
 
 class ScanSession(Base):
@@ -780,13 +807,14 @@ class LocalDBManager:
         try:
             rows = session.query(WebAuthnCredential).all()
             out: list[dict[str, object]] = []
-            for r in rows:
+            for row in rows:
+                r = _as_orm_row(row)
                 out.append(
                     {
-                        "credential_id": bytes(r.credential_id),
-                        "public_key": bytes(r.public_key),
-                        "sign_count": int(r.sign_count),
-                        "user_id": bytes(r.user_id),
+                        "credential_id": _as_sql_bytes(r.credential_id),
+                        "public_key": _as_sql_bytes(r.public_key),
+                        "sign_count": _as_sql_int(r.sign_count),
+                        "user_id": _as_sql_bytes(r.user_id),
                     }
                 )
             return out
@@ -827,7 +855,7 @@ class LocalDBManager:
         cid = credential_id[:512]
         session = self._session_factory()
         try:
-            row = (
+            row = _as_orm_row(
                 session.query(WebAuthnCredential)
                 .filter(WebAuthnCredential.credential_id == cid)
                 .one_or_none()
@@ -1117,7 +1145,7 @@ class LocalDBManager:
         """Mark an interrupted/failed/running session as running again (#1330)."""
         session = self._session_factory()
         try:
-            rec = (
+            rec = _as_orm_row(
                 session.query(ScanSession)
                 .filter(ScanSession.session_id == session_id)
                 .first()
@@ -1152,7 +1180,13 @@ class LocalDBManager:
                 )
                 .all()
             )
-            return {r.abs_path: (r.mtime_ns, r.size) for r in rows}
+            return {
+                str(_as_orm_row(r).abs_path): (
+                    _as_orm_row(r).mtime_ns,
+                    _as_orm_row(r).size,
+                )
+                for r in rows
+            }
         finally:
             session.close()
 
@@ -1214,9 +1248,10 @@ class LocalDBManager:
                             )
                         )
                     else:
-                        rec.mtime_ns = mtime_ns
-                        rec.size = size
-                        rec.updated_at = _utc_now()
+                        chk = _as_orm_row(rec)
+                        chk.mtime_ns = mtime_ns
+                        chk.size = size
+                        chk.updated_at = _utc_now()
             session.commit()
         except Exception:
             session.rollback()
@@ -1261,7 +1296,13 @@ class LocalDBManager:
                 )
                 .all()
             )
-            return {(r.schema_name or "", r.table_name or "") for r in rows}
+            return {
+                (
+                    _as_sql_str(_as_orm_row(r).schema_name or ""),
+                    _as_sql_str(_as_orm_row(r).table_name or ""),
+                )
+                for r in rows
+            }
         finally:
             session.close()
 
@@ -1281,7 +1322,13 @@ class LocalDBManager:
                 )
                 .all()
             )
-            return {(r.schema_name or "", r.table_name or "") for r in rows}
+            return {
+                (
+                    _as_sql_str(_as_orm_row(r).schema_name or ""),
+                    _as_sql_str(_as_orm_row(r).table_name or ""),
+                )
+                for r in rows
+            }
         finally:
             session.close()
 
@@ -1316,7 +1363,11 @@ class LocalDBManager:
                 )
                 .first()
             )
-            if replace and (rec is None or rec.status != "completed"):
+            orm_rec = _as_orm_row(rec)
+            rec_status = (
+                getattr(orm_rec, "status", None) if orm_rec is not None else None
+            )
+            if replace and (orm_rec is None or rec_status != "completed"):
                 if schema_name:
                     schema_match = DatabaseFinding.schema_name == schema_name
                 else:
@@ -1333,10 +1384,10 @@ class LocalDBManager:
                     )
                     .delete(synchronize_session=False)
                 )
-            if rec is not None:
-                if rec.status != "completed":
-                    rec.status = "in_progress"
-                    rec.updated_at = _utc_now()
+            if orm_rec is not None:
+                if rec_status != "completed":
+                    orm_rec.status = "in_progress"
+                    orm_rec.updated_at = _utc_now()
                 session.commit()
                 return
             session.add(
@@ -1389,8 +1440,9 @@ class LocalDBManager:
                     )
                 )
             else:
-                rec.status = "completed"
-                rec.updated_at = now
+                done = _as_orm_row(rec)
+                done.status = "completed"
+                done.updated_at = now
             session.commit()
         except Exception:
             session.rollback()
@@ -1994,7 +2046,8 @@ class LocalDBManager:
             )
             if row is None:
                 return
-            row.inferred_controls_summary = text
+            audit_row = _as_orm_row(row)
+            audit_row.inferred_controls_summary = text
             sess.commit()
         except Exception:
             sess.rollback()
@@ -2081,36 +2134,34 @@ class LocalDBManager:
             )
             out = []
             for s in sessions:
+                sess_row = _as_orm_row(s)
+                sid_val = _as_sql_str(sess_row.session_id)
                 db_count = (
                     session.query(DatabaseFinding)
-                    .filter(DatabaseFinding.session_id == s.session_id)
+                    .filter(DatabaseFinding.session_id == sid_val)
                     .count()
                 )
                 fs_count = (
                     session.query(FilesystemFinding)
-                    .filter(FilesystemFinding.session_id == s.session_id)
+                    .filter(FilesystemFinding.session_id == sid_val)
                     .count()
                 )
                 app_count = (
                     session.query(ApplicationFinding)
-                    .filter(ApplicationFinding.session_id == s.session_id)
+                    .filter(ApplicationFinding.session_id == sid_val)
                     .count()
                 )
                 fail_count = (
                     session.query(ScanFailure)
-                    .filter(ScanFailure.session_id == s.session_id)
+                    .filter(ScanFailure.session_id == sid_val)
                     .count()
                 )
                 out.append(
                     {
-                        "session_id": s.session_id,
-                        "started_at": s.started_at.isoformat()
-                        if s.started_at
-                        else None,
-                        "finished_at": s.finished_at.isoformat()
-                        if s.finished_at
-                        else None,
-                        "status": s.status,
+                        "session_id": sid_val,
+                        "started_at": _as_dt_iso(sess_row.started_at),
+                        "finished_at": _as_dt_iso(sess_row.finished_at),
+                        "status": _as_sql_str(sess_row.status),
                         "tenant_name": getattr(s, "tenant_name", None),
                         "technician_name": getattr(s, "technician_name", None),
                         "config_scope_hash": getattr(s, "config_scope_hash", None),
@@ -2223,7 +2274,10 @@ class LocalDBManager:
             # Group by target_name
             by_target: dict[str, list[str]] = {}
             for r in rows:
-                by_target.setdefault(r.target_name, []).append(r.connector_type)
+                orm = _as_orm_row(r)
+                by_target.setdefault(_as_sql_str(orm.target_name), []).append(
+                    _as_sql_str(orm.connector_type)
+                )
             result: dict[str, ConnectorOrigin | None] = {}
             for target_name, types in by_target.items():
                 if len(types) == 1:
@@ -2273,8 +2327,9 @@ class LocalDBManager:
                 .filter(ScanSession.session_id == session_id)
                 .first()
             )
-            if rec and hasattr(rec, "config_scope_hash"):
-                rec.config_scope_hash = config_scope_hash or None
+            row = _as_orm_row(rec)
+            if row is not None and hasattr(row, "config_scope_hash"):
+                row.config_scope_hash = config_scope_hash or None
                 session.commit()
         except Exception:
             session.rollback()
@@ -2291,8 +2346,9 @@ class LocalDBManager:
                 .filter(ScanSession.session_id == session_id)
                 .first()
             )
-            if rec:
-                rec.tenant_name = tenant_name or None
+            row = _as_orm_row(rec)
+            if row is not None:
+                row.tenant_name = tenant_name or None
                 session.commit()
         except Exception:
             session.rollback()
@@ -2311,8 +2367,9 @@ class LocalDBManager:
                 .filter(ScanSession.session_id == session_id)
                 .first()
             )
-            if rec:
-                rec.technician_name = technician_name or None
+            row = _as_orm_row(rec)
+            if row is not None:
+                row.technician_name = technician_name or None
                 session.commit()
         except Exception:
             session.rollback()
@@ -2329,9 +2386,10 @@ class LocalDBManager:
                 .filter(ScanSession.session_id == session_id)
                 .first()
             )
-            if rec and rec.status == "running":
-                rec.finished_at = datetime.now(UTC)
-                rec.status = status
+            row = _as_orm_row(rec)
+            if row is not None and _as_sql_str(row.status) == "running":
+                row.finished_at = datetime.now(UTC)
+                row.status = status
                 session.commit()
         except Exception:
             session.rollback()
@@ -2374,10 +2432,11 @@ class LocalDBManager:
             )
             now = datetime.now(UTC)
             for rec in rows:
-                host = getattr(rec, "owner_hostname", None)
+                row = _as_orm_row(rec)
+                host = getattr(row, "owner_hostname", None)
                 if host and local_host and host != local_host:
                     continue
-                pid = getattr(rec, "pid", None)
+                pid = getattr(row, "pid", None)
                 if self.pid_is_alive(pid):
                     continue
                 # Atomic terminal write: skip if status already left running.
@@ -2391,10 +2450,10 @@ class LocalDBManager:
                         # ISO string avoids sqlite3 datetime adapter DeprecationWarning
                         # on Python 3.12+ when binding via raw text().
                         "fa": now.isoformat(),
-                        "sid": rec.session_id,
+                        "sid": _as_sql_str(row.session_id),
                     },
                 )
-                if result.rowcount:
+                if int(cast(Any, result).rowcount or 0):
                     reaped += 1
             if reaped:
                 session.commit()
@@ -2437,12 +2496,12 @@ class LocalDBManager:
             rows = session.query(DataWipeLog).order_by(DataWipeLog.id.asc()).all()
             out: list[dict[str, Any]] = []
             for r in rows:
-                wiped = r.wiped_at
+                row = _as_orm_row(r)
                 out.append(
                     {
-                        "id": r.id,
-                        "wiped_at": wiped.isoformat() if wiped else None,
-                        "reason": r.reason,
+                        "id": row.id,
+                        "wiped_at": _as_dt_iso(row.wiped_at),
+                        "reason": row.reason,
                     }
                 )
             return out
@@ -2470,12 +2529,16 @@ class LocalDBManager:
                 .order_by(ScanSession.started_at.desc())
                 .first()
             )
-            fa = first.started_at if first else None
-            la = last.started_at if last else None
+            first_row = _as_orm_row(first)
+            last_row = _as_orm_row(last)
             return {
                 "count": n,
-                "first_started_at": fa.isoformat() if fa else None,
-                "last_started_at": la.isoformat() if la else None,
+                "first_started_at": _as_dt_iso(
+                    first_row.started_at if first_row is not None else None
+                ),
+                "last_started_at": _as_dt_iso(
+                    last_row.started_at if last_row is not None else None
+                ),
             }
         finally:
             session.close()
