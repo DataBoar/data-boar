@@ -136,6 +136,7 @@
     "th_status": "Status",
     "th_tenant": "Cliente / tenant",
     "th_technician": "Técnico / operador",
+    "th_origins": "Origens",
     "th_db": "Achados BD",
     "th_fs": "Achados FS",
     "th_failures": "Falhas",
