@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import os
 import re
 import stat
@@ -15,7 +16,6 @@ from typing import Any, Literal
 from urllib.parse import parse_qs
 
 import httpx
-import jwt
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -89,6 +89,10 @@ def config_error(message: str) -> ValueError:
 
 def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _compact_json(value: dict[str, Any]) -> bytes:
+    return json.dumps(value, separators=(",", ":")).encode("utf-8")
 
 
 def x5t_s256_hex(certificate_sha256_hex: str) -> str:
@@ -528,13 +532,20 @@ def build_client_assertion(
     }
     if not isinstance(private_key, rsa.RSAPrivateKey):
         raise config_error("private key could not be opened")
-    token = jwt.encode(
-        claims,
-        private_key,
-        algorithm="PS256",
-        headers={"x5t#S256": x5t_s256_hex(certificate_sha256)},
+    # Design T8.4 §3: signed with cryptography only (no PyJWT, no msal):
+    # PS256 = RSASSA-PSS, MGF1 with SHA-256 and a 32-byte salt.
+    header = {
+        "alg": "PS256",
+        "typ": "JWT",
+        "x5t#S256": x5t_s256_hex(certificate_sha256),
+    }
+    signing_input = f"{_b64url(_compact_json(header))}.{_b64url(_compact_json(claims))}"
+    signature = private_key.sign(
+        signing_input.encode("ascii"),
+        padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=32),
+        hashes.SHA256(),
     )
-    return token if isinstance(token, str) else token.decode("ascii")
+    return f"{signing_input}.{_b64url(signature)}"
 
 
 def _graph_path_allowed(rest: str) -> bool:
