@@ -1520,18 +1520,21 @@ def _write_excel_sheets(
         db_high_keys, fs_high_keys = _apply_minor_confidence_and_return_keys(
             db_rows_for_sheets, path_like, config
         )
+        from core.connector_origin import with_origin
+
+        sheet_origins = db_manager.get_target_origins(session_id)
         if db_rows_for_sheets:
-            _excel_safe_dataframe(db_rows_for_sheets).to_excel(
-                writer, sheet_name=_SHEET_DB_FINDINGS, index=False
-            )
+            _excel_safe_dataframe(
+                with_origin(db_rows_for_sheets, sheet_origins)
+            ).to_excel(writer, sheet_name=_SHEET_DB_FINDINGS, index=False)
         if fs_rows_for_sheets:
-            _excel_safe_dataframe(fs_rows_for_sheets).to_excel(
-                writer, sheet_name=_SHEET_FS_FINDINGS, index=False
-            )
+            _excel_safe_dataframe(
+                with_origin(fs_rows_for_sheets, sheet_origins)
+            ).to_excel(writer, sheet_name=_SHEET_FS_FINDINGS, index=False)
         if app_rows_for_sheets:
-            _excel_safe_dataframe(app_rows_for_sheets).to_excel(
-                writer, sheet_name=_SHEET_APP_FINDINGS, index=False
-            )
+            _excel_safe_dataframe(
+                with_origin(app_rows_for_sheets, sheet_origins)
+            ).to_excel(writer, sheet_name=_SHEET_APP_FINDINGS, index=False)
         sr = suggested_review_rows or []
         if sr:
             _excel_safe_dataframe(sr).to_excel(
