@@ -352,7 +352,6 @@ def test_fake_tenant_selfcheck_issues_token_and_serves_user_drive(
 # ----------------------------------------------------------------------------
 
 
-@pending_success("AT8.4-1")
 def test_AT8_4_1_sem_humano_le_a_lista_sem_login_consentimento_ou_aviso(
     make_tenant, creds
 ):
@@ -371,7 +370,6 @@ def test_AT8_4_1_sem_humano_le_a_lista_sem_login_consentimento_ou_aviso(
         assert re.match(rf"/v1\.0/users/({U1}|{U2})(/drive/.*)?$", r.path), r.path
 
 
-@pending_success("AT8.4-2")
 def test_AT8_4_2_so_get_e_o_post_do_token_sem_endpoint_de_escrita(make_tenant, creds):
     """AT8.4-2 (principio 2): a full scan of two users sends only GET and the token POST."""
     fake = make_tenant(default_users())
@@ -395,7 +393,6 @@ def test_AT8_4_2_so_get_e_o_post_do_token_sem_endpoint_de_escrita(make_tenant, c
         assert not r.path.startswith(("/v1.0/me", "/v1.0/sites")), r.path
 
 
-@pending_success("AT8.4-3")
 def test_AT8_4_3_user_agent_do_boar_sem_cabecalho_extra_e_headers_do_yaml_recusado(
     make_tenant, creds
 ):
@@ -425,7 +422,6 @@ def test_AT8_4_3_user_agent_do_boar_sem_cabecalho_extra_e_headers_do_yaml_recusa
         assert fake2.requests == []
 
 
-@pending_success("AT8.4-4")
 def test_AT8_4_4_achado_sem_o_valor_do_cpf_em_achado_falha_ou_log(
     make_tenant, creds, caplog, capsys
 ):
@@ -445,7 +441,6 @@ def test_AT8_4_4_achado_sem_o_valor_do_cpf_em_achado_falha_ou_log(
         assert secret not in haystack, secret
 
 
-@pending_success("AT8.4-5")
 def test_AT8_4_5_grupo_le_so_os_tres_usuarios_e_ignora_o_grupo_aninhado(
     make_tenant, creds
 ):
@@ -476,7 +471,6 @@ def test_AT8_4_5_grupo_le_so_os_tres_usuarios_e_ignora_o_grupo_aninhado(
     assert fake.requests_citing(U_OUT) == []
 
 
-@pending_success("AT8.4-6")
 def test_AT8_4_6_lista_le_so_os_dois_guids_mesmo_com_outros_usuarios_no_tenant(
     make_tenant, creds
 ):
@@ -491,7 +485,6 @@ def test_AT8_4_6_lista_le_so_os_dois_guids_mesmo_com_outros_usuarios_no_tenant(
     assert all("/groups/" not in r.url for r in fake.requests)
 
 
-@pending_success("AT8.4-7")
 def test_AT8_4_7_pasta_excluida_nunca_e_listada_nem_gera_achado(make_tenant, creds):
     """AT8.4-7 (principio 4, exclusao): /Pessoal is skipped by segment; /Pessoal2 is not."""
     tree = {
@@ -515,7 +508,6 @@ def test_AT8_4_7_pasta_excluida_nunca_e_listada_nem_gera_achado(make_tenant, cre
     assert any(p.endswith("/Pessoal2/vizinha.txt") for p in found), found
 
 
-@pending_assert("AT8.4-8")
 def test_AT8_4_8_cada_chave_obrigatoria_ausente_e_config_error_sem_requisicao(
     make_tenant, creds
 ):
@@ -547,7 +539,6 @@ def test_AT8_4_8_cada_chave_obrigatoria_ausente_e_config_error_sem_requisicao(
     assert fake.requests == []
 
 
-@pending_assert("AT8.4-9")
 def test_AT8_4_9_chave_privada_0644_e_config_error_sem_post_de_token(
     make_tenant, tmp_path: Path
 ):
@@ -566,7 +557,6 @@ def test_AT8_4_9_chave_privada_0644_e_config_error_sem_post_de_token(
     assert out.db.findings == []
 
 
-@pending_success("AT8.4-10")
 def test_AT8_4_10_token_vencido_no_meio_renova_com_nova_assercao_sem_refresh(
     make_tenant, creds
 ):
@@ -588,7 +578,6 @@ def test_AT8_4_10_token_vencido_no_meio_renova_com_nova_assercao_sem_refresh(
     assert len(paths(out.db)) == 3
 
 
-@pending_success("AT8.4-11")
 def test_AT8_4_11_usuario_sem_onedrive_e_desabilitado_sao_pulados_com_contagens(
     make_tenant, creds
 ):
