@@ -2,10 +2,23 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 from connectors.sql_connector import SQLConnector
+from sqlalchemy import text
+from sqlalchemy.dialects.postgresql.psycopg2 import PGDialect_psycopg2
+
+
+def test_pg_set_local_statement_timeout_is_literal_not_bound():
+    """PostgreSQL SET rejects bind parameters; the timeout must be inlined."""
+    bound = text("SET LOCAL statement_timeout = :mt").bindparams(mt=5000)
+    compiled_bound = str(bound.compile(dialect=PGDialect_psycopg2()))
+    assert "%(mt)s" in compiled_bound or "$" in compiled_bound
+
+    literal = text("SET LOCAL statement_timeout = 5000")
+    compiled_literal = str(literal.compile(dialect=PGDialect_psycopg2()))
+    assert "5000" in compiled_literal
+    assert "%(mt)s" not in compiled_literal
 
 
 def test_effective_sampling_dialect_maps_variant():
@@ -99,8 +112,14 @@ def test_dt1_7_sample_redshift_variant_sets_local_statement_timeout(
     assert timeout_calls, (
         "redshift variant must SET LOCAL statement_timeout before sampling"
     )
-    stmt = cast(Any, timeout_calls[0])
-    assert int(stmt._bindparams["mt"].value) == 4200
+    stmt = timeout_calls[0]
+    compiled = str(stmt)
+    extra = getattr(stmt, "text", None)
+    if extra is not None:
+        compiled = f"{compiled} {extra}"
+    assert "4200" in compiled
+    assert ":mt" not in compiled
+    assert "%(mt)s" not in compiled
 
 
 @patch(
