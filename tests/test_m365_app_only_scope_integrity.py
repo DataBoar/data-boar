@@ -80,3 +80,66 @@ def test_adv_A2_list_scope_app_only_returns_user_entries(
     display = {e.display_path for e in entries}
     assert f"onedrive:users/{A.U1}/a.txt" in display, display
     assert f"onedrive:users/{A.U2}/b.txt" in display, display
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "/users/u/drive/items/abc%2f..%2fx/children",
+        "/users/u/drive/items/abc%2F..%2Fx/children",
+        "/users/u/drive/items/abc%5c..%5cx/children",
+        "/users/u/drive/items/abc%5C..%5Cx/children",
+    ],
+)
+def test_adv_safe_next_link_refuses_encoded_separators(tail: str) -> None:
+    """Parecer adversarial do PR #2453: an encoded path separator in a nextLink
+    path is refused, like an encoded dot already is."""
+    from connectors.sharepoint_online_connector import _safe_next_link
+
+    link = f"https://graph.microsoft.com/v1.0{tail}?$skiptoken=1"
+    assert _safe_next_link(link, "graph.microsoft.com", b"/v1.0/") is None
+
+
+def test_adv_safe_next_link_keeps_plain_link() -> None:
+    """Control: a nextLink under the Graph base URL is still followed."""
+    from connectors.sharepoint_online_connector import _safe_next_link
+
+    link = (
+        "https://graph.microsoft.com/v1.0/users/u/drive/items/abc/children?$skiptoken=1"
+    )
+    assert _safe_next_link(link, "graph.microsoft.com", b"/v1.0/") is not None
+
+
+def test_adv_members_nextLink_with_encoded_separator_ends_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """End to end: such a members nextLink ends the target with scope_violation."""
+    creds = make_credentials(tmp_path / "creds")
+
+    class EncodedSeparator(FakeTenant):
+        def _members(self, request: httpx.Request, group_id: str) -> httpx.Response:
+            resp = super()._members(request, group_id)
+            body = resp.json()
+            if "@odata.nextLink" in body:
+                body["@odata.nextLink"] = (
+                    f"https://graph.microsoft.com/v1.0/groups/{group_id}%2fx/members"
+                    "?$skiptoken=1"
+                )
+            return httpx.Response(200, json=body)
+
+    members = {A.GROUP: [group_member(A.U1), group_member(A.U2)]}
+    fake = EncodedSeparator(
+        creds, TEST_CLIENT_ID, _TWO_USERS, members, members_page_size=1
+    )
+    install_fake_dns(monkeypatch, fake)
+    target = A.with_users(
+        A.make_app_only_target(creds),
+        source="group",
+        user_ids=None,
+        group_id=A.GROUP,
+    )
+    out = A.scan(fake, target)
+
+    details = A.failure_details(out.db, "scope_violation")
+    assert details and any("users.group_id" in d for d in details), out.db.failures
+    assert A.paths(out.db) == set(), out.db.findings
