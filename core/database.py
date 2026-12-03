@@ -2568,6 +2568,13 @@ class LocalDBManager:
             session.query(ScanSession).delete(synchronize_session=False)
             session.query(MaturityAssessmentAnswer).delete(synchronize_session=False)
             session.query(WebAuthnCredential).delete(synchronize_session=False)
+            # Clear scan progress/state metadata (checkpoints, identity index,
+            # notification log) so a wiped session cannot resume from stale rows.
+            session.query(ScanFileCheckpoint).delete(synchronize_session=False)
+            session.query(ScanTableCheckpoint).delete(synchronize_session=False)
+            session.query(ScanObjectState).delete(synchronize_session=False)
+            session.query(NotificationSendLog).delete(synchronize_session=False)
+            session.query(ScanTargetOrigin).delete(synchronize_session=False)
             # Record the wipe event itself
             session.add(DataWipeLog(reason=reason))
             session.commit()
