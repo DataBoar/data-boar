@@ -25,6 +25,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.engine import CursorResult
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from sqlalchemy.pool import NullPool
 
@@ -2239,7 +2240,9 @@ class LocalDBManager:
         """Record the connector type for a target in the current session.
 
         No-op if there is no current session. Duplicate (session_id, target_name,
-        connector_type) is ignored thanks to the unique constraint.
+        connector_type) is ignored thanks to the unique constraint; every other
+        error propagates so the caller (the engine) can warn and keep scanning
+        (T8.2 design, engine section).
         """
         from core.connector_origin import origin_for_type
 
@@ -2259,9 +2262,13 @@ class LocalDBManager:
                 )
             )
             session.commit()
+        except IntegrityError:
+            session.rollback()
+            # Duplicate (session_id, target_name, connector_type): the unique
+            # constraint already covers it; ignore.
         except Exception:
             session.rollback()
-            # Duplicate or other constraint violation: ignore silently.
+            raise
         finally:
             session.close()
 
