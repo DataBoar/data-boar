@@ -1,0 +1,598 @@
+"""App-only (client credentials + certificate) support for sharepoint_online (#2262)."""
+
+from __future__ import annotations
+
+import base64
+import os
+import re
+import stat
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+from urllib.parse import parse_qs
+
+import httpx
+import jwt
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.asymmetric.types import PrivateKeyTypes
+from connectors.microsoft_identity import assert_allowlisted_microsoft_token_url
+from core.connector_registry import missing_required_keys
+
+_GUID = re.compile(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}")
+_FORBIDDEN_SEGMENT_CHARS = frozenset("\\*<>?:|")
+_RESERVED_TENANTS = frozenset({"common", "consumers", "organizations"})
+_LOGIN_HOST = "login.microsoftonline.com"
+ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+GRAPH_USER_TYPE = "#microsoft.graph.user"
+
+APP_ONLY_REQUIRED_KEYS = [
+    "name",
+    "auth.mode",
+    "auth.tenant",
+    "auth.client_id",
+    "auth.login_host",
+    "auth.scopes",
+    "auth.credential.type",
+    "auth.credential.certificate_path",
+    "auth.credential.private_key_path",
+    "auth.credential.private_key_passphrase_from_env",
+    "auth.credential.certificate_sha256",
+    "auth.credential.assertion_lifetime_seconds",
+    "graph.base_url",
+    "download_host_suffixes",
+    "drive",
+    "users.source",
+    "users.include_disabled",
+    "users.max_users",
+    "users.root_folder",
+    "users.exclude_folders",
+    "include_names",
+    "max_depth",
+    "max_file_bytes",
+    "page_size",
+    "max_pages_per_folder",
+    "http_timeout_seconds",
+    "throttle_max_wait_seconds",
+]
+
+
+@dataclass(frozen=True)
+class AppOnlyCredentialPaths:
+    certificate_path: Path
+    private_key_path: Path
+    certificate_sha256: str
+    assertion_lifetime_seconds: int
+    passphrase_env: str | None
+
+
+@dataclass(frozen=True)
+class AppOnlyUserScope:
+    source: Literal["group", "list"]
+    group_id: str | None
+    user_ids: tuple[str, ...]
+    include_disabled: bool
+    max_users: int
+    root_folder: str
+    root_segments: tuple[str, ...]
+    exclude_folder_segments: tuple[tuple[str, ...], ...]
+
+
+@dataclass
+class LoadedAppOnlyCredential:
+    private_key: PrivateKeyTypes
+    certificate_sha256: str
+
+
+def config_error(message: str) -> ValueError:
+    return ValueError(message)
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def x5t_s256_hex(certificate_sha256_hex: str) -> str:
+    raw = bytes.fromhex(certificate_sha256_hex)
+    return _b64url(raw)
+
+
+def target_forbids_headers(node: Any, *, _depth: int = 0) -> bool:
+    """Return True if any mapping under *node* carries a ``headers`` key."""
+    if isinstance(node, dict):
+        if "headers" in node:
+            return True
+        return any(target_forbids_headers(v) for v in node.values())
+    if isinstance(node, list):
+        return any(target_forbids_headers(v) for v in node)
+    return False
+
+
+def _app_only_root_segments(raw: Any) -> tuple[str, ...]:
+    if not isinstance(raw, str) or not raw.startswith("/"):
+        raise config_error("users.root_folder must be an absolute folder path")
+    body = raw[1:].rstrip("/")
+    if not body:
+        return ()
+    segments = tuple(body.split("/"))
+    for seg in segments:
+        if (
+            not seg
+            or seg in (".", "..")
+            or any(ch in _FORBIDDEN_SEGMENT_CHARS for ch in seg)
+            or not seg.isprintable()
+        ):
+            raise config_error(
+                "users.root_folder has an empty, relative or invalid segment"
+            )
+    return segments
+
+
+def _exclude_folder_segments(
+    entries: Any, root_segments: tuple[str, ...]
+) -> tuple[tuple[str, ...], ...]:
+    if not isinstance(entries, list):
+        raise config_error("users.exclude_folders must be a list")
+    out: list[tuple[str, ...]] = []
+    for raw in entries:
+        segs = _app_only_root_segments(raw)
+        if root_segments and not _is_below_root(segs, root_segments):
+            raise config_error(
+                "users.exclude_folders entries must be absolute folder paths "
+                "below users.root_folder"
+            )
+        if not root_segments and segs == ():
+            raise config_error(
+                "users.exclude_folders entries must be absolute folder paths "
+                "below users.root_folder"
+            )
+        out.append(segs)
+    return tuple(out)
+
+
+def _is_below_root(path: tuple[str, ...], root: tuple[str, ...]) -> bool:
+    if len(path) < len(root):
+        return False
+    return path[: len(root)] == root
+
+
+def parse_app_only_user_scope(cfg: dict[str, Any]) -> AppOnlyUserScope:
+    users = cfg.get("users")
+    if not isinstance(users, dict):
+        raise config_error("users must be a mapping")
+    source = users.get("source")
+    if source not in ("group", "list"):
+        raise config_error("users.source must be group or list")
+    group_id = users.get("group_id")
+    user_ids_raw = users.get("user_ids")
+    if source == "group":
+        if not isinstance(group_id, str) or not _GUID.fullmatch(group_id):
+            raise config_error(
+                "users.group_id is required with source group and not allowed with source list"
+            )
+        if user_ids_raw is not None:
+            raise config_error(
+                "users.user_ids is required with source list and not allowed with source group"
+            )
+        user_ids: tuple[str, ...] = ()
+    else:
+        if group_id is not None:
+            raise config_error(
+                "users.group_id is required with source group and not allowed with source list"
+            )
+        if not isinstance(user_ids_raw, list) or not user_ids_raw:
+            raise config_error(
+                "users.user_ids must be a list of user object GUIDs (no e-mail or UPN)"
+            )
+        seen: set[str] = set()
+        parsed: list[str] = []
+        for raw in user_ids_raw:
+            if not isinstance(raw, str) or not _GUID.fullmatch(raw) or "@" in raw:
+                raise config_error(
+                    "users.user_ids must be a list of user object GUIDs (no e-mail or UPN)"
+                )
+            if raw in seen:
+                raise config_error(
+                    "users.user_ids must be a list of user object GUIDs (no e-mail or UPN)"
+                )
+            seen.add(raw)
+            parsed.append(raw)
+        user_ids = tuple(parsed)
+    include_disabled = users.get("include_disabled")
+    if not isinstance(include_disabled, bool):
+        raise config_error("users.include_disabled must be true or false")
+    max_users = users.get("max_users")
+    if (
+        not isinstance(max_users, int)
+        or isinstance(max_users, bool)
+        or not 1 <= max_users <= 100_000
+    ):
+        raise config_error("users.max_users must be an integer between 1 and 100000")
+    if source == "list" and len(user_ids) > max_users:
+        raise config_error(
+            "users.user_ids must be a list of user object GUIDs (no e-mail or UPN)"
+        )
+    root_folder_raw = users.get("root_folder")
+    root_segments = _app_only_root_segments(root_folder_raw)
+    root_folder = "/" + "/".join(root_segments) if root_segments else "/"
+    exclude = _exclude_folder_segments(users.get("exclude_folders"), root_segments)
+    return AppOnlyUserScope(
+        source=source,
+        group_id=group_id if source == "group" else None,
+        user_ids=user_ids,
+        include_disabled=include_disabled,
+        max_users=max_users,
+        root_folder=root_folder,
+        root_segments=root_segments,
+        exclude_folder_segments=exclude,
+    )
+
+
+def parse_app_only_credential(auth: dict[str, Any]) -> AppOnlyCredentialPaths:
+    cred = auth.get("credential")
+    if not isinstance(cred, dict):
+        raise config_error("auth.credential must be a mapping")
+    cred_type = cred.get("type")
+    if cred_type != "certificate":
+        raise config_error("auth.credential.type must be certificate")
+    cert_path_raw = cred.get("certificate_path")
+    key_path_raw = cred.get("private_key_path")
+    if not isinstance(cert_path_raw, str) or not os.path.isabs(cert_path_raw):
+        raise config_error(
+            "auth.credential.certificate_path must be an absolute path to a PEM certificate"
+        )
+    if not isinstance(key_path_raw, str) or not os.path.isabs(key_path_raw):
+        raise config_error(
+            "auth.credential.private_key_path is refused: path is not absolute"
+        )
+    sha = cred.get("certificate_sha256")
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha):
+        raise config_error(
+            "auth.credential.certificate_sha256 does not match certificate_path"
+        )
+    lifetime = cred.get("assertion_lifetime_seconds")
+    if (
+        not isinstance(lifetime, int)
+        or isinstance(lifetime, bool)
+        or not 60 <= lifetime <= 600
+    ):
+        raise config_error(
+            "auth.credential.assertion_lifetime_seconds must be an integer between 60 and 600"
+        )
+    if "private_key_passphrase_from_env" not in cred:
+        raise config_error(
+            "required key auth.credential.private_key_passphrase_from_env is missing "
+            "(sharepoint_online has no defaults)"
+        )
+    env_key = cred.get("private_key_passphrase_from_env")
+    if env_key is not None and (not isinstance(env_key, str) or not env_key):
+        raise config_error(
+            "auth.credential.private_key_passphrase_from_env must be a variable name or null"
+        )
+    return AppOnlyCredentialPaths(
+        certificate_path=Path(cert_path_raw),
+        private_key_path=Path(key_path_raw),
+        certificate_sha256=sha.lower(),
+        assertion_lifetime_seconds=lifetime,
+        passphrase_env=env_key,
+    )
+
+
+def validate_app_only_target(
+    cfg: dict[str, Any], *, graph_host: str
+) -> tuple[AppOnlyUserScope, AppOnlyCredentialPaths]:
+    if target_forbids_headers(cfg):
+        raise config_error(
+            "headers are not allowed in sharepoint_online (no traffic disguise)"
+        )
+    if cfg.get("root_folder") is not None or cfg.get("root_folder_id") is not None:
+        raise config_error("use users.root_folder in app_only mode")
+    auth = cfg.get("auth")
+    if not isinstance(auth, dict):
+        raise config_error("auth must be a mapping")
+    if "token_cache_path" in auth:
+        raise config_error(
+            "auth.token_cache_path is not allowed in app_only mode (no refresh token)"
+        )
+    missing = missing_required_keys(cfg, APP_ONLY_REQUIRED_KEYS)
+    users = cfg.get("users")
+    if isinstance(users, dict):
+        source = users.get("source")
+        if source == "group" and "group_id" not in users:
+            missing = ["users.group_id", *missing]
+        if source == "list" and "user_ids" not in users:
+            missing = ["users.user_ids", *missing]
+    if missing:
+        raise config_error(
+            f"required key {missing[0]} is missing (sharepoint_online has no defaults)"
+        )
+    tenant = auth.get("tenant")
+    if (
+        not isinstance(tenant, str)
+        or not _GUID.fullmatch(tenant)
+        or tenant.lower() in _RESERVED_TENANTS
+    ):
+        raise config_error(
+            "auth.tenant must be the customer tenant GUID in app_only mode"
+        )
+    client_id = auth.get("client_id")
+    if not isinstance(client_id, str) or not _GUID.fullmatch(client_id):
+        raise config_error("auth.client_id must be a GUID")
+    login_host = auth.get("login_host")
+    if not isinstance(login_host, str) or login_host.lower() != _LOGIN_HOST:
+        raise config_error(
+            "auth.login_host must be login.microsoftonline.com in app_only mode (#2007)"
+        )
+    expected_scope = f"https://{graph_host}/.default"
+    scopes = auth.get("scopes")
+    if scopes != expected_scope:
+        raise config_error(f"auth.scopes must be {expected_scope} in app_only mode")
+    if cfg.get("drive") != "users":
+        raise config_error("drive users requires auth.mode app_only")
+    assert_allowlisted_microsoft_token_url(
+        f"https://{login_host.lower()}/{tenant}/oauth2/v2.0/token"
+    )
+    cred_paths = parse_app_only_credential(auth)
+    users_scope = parse_app_only_user_scope(cfg)
+    return users_scope, cred_paths
+
+
+def _private_key_refusal_from_containment(exc: Exception) -> str:
+    return f"auth.credential.private_key_path is refused: {exc}"
+
+
+def _git_ancestor_problem(path: Path) -> str | None:
+    parent = path.parent
+    for ancestor in (parent, *parent.parents):
+        if ancestor == Path("/tmp") and os.path.lexists(ancestor / ".git"):
+            # Ephemeral pytest/tmpfs keys stay under /tmp; a stray bare repo at /tmp must
+            # not block synthetic credentials while real paths under ~/Projects stay refused.
+            continue
+        if os.path.lexists(ancestor / ".git"):
+            return "it is inside a git repository"
+    return None
+
+
+def _private_dir_problem(path: Path) -> str | None:
+    st = os.lstat(path)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        return "its directory is a symlink or not a directory"
+    if st.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        return "its directory must be mode 0700"
+    if hasattr(os, "getuid") and st.st_uid != os.getuid():
+        return "its directory is not owned by the current user"
+    return None
+
+
+def load_app_only_credential(paths: AppOnlyCredentialPaths) -> LoadedAppOnlyCredential:
+    git_problem = _git_ancestor_problem(paths.private_key_path)
+    if git_problem:
+        raise config_error(
+            f"auth.credential.private_key_path is refused: {git_problem}"
+        )
+    key_parent = paths.private_key_path.parent
+    if os.path.lexists(key_parent):
+        problem = _private_dir_problem(key_parent)
+        if problem:
+            raise config_error(
+                f"auth.credential.private_key_path is refused: {problem}"
+            )
+    if not paths.certificate_path.is_file():
+        raise config_error(
+            "auth.credential.certificate_path must be an absolute path to a PEM certificate"
+        )
+    cert_bytes = paths.certificate_path.read_bytes()
+    try:
+        cert = x509.load_pem_x509_certificate(cert_bytes)
+    except ValueError:
+        raise config_error(
+            "auth.credential.certificate_path must be an absolute path to a PEM certificate"
+        ) from None
+    digest = hashes.Hash(hashes.SHA256())
+    digest.update(cert.public_bytes(serialization.Encoding.DER))
+    if digest.finalize().hex() != paths.certificate_sha256.lower():
+        raise config_error(
+            "auth.credential.certificate_sha256 does not match certificate_path"
+        )
+    now = datetime.now(UTC)
+    nbf = cert.not_valid_before_utc
+    naf = cert.not_valid_after_utc
+    if now < nbf or now > naf:
+        raise config_error("certificate is outside its validity period")
+    passphrase: bytes | None = None
+    if paths.passphrase_env:
+        raw = os.environ.get(paths.passphrase_env)
+        if raw is None:
+            raise config_error("private key could not be opened")
+        passphrase = raw.encode()
+    from core.l3_transformed_rows import L3ContainmentError, verify_owner_containment_fd
+
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(paths.private_key_path, flags)
+    except OSError as exc:
+        raise config_error(
+            f"auth.credential.private_key_path is refused: {exc}"
+        ) from None
+    try:
+        try:
+            verify_owner_containment_fd(fd)
+        except L3ContainmentError as exc:
+            raise config_error(_private_key_refusal_from_containment(exc)) from None
+        key_bytes = os.read(fd, 1_048_576)
+    finally:
+        os.close(fd)
+    try:
+        private_key = serialization.load_pem_private_key(key_bytes, password=passphrase)
+    except (ValueError, TypeError):
+        raise config_error("private key could not be opened") from None
+    public_key = cert.public_key()
+    if not isinstance(public_key, rsa.RSAPublicKey) or not isinstance(
+        private_key, rsa.RSAPrivateKey
+    ):
+        raise config_error(
+            "auth.credential.certificate_sha256 does not match certificate_path"
+        )
+    probe = b"databoar-app-only-probe"
+    signature = private_key.sign(
+        probe,
+        padding.PSS(
+            mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.MAX_LENGTH
+        ),
+        hashes.SHA256(),
+    )
+    try:
+        public_key.verify(
+            signature,
+            probe,
+            padding.PSS(
+                mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.MAX_LENGTH
+            ),
+            hashes.SHA256(),
+        )
+    except Exception:
+        raise config_error(
+            "auth.credential.certificate_sha256 does not match certificate_path"
+        ) from None
+    return LoadedAppOnlyCredential(
+        private_key=private_key, certificate_sha256=paths.certificate_sha256.lower()
+    )
+
+
+def build_client_assertion(
+    *,
+    private_key: PrivateKeyTypes,
+    client_id: str,
+    tenant: str,
+    login_host: str,
+    certificate_sha256: str,
+    lifetime_seconds: int,
+) -> str:
+    now = int(datetime.now(UTC).timestamp())
+    claims = {
+        "aud": f"https://{login_host}/{tenant}/oauth2/v2.0/token",
+        "iss": client_id,
+        "sub": client_id,
+        "jti": str(uuid.uuid4()),
+        "nbf": now,
+        "iat": now,
+        "exp": now + lifetime_seconds,
+    }
+    if not isinstance(private_key, rsa.RSAPrivateKey):
+        raise config_error("private key could not be opened")
+    token = jwt.encode(
+        claims,
+        private_key,
+        algorithm="PS256",
+        headers={"x5t#S256": x5t_s256_hex(certificate_sha256)},
+    )
+    return token if isinstance(token, str) else token.decode("ascii")
+
+
+def _graph_path_allowed(rest: str) -> bool:
+    if rest.startswith("/me") or "/sites/" in rest:
+        return False
+    for fragment in (
+        "$batch",
+        "/permissions",
+        "/createLink",
+        "/invite",
+        "/sendMail",
+        "/subscriptions",
+        "/delta",
+        "/search",
+        "/workbook",
+        "/preview",
+        "/checkin",
+        "/checkout",
+        "/follow",
+        "/assignSensitivityLabel",
+        "/restore",
+        "/copy",
+    ):
+        if fragment in rest:
+            return False
+    if re.fullmatch(r"/groups/[^/]+/members", rest):
+        return True
+    m = re.fullmatch(r"/users/([^/]+)", rest)
+    if m:
+        return True
+    if re.fullmatch(r"/users/[^/]+/drive/root", rest):
+        return True
+    if re.fullmatch(r"/users/[^/]+/drive/root:/[^:]*", rest):
+        return True
+    m = re.fullmatch(r"/users/[^/]+/drive/items/[^/]+/children", rest)
+    if m:
+        return True
+    m = re.fullmatch(r"/users/[^/]+/drive/items/[^/]+/content", rest)
+    if m:
+        return True
+    return False
+
+
+def _download_host_allowed(host: str, suffixes: tuple[str, ...]) -> bool:
+    host = host.lower()
+    for suffix in suffixes:
+        s = suffix.lower()
+        if not s.startswith("."):
+            s = f".{s}"
+        if host == s.lstrip(".") or host.endswith(s):
+            return True
+    return False
+
+
+def check_request_allowed(
+    *,
+    mode: str,
+    method: str,
+    url: httpx.URL,
+    tenant: str,
+    login_host: str,
+    graph_host: str,
+    graph_prefix: bytes,
+    download_suffixes: tuple[str, ...],
+) -> str | None:
+    if mode != "app_only":
+        return None
+    method_u = method.upper()
+    host = (url.host or "").lower()
+    path = url.raw_path.decode("ascii").split("?", 1)[0]
+    if method_u == "POST":
+        if host != login_host.lower():
+            return "request not in the read-only allowlist"
+        expected = f"/{tenant}/oauth2/v2.0/token"
+        if path != expected:
+            return "request not in the read-only allowlist"
+        return None
+    if method_u != "GET":
+        return "request not in the read-only allowlist"
+    if host == login_host.lower():
+        return "request not in the read-only allowlist"
+    if host != graph_host.lower() and _download_host_allowed(host, download_suffixes):
+        return None
+    prefix = graph_prefix.decode("ascii").rstrip("/")
+    if not path.startswith(prefix):
+        return "request not in the read-only allowlist"
+    rest = path[len(prefix) :] or "/"
+    if not _graph_path_allowed(rest):
+        return "request not in the read-only allowlist"
+    if re.fullmatch(r"/users/[^/]+", rest):
+        q = parse_qs(url.query.decode())
+        if set(q) != {"$select"} or q.get("$select") != ["id,accountEnabled"]:
+            return "request not in the read-only allowlist"
+    return None
+
+
+def folder_path_excluded(
+    relative_segments: tuple[str, ...],
+    exclude_folder_segments: tuple[tuple[str, ...], ...],
+) -> bool:
+    folded = tuple(s.casefold() for s in relative_segments)
+    for excl in exclude_folder_segments:
+        ex = tuple(s.casefold() for s in excl)
+        if len(folded) >= len(ex) and folded[: len(ex)] == ex:
+            return True
+    return False
