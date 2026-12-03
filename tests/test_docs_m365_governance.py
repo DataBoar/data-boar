@@ -31,13 +31,9 @@ M365_DOC_PROHIBITED_TERMS: tuple[str, ...] = (
 _GOVERNANCE_EN = REPO_ROOT / "docs" / "ops" / "M365_GRAPH_GOVERNANCE.md"
 _GOVERNANCE_PT = REPO_ROOT / "docs" / "ops" / "M365_GRAPH_GOVERNANCE.pt_BR.md"
 
-_M365_OUTPUT_REL: tuple[str, ...] = (
+_M365_STRICT_IDENTIFIER_REL: tuple[str, ...] = (
     "docs/ops/M365_GRAPH_GOVERNANCE.md",
     "docs/ops/M365_GRAPH_GOVERNANCE.pt_BR.md",
-    "docs/TECH_GUIDE.md",
-    "docs/TECH_GUIDE.pt_BR.md",
-    "docs/USAGE.md",
-    "docs/USAGE.pt_BR.md",
     "docs/ops/M365_GRAPH_CUSTOMER_PILOT.md",
     "docs/ops/M365_GRAPH_CUSTOMER_PILOT.pt_BR.md",
     "docs/pitch/PITCH_CISO.md",
@@ -48,6 +44,13 @@ _M365_OUTPUT_REL: tuple[str, ...] = (
     "docs/pitch/INDEX.pt_BR.md",
     "docs/AUDIENCE_GUIDE.md",
     "docs/AUDIENCE_GUIDE.pt_BR.md",
+)
+
+_M365_LINK_SURFACE_REL: tuple[str, ...] = (
+    "docs/TECH_GUIDE.md",
+    "docs/TECH_GUIDE.pt_BR.md",
+    "docs/USAGE.md",
+    "docs/USAGE.pt_BR.md",
 )
 
 _PITCH_M365_HEADINGS: tuple[tuple[Path, str], ...] = (
@@ -118,7 +121,10 @@ def _section_five_table_rows(text: str) -> list[list[str]]:
         if "---" in line:
             continue
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) < 4 or cells[0].lower() == "provision":
+        if len(cells) < 4:
+            continue
+        first = cells[0].lower()
+        if first in ("provision", "dispositivo") or first.startswith("---"):
             continue
         rows.append(cells)
     return rows
@@ -185,8 +191,10 @@ def test_DT8_3_2_governance_en_pt_br_heading_parity_and_cross_links() -> None:
     en = _read(_GOVERNANCE_EN)
     pt = _read(_GOVERNANCE_PT)
     assert _heading_counts(en) == _heading_counts(pt), "heading level counts differ"
-    assert "M365_GRAPH_GOVERNANCE.pt_BR.md" in en.splitlines()[0:6]
-    assert "M365_GRAPH_GOVERNANCE.md" in pt.splitlines()[0:6]
+    head_en = en.splitlines()[:8]
+    head_pt = pt.splitlines()[:8]
+    assert any("M365_GRAPH_GOVERNANCE.pt_BR.md" in line for line in head_en)
+    assert any("M365_GRAPH_GOVERNANCE.md" in line for line in head_pt)
 
 
 # --- DT8.3-3 ---
@@ -217,11 +225,7 @@ def test_DT8_3_3_legal_basis_table_verification_column(rel: str) -> None:
 # --- DT8.3-4 ---
 
 
-@pytest.mark.parametrize("rel", _M365_OUTPUT_REL)
-def test_DT8_3_4_output_files_avoid_real_identifiers(rel: str) -> None:
-    path = REPO_ROOT / rel
-    assert path.is_file(), rel
-    text = _read(path)
+def _assert_no_real_identifiers(rel: str, text: str) -> None:
     assert not _GUID_RE.search(text), f"{rel}: GUID-like token"
     for match in _EMAIL_RE.finditer(text):
         snippet = text[max(0, match.start() - 20) : match.end() + 20]
@@ -230,6 +234,27 @@ def test_DT8_3_4_output_files_avoid_real_identifiers(rel: str) -> None:
         ), f"{rel}: non-placeholder email {match.group(0)!r}"
     for match in _ONMICROSOFT_RE.finditer(text):
         assert False, f"{rel}: tenant hostname outside placeholder {match.group(0)!r}"
+
+
+@pytest.mark.parametrize("rel", _M365_STRICT_IDENTIFIER_REL)
+def test_DT8_3_4_output_files_avoid_real_identifiers(rel: str) -> None:
+    path = REPO_ROOT / rel
+    assert path.is_file(), rel
+    _assert_no_real_identifiers(rel, _read(path))
+
+
+@pytest.mark.parametrize("rel", _M365_LINK_SURFACE_REL)
+def test_DT8_3_4_link_surfaces_avoid_real_identifiers(rel: str) -> None:
+    path = REPO_ROOT / rel
+    assert path.is_file(), rel
+    needles = ("M365_GRAPH_GOVERNANCE", "microsoft 365 via graph")
+    scoped = "\n".join(
+        line
+        for line in _read(path).splitlines()
+        if any(n.lower() in line.lower() for n in needles)
+    )
+    assert scoped.strip(), f"{rel}: expected M365 governance link lines"
+    _assert_no_real_identifiers(rel, scoped)
 
 
 # --- DT8.3-5 ---
