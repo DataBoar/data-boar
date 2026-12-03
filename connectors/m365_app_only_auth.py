@@ -559,7 +559,13 @@ def build_client_assertion(
 
 
 def _graph_path_allowed(rest: str) -> bool:
-    if rest.startswith("/me") or "/sites/" in rest:
+    # The client folder name after root:/ is request data, not route structure:
+    # the deny fragments and the /sites/ rule apply to the structural part only,
+    # so a folder legitimately named /search or /Docs/permissions stays readable
+    # (T8.4 section 5). No fragment is removed.
+    root_marker = rest.find("root:")
+    structural = rest if root_marker < 0 else rest[: root_marker + len("root:")]
+    if structural.startswith("/me") or "/sites/" in structural:
         return False
     for fragment in (
         "$batch",
@@ -579,7 +585,7 @@ def _graph_path_allowed(rest: str) -> bool:
         "/restore",
         "/copy",
     ):
-        if fragment in rest:
+        if fragment in structural:
             return False
     if re.fullmatch(r"/groups/[^/]+/members", rest):
         return True
