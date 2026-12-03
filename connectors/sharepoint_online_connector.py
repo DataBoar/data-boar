@@ -663,6 +663,13 @@ def _oauth_failure(body: dict[str, Any], status: int) -> SharePointOnlineError:
     return SharePointOnlineError("auth_failed", f"token endpoint error {error}{suffix}")
 
 
+def _unread_user_entry(guid: str) -> ScopeEntry:
+    """App-only ``list_scope()``: a user whose drive was not read (account not
+    confirmed, or a 403 on the drive). The entry is the user's, never a folder
+    under ``users.root_folder`` (design T8.4 §4 item 9)."""
+    return ScopeEntry(f"onedrive:users/{guid}", 0, "folder", "permission_denied")
+
+
 def _status_failure(status: int, where: str) -> SharePointOnlineError:
     if status == 403:
         return SharePointOnlineError(
@@ -911,11 +918,10 @@ class SharePointOnlineConnector:
                                 extra["disabled"] += 1
                                 continue
                             if enabled is None:
-                                raise SharePointOnlineError(
-                                    "permission_denied",
-                                    "cannot confirm the account is enabled "
-                                    "(users.include_disabled is false)",
-                                )
+                                # design T8.4 §4 item 9 (DEC-A8): not read, shown
+                                # as a user entry; the other users are listed
+                                entries.append(_unread_user_entry(guid))
+                                continue
                         try:
                             for item in self._walk(client, stats):
                                 entries.append(
@@ -929,6 +935,9 @@ class SharePointOnlineConnector:
                         except SharePointOnlineError as failure:
                             if failure.reason == "not_found":
                                 extra["no_drive"] += 1
+                                continue
+                            if failure.reason == "permission_denied":
+                                entries.append(_unread_user_entry(guid))
                                 continue
                             raise
                     self._app_only_extra = None
