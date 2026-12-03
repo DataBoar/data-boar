@@ -16,6 +16,7 @@ Simulated tenant only; no network, no real credential.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -143,3 +144,97 @@ def test_adv_members_nextLink_with_encoded_separator_ends_target(
     details = A.failure_details(out.db, "scope_violation")
     assert details and any("users.group_id" in d for d in details), out.db.failures
     assert A.paths(out.db) == set(), out.db.findings
+
+
+_SAFETY_STOP = 50
+
+
+def _guid(n: int) -> str:
+    return f"{n:08x}-0000-4000-8000-{n:012x}"
+
+
+def _group_target(creds: Any, **users: Any) -> dict[str, Any]:
+    return A.with_users(
+        A.make_app_only_target(creds),
+        source="group",
+        user_ids=None,
+        group_id=A.GROUP,
+        **users,
+    )
+
+
+def test_DT8_4_22_group_over_max_users_fails_before_any_drive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DT8.4-22 (review B4): more members than ``max_users`` -> ``config_error``,
+    no request to any drive, and no members page read after the limit is passed."""
+    creds = make_credentials(tmp_path / "creds")
+    members = {A.GROUP: [group_member(_guid(i)) for i in range(1, 11)]}
+    fake = FakeTenant(creds, TEST_CLIENT_ID, _TWO_USERS, members, members_page_size=2)
+    install_fake_dns(monkeypatch, fake)
+
+    out = A.scan(fake, _group_target(creds, max_users=3))
+
+    details = A.failure_details(out.db, "config_error")
+    assert details == ["the group has more users than users.max_users"], out.db.failures
+    assert fake.drive_guids_requested() == set()
+    # 4 members are known after page 2, so page 3 is never asked for
+    assert len(fake.requests_citing("/members")) == 2, fake.requests_citing("/members")
+
+
+def test_B4_members_pagination_bounded_by_max_pages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review B4: an endless members listing (always a fresh nextLink) stops at
+    ``max_pages_per_folder`` pages with an explicit failure."""
+    creds = make_credentials(tmp_path / "creds")
+
+    class Endless(FakeTenant):
+        def _members(self, request: httpx.Request, group_id: str) -> httpx.Response:
+            n = int(dict(request.url.params).get("$skiptoken", "0")) + 1
+            body: dict[str, Any] = {"value": [group_member(_guid(n))]}
+            if n < _SAFETY_STOP:  # keeps a red run finite; the bound is far lower
+                body["@odata.nextLink"] = (
+                    f"https://graph.microsoft.com/v1.0/groups/{group_id}/members"
+                    f"?$skiptoken={n}"
+                )
+            return httpx.Response(200, json=body)
+
+    fake = Endless(creds, TEST_CLIENT_ID, _TWO_USERS, {A.GROUP: []})
+    install_fake_dns(monkeypatch, fake)
+    target = {**_group_target(creds, max_users=100_000), "max_pages_per_folder": 3}
+
+    out = A.scan(fake, target)
+
+    details = A.failure_details(out.db, "scope_violation")
+    assert details and any("users.group_id" in d for d in details), out.db.failures
+    assert len(fake.requests_citing("/members")) == 3, fake.requests_citing("/members")
+    assert fake.drive_guids_requested() == set()
+
+
+def test_B4_empty_members_page_with_nextLink_is_a_violation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review B4: an empty members page that still carries a nextLink ends the
+    target with ``scope_violation`` at once."""
+    creds = make_credentials(tmp_path / "creds")
+
+    class EmptyPages(FakeTenant):
+        def _members(self, request: httpx.Request, group_id: str) -> httpx.Response:
+            n = int(dict(request.url.params).get("$skiptoken", "0")) + 1
+            body: dict[str, Any] = {"value": []}
+            if n < _SAFETY_STOP:  # keeps a red run finite
+                body["@odata.nextLink"] = (
+                    f"https://graph.microsoft.com/v1.0/groups/{group_id}/members"
+                    f"?$skiptoken={n}"
+                )
+            return httpx.Response(200, json=body)
+
+    fake = EmptyPages(creds, TEST_CLIENT_ID, _TWO_USERS, {A.GROUP: []})
+    install_fake_dns(monkeypatch, fake)
+
+    out = A.scan(fake, _group_target(creds))
+
+    details = A.failure_details(out.db, "scope_violation")
+    assert details and any("users.group_id" in d for d in details), out.db.failures
+    assert len(fake.requests_citing("/members")) == 1, fake.requests_citing("/members")
