@@ -25,6 +25,8 @@ def _config(tmp_path: Path, passphrase_env: str | None) -> dict[str, object]:
 def test_B7_reserved_name_as_passphrase_source_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """DT8.4-14: a reserved process name as the passphrase source fails in
+    normalize_config."""
     reserved = sorted(BOAR_INTERNAL_ENV_NAMES)[0]
     monkeypatch.setenv(reserved, "unit-test-value")
     with pytest.raises(ValueError, match="private_key_passphrase_from_env.*reserved"):

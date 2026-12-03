@@ -4,6 +4,11 @@ TDD do dev"): the DT8.4 items, against the simulated tenant.
 Written after the implementation (review B2 of PR #2453); the PR declares the
 order. Certificate and key are generated at test time in a 0700 directory;
 nothing is versioned. No network.
+
+Covered elsewhere: DT8.4-10 is the delegated suite itself
+(tests/test_sharepoint_online_*.py); DT8.4-14 is in test_m365_app_only_loader_gate.py;
+DT8.4-16, 17, 24b and 26b are in test_m365_app_only_contract_b7.py; DT8.4-22 is in
+test_m365_app_only_scope_integrity.py.
 """
 
 from __future__ import annotations

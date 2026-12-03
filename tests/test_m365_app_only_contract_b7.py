@@ -58,7 +58,8 @@ def test_B7_assertion_module_does_not_use_pyjwt() -> None:
 
 
 def test_B7_assertion_header_claims_and_pss_salt(tmp_path: Path) -> None:
-    """Header, claims and a PSS signature with MGF1-SHA256 and a 32-byte salt."""
+    """DT8.4-16 and DT8.4-17: header, claims and a PSS signature with MGF1-SHA256
+    and a 32-byte salt; two assertions in a row have different jti."""
     creds = make_credentials(tmp_path / "creds")
     tenant = "7e5a0000-0000-4000-8000-0000000a0001"
     first = m365_app_only_auth.sign_client_assertion(
