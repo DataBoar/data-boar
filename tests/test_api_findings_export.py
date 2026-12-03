@@ -215,3 +215,68 @@ def test_build_findings_csv_sanitizes_formula_prefixes() -> None:
     assert out["table_name"] == "'+cmd"
     assert out["column_name"] == "'@SUM(A1)"
     assert out["path"] == "'-1+1"
+
+
+def _seed_origin_sessions(db_path: str) -> tuple[str, str]:
+    """An old session with no origin record, then a newer one with a registered target."""
+    from core.database import LocalDBManager
+
+    mgr = LocalDBManager(db_path)
+    try:
+        for sid, register in (("dt82_old_session", False), ("dt82_new_session", True)):
+            mgr.create_session_record(sid)
+            mgr.set_current_session_id(sid)
+            if register:
+                mgr.record_target_origin("m365", "sharepoint_online")
+            mgr.save_finding(
+                "filesystem",
+                target_name="m365",
+                path="onedrive:users/u1",
+                file_name="ficha.txt",
+                data_type="txt",
+                sensitivity_level="HIGH",
+                pattern_detected="CPF",
+                norm_tag="LGPD Art. 5",
+            )
+            mgr.finish_session(sid)
+    finally:
+        mgr.dispose()
+    return "dt82_old_session", "dt82_new_session"
+
+
+def test_DT8_2_10_findings_routes_carry_origin_or_null(tmp_path):
+    """DT8.2-10: the four /findings routes end with the three origin fields: filled
+    for a registered target, null (empty in CSV) for a session with no record."""
+    origin_fields = ["connector_type", "connector_family", "connector_label"]
+    filled = ["sharepoint_online", "cloud", "Microsoft 365"]
+    client, routes, ocp, oc, oe = _make_config_and_client(tmp_path)
+    try:
+        old_sid, new_sid = _seed_origin_sessions(str(tmp_path / "audit_results.db"))
+        for url, expected in (
+            ("/findings", filled),
+            (f"/findings/{new_sid}", filled),
+            (f"/findings/{old_sid}", [None, None, None]),
+        ):
+            resp = client.get(url)
+            assert resp.status_code == 200, (url, resp.text)
+            items = resp.json()["findings"]
+            assert items, url
+            for item in items:
+                assert list(item)[-3:] == origin_fields, url
+                assert [item[k] for k in origin_fields] == expected, url
+        for url, expected in (
+            ("/findings/csv", filled),
+            (f"/findings/{new_sid}/csv", filled),
+            (f"/findings/{old_sid}/csv", ["", "", ""]),
+        ):
+            resp = client.get(url)
+            assert resp.status_code == 200, (url, resp.text)
+            rows = list(csv.reader(io.StringIO(resp.text)))
+            assert rows[0][-3:] == origin_fields, url
+            assert len(rows) > 1, url
+            for row in rows[1:]:
+                assert row[-3:] == expected, url
+    finally:
+        routes._config_path = ocp
+        routes._config = oc
+        routes._audit_engine = oe
