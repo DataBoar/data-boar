@@ -85,6 +85,9 @@ def test_generate_report_succeeds_without_pending_severity(
         def get_aggregated_identification_risks(self, _sid):
             return []
 
+        def get_target_origins(self, _sid):
+            return {}
+
         def list_sessions(self):
             return [
                 {

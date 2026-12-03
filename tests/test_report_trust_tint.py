@@ -91,6 +91,9 @@ def test_generate_report_prepends_watermark_when_degraded(tmp_path, monkeypatch)
         def get_aggregated_identification_risks(self, _sid):
             return []
 
+        def get_target_origins(self, _sid):
+            return {}
+
         def list_sessions(self):
             return [
                 {
@@ -149,6 +152,9 @@ def test_generate_report_stubs_findings_when_untrusted(tmp_path, monkeypatch):
 
         def get_aggregated_identification_risks(self, _sid):
             return []
+
+        def get_target_origins(self, _sid):
+            return {}
 
         def list_sessions(self):
             return [
