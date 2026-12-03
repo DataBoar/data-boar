@@ -710,6 +710,9 @@ def _safe_next_link(link: Any, host: str, prefix: bytes) -> httpx.URL | None:
         or not path.startswith(prefix)
         or b".." in path.split(b"/")
         or b"%2e" in path.lower()
+        or b"%2f" in path.lower()
+        or b"%5c" in path.lower()
+        or b"\\" in path
     ):
         return None
     return url

@@ -29,6 +29,7 @@ _RESERVED_TENANTS = frozenset({"common", "consumers", "organizations"})
 _LOGIN_HOST = "login.microsoftonline.com"
 ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 GRAPH_USER_TYPE = "#microsoft.graph.user"
+_MAX_CREDENTIAL_FILE_BYTES = 1_048_576  # certificate and private key files
 
 APP_ONLY_REQUIRED_KEYS = [
     "name",
@@ -391,6 +392,9 @@ def load_app_only_credential(paths: AppOnlyCredentialPaths) -> rsa.RSAPrivateKey
         raise config_error(
             f"auth.credential.private_key_path is refused: {git_problem}"
         )
+    # Premise: the key directory belongs only to the current user (checked next),
+    # so nobody else can change its ancestry or contents; the key file itself is
+    # proven on the open descriptor below. All of this runs again at every signing.
     key_parent = paths.private_key_path.parent
     if os.path.lexists(key_parent):
         problem = _private_dir_problem(key_parent)
@@ -402,7 +406,10 @@ def load_app_only_credential(paths: AppOnlyCredentialPaths) -> rsa.RSAPrivateKey
         raise config_error(
             "auth.credential.certificate_path must be an absolute path to a PEM certificate"
         )
-    cert_bytes = paths.certificate_path.read_bytes()
+    with paths.certificate_path.open("rb") as cert_file:
+        cert_bytes = cert_file.read(_MAX_CREDENTIAL_FILE_BYTES + 1)
+    if len(cert_bytes) > _MAX_CREDENTIAL_FILE_BYTES:
+        raise config_error("auth.credential.certificate_path is larger than 1 MiB")
     try:
         cert = x509.load_pem_x509_certificate(cert_bytes)
     except ValueError:
@@ -440,7 +447,7 @@ def load_app_only_credential(paths: AppOnlyCredentialPaths) -> rsa.RSAPrivateKey
             verify_owner_containment_fd(fd)
         except L3ContainmentError as exc:
             raise config_error(_private_key_refusal_from_containment(exc)) from None
-        key_bytes = os.read(fd, 1_048_576)
+        key_bytes = os.read(fd, _MAX_CREDENTIAL_FILE_BYTES)
     finally:
         os.close(fd)
     try:
