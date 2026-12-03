@@ -571,6 +571,28 @@ class AuditEngine:
             return
         connector_class, _ = resolved
         t = target.get("type")
+
+        # Record connector origin for this target (T8.2, #2272)
+        # After tier gate passes and connector type is resolved, before instantiation.
+        try:
+            from core.connector_origin import origin_for_type
+
+            origin = origin_for_type(t)
+            if origin is not None:
+                tname = target.get("name", "")
+                if tname:
+                    self.db_manager.record_target_origin(tname, origin.connector_type)
+        except Exception as e:
+            # Origin recording is metadata; a failure must not block the scan.
+            import logging
+
+            logger = logging.getLogger(__name__)
+            logger.warning(
+                "Failed to record target origin: target=%s error=%s",
+                target.get("name", "unknown"),
+                type(e).__name__,
+            )
+
         fs_config = self.config.get("file_scan", {})
         # Inject file_scan into target so connectors (filesystem, shares) see scan_compressed, etc.
         # _validate_crypto: opt-in Phase 2 strong-crypto probe inside connectors.

@@ -27,6 +27,8 @@ from sqlalchemy import (
 from sqlalchemy.orm import declarative_base, sessionmaker
 from sqlalchemy.pool import NullPool
 
+from core.connector_origin import ConnectorOrigin
+
 Base = declarative_base()
 
 
@@ -461,6 +463,31 @@ class WebAuthnCredential(Base):
     # JSON array of role names, e.g. ["reports_reader","dashboard"]. NULL = use config api.rbac.default_roles.
     roles_json = Column(String(512), nullable=True)
     session_epoch = Column(Integer, nullable=False, default=0)
+
+
+class ScanTargetOrigin(Base):
+    """
+    Connector origin per target per session (T8.2, #2272).
+
+    One row per (session_id, target_name, connector_type). The unique constraint
+    prevents duplicates. The table is additive: old DBs without it are compatible
+    because Base.metadata.create_all creates missing tables on open (F5).
+    """
+
+    __tablename__ = "scan_target_origins"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    session_id = Column(String(64), nullable=False, index=True)
+    target_name = Column(String(100), nullable=False)
+    connector_type = Column(String(40), nullable=False)
+    created_at = Column(DateTime, default=_utc_now)
+    __table_args__ = (
+        UniqueConstraint(
+            "session_id",
+            "target_name",
+            "connector_type",
+            name="uq_scan_target_origins_peer",
+        ),
+    )
 
 
 class MaturityAssessmentAnswer(Base):
@@ -2145,6 +2172,93 @@ class LocalDBManager:
         except Exception:
             session.rollback()
             raise
+        finally:
+            session.close()
+
+    def record_target_origin(self, target_name: str, connector_type: str) -> None:
+        """Record the connector type for a target in the current session.
+
+        No-op if there is no current session. Duplicate (session_id, target_name,
+        connector_type) is ignored thanks to the unique constraint.
+        """
+        from core.connector_origin import origin_for_type
+
+        origin = origin_for_type(connector_type)
+        if origin is None:
+            return
+        sid = self._current_session_id
+        if not sid:
+            return
+        session = self._session_factory()
+        try:
+            session.add(
+                ScanTargetOrigin(
+                    session_id=sid,
+                    target_name=target_name,
+                    connector_type=origin.connector_type,
+                )
+            )
+            session.commit()
+        except Exception:
+            session.rollback()
+            # Duplicate or other constraint violation: ignore silently.
+        finally:
+            session.close()
+
+    def get_target_origins(self, session_id: str) -> dict[str, ConnectorOrigin | None]:
+        """Return a dict target_name -> ConnectorOrigin for the session.
+
+        If the same target_name has more than one connector_type in the session,
+        the value is None (origin not registered, never a guess).
+        """
+        from core.connector_origin import origin_for_type
+
+        session = self._session_factory()
+        try:
+            rows = (
+                session.query(ScanTargetOrigin)
+                .filter(ScanTargetOrigin.session_id == session_id)
+                .all()
+            )
+            # Group by target_name
+            by_target: dict[str, list[str]] = {}
+            for r in rows:
+                by_target.setdefault(r.target_name, []).append(r.connector_type)
+            result: dict[str, ConnectorOrigin | None] = {}
+            for target_name, types in by_target.items():
+                if len(types) == 1:
+                    result[target_name] = origin_for_type(types[0])
+                else:
+                    # Same target name, multiple types: origin is unknown (None)
+                    result[target_name] = None
+            return result
+        finally:
+            session.close()
+
+    def get_session_origin_labels(self, session_ids: list[str]) -> dict[str, list[str]]:
+        """Return distinct origin labels per session, sorted alphabetically.
+
+        Session with no records -> empty list. Labels are product/protocol names
+        and are not translated.
+        """
+        from core.connector_origin import origin_for_type
+
+        session = self._session_factory()
+        try:
+            result: dict[str, list[str]] = {}
+            for sid in session_ids:
+                rows = (
+                    session.query(ScanTargetOrigin)
+                    .filter(ScanTargetOrigin.session_id == sid)
+                    .all()
+                )
+                labels: set[str] = set()
+                for r in rows:
+                    origin = origin_for_type(r.connector_type)
+                    if origin is not None:
+                        labels.add(origin.connector_label)
+                result[sid] = sorted(labels)
+            return result
         finally:
             session.close()
 
