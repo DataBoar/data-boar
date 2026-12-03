@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import NoReturn
 
 import pytest
 
@@ -121,7 +121,7 @@ def test_windows_verification_error_refused(
     monkeypatch.setattr(m365_app_only_auth, "_on_windows", lambda: True)
     import core.l3_transformed_rows as l3
 
-    def boom(path: Path) -> Any:
+    def boom(path: Path) -> NoReturn:
         raise L3ContainmentError(
             "L3 persist: PowerShell ACL/SID failed (exit 1): access denied"
         )

@@ -13,7 +13,7 @@ import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from config.scan_defaults import DEFAULT_FILE_SAMPLE_MAX_CHARS
 
@@ -136,6 +136,14 @@ try:
     _CONNECTOR_SAMPLING_POLICY_BASES = (SQLConnector, SnowflakeConnector)
 except ImportError:
     pass  # optional Snowflake connector not installed
+
+
+def _is_sql_connector_class(connector_class: type[Any]) -> bool:
+    """True for SQLConnector subclasses (#1322). A plain ``bool``, not a type guard:
+    the caller keeps the registry's constructor type for the kwargs of each branch."""
+    return isinstance(connector_class, type) and issubclass(
+        connector_class, SQLConnector
+    )
 
 
 class AuditEngine:
@@ -605,9 +613,7 @@ class AuditEngine:
         if t in _INTRA_TARGET_POOL_TYPES:
             # #1820: local/NFS-mounted trees get a pool inside the tier budget.
             target_with_fs["_intra_target_workers"] = self._intra_target_workers
-        elif isinstance(connector_class, type) and issubclass(
-            connector_class, SQLConnector
-        ):
+        elif _is_sql_connector_class(connector_class):
             # #1322: per-table pool inside the same budget. Adaptive throttling
             # (#1320) measures per-target latency, so it keeps tables serial.
             target_with_fs["_intra_target_workers"] = (
@@ -622,11 +628,10 @@ class AuditEngine:
         ext = fs_config.get("extensions")
         from core.validation import clean_error
 
-        connector_ctor = cast(Any, connector_class)
         try:
             if t == "filesystem":
                 if ext is not None:
-                    connector = connector_ctor(
+                    connector = connector_class(
                         target_with_fs,
                         self.scanner,
                         self.db_manager,
@@ -637,7 +642,7 @@ class AuditEngine:
                         file_passwords=file_passwords,
                     )
                 else:
-                    connector = connector_ctor(
+                    connector = connector_class(
                         target_with_fs,
                         self.scanner,
                         self.db_manager,
@@ -655,7 +660,7 @@ class AuditEngine:
                 "nfs",
                 "object_storage",
             ):
-                connector = connector_ctor(
+                connector = connector_class(
                     target_with_fs,
                     self.scanner,
                     self.db_manager,
@@ -666,7 +671,7 @@ class AuditEngine:
                     file_passwords=file_passwords,
                 )
             elif t in ("powerbi", "dataverse", "powerapps", "hubspot"):
-                connector = connector_ctor(
+                connector = connector_class(
                     target_with_fs,
                     self.scanner,
                     self.db_manager,
@@ -679,7 +684,7 @@ class AuditEngine:
                 extra_kw: dict[str, Any] = {}
                 if issubclass(connector_class, _CONNECTOR_SAMPLING_POLICY_BASES):
                     extra_kw["sampling_policy"] = self._sampling_policy
-                connector = connector_ctor(
+                connector = connector_class(
                     target_with_fs,
                     self.scanner,
                     self.db_manager,

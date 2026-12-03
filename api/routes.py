@@ -45,7 +45,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any, TypeAlias, cast
+from typing import Any, TypeAlias
 
 import yaml
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
@@ -60,6 +60,7 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
+from starlette.datastructures import UploadFile
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from core.about import get_about_info
@@ -2469,17 +2470,11 @@ async def config_save(request: Request, locale_slug: LocaleSlug):
     yaml_field = form.get("yaml", "")
     if isinstance(yaml_field, str):
         yaml_content = yaml_field
+    elif isinstance(yaml_field, UploadFile):
+        raw_blob = await yaml_field.read()
+        yaml_content = raw_blob.decode("utf-8", errors="replace")
     else:
-        read_fn = getattr(yaml_field, "read", None)
-        if callable(read_fn):
-            raw_blob = await cast(Any, read_fn)()
-            yaml_content = (
-                raw_blob.decode("utf-8", errors="replace")
-                if isinstance(raw_blob, (bytes, bytearray))
-                else str(raw_blob)
-            )
-        else:
-            yaml_content = str(yaml_field or "")
+        yaml_content = str(yaml_field or "")
     if not yaml_content:
         t_call = make_t(
             tag,

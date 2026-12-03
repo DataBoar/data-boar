@@ -20,7 +20,7 @@ import json
 import logging
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Callable, cast
+from typing import Any, Callable
 
 import pandas as pd
 from openpyxl.drawing.image import Image as OpenpyxlImage
@@ -486,7 +486,7 @@ def _write_postgres_posture_sheet(writer: Any, rows: list[dict[str, Any]]) -> No
     if not rows:
         return
     posture_cols: list[str] = list(_POSTURE_COLUMNS)
-    _excel_safe_dataframe(pd.DataFrame(rows, columns=cast(Any, posture_cols))).to_excel(
+    _excel_safe_dataframe(pd.DataFrame(rows, columns=posture_cols)).to_excel(
         writer, sheet_name=_SHEET_POSTGRES_POSTURE, index=False
     )
     if getattr(writer, "engine", None) == "openpyxl":
@@ -501,9 +501,9 @@ def _write_target_coverage_sheet(writer: Any, coverage_rows: list[dict]) -> None
     if not coverage_rows:
         return
     coverage_cols: list[str] = list(_COVERAGE_COLUMNS)
-    _excel_safe_dataframe(
-        pd.DataFrame(coverage_rows, columns=cast(Any, coverage_cols))
-    ).to_excel(writer, sheet_name=_SHEET_TARGET_COVERAGE, index=False)
+    _excel_safe_dataframe(pd.DataFrame(coverage_rows, columns=coverage_cols)).to_excel(
+        writer, sheet_name=_SHEET_TARGET_COVERAGE, index=False
+    )
     if getattr(writer, "engine", None) != "openpyxl":
         return
     from openpyxl.styles import Font, PatternFill
