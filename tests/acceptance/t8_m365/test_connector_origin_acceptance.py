@@ -296,7 +296,6 @@ def origins_cell(
 # ----------------------------------------------------------------------------
 
 
-@pending_not_implemented("AT8.2-1")
 def test_AT8_2_1_json_traz_origem_microsoft_365(env_factory):
     """AT8.2-1: GET /findings/{sid} with a sharepoint_online target carries the 3 fields."""
     env = env_factory()
@@ -310,7 +309,6 @@ def test_AT8_2_1_json_traz_origem_microsoft_365(env_factory):
         assert item["source_type"] == "filesystem"
 
 
-@pending_assert("AT8.2-2")
 def test_AT8_2_2_varredura_real_filesystem_traz_origem_filesystem(
     env_factory, tmp_path: Path
 ):
@@ -342,7 +340,6 @@ def test_AT8_2_2_varredura_real_filesystem_traz_origem_filesystem(
         assert item["connector_type"] == "filesystem"
 
 
-@pending_assert("AT8.2-3")
 def test_AT8_2_3_sessao_antiga_sem_registro_continua_legivel(env_factory):
     """AT8.2-3: a session with no origin record answers 200 with the fields present and empty."""
     env = env_factory()
@@ -364,7 +361,6 @@ def test_AT8_2_3_sessao_antiga_sem_registro_continua_legivel(env_factory):
         assert [row[f] for f in ORIGIN_FIELDS] == ["", "", ""]
 
 
-@pending_assert("AT8.2-4")
 def test_AT8_2_4_cabecalho_do_csv_mantem_colunas_e_termina_nas_novas(env_factory):
     """AT8.2-4: CSV header = previous columns in the same order + the three origin names."""
     env = env_factory()
@@ -375,7 +371,6 @@ def test_AT8_2_4_cabecalho_do_csv_mantem_colunas_e_termina_nas_novas(env_factory
     assert header[:-3] == PREVIOUS_FIELDS
 
 
-@pending_not_implemented("AT8.2-5")
 def test_AT8_2_5_relatorio_xlsx_traz_origem_no_fim_da_aba(env_factory):
     """AT8.2-5: GET /reports/{sid}: sheet "Filesystem findings" ends with the 3 columns."""
     env = env_factory()
@@ -389,7 +384,6 @@ def test_AT8_2_5_relatorio_xlsx_traz_origem_no_fim_da_aba(env_factory):
         assert list(row[-3:]) == ["sharepoint_online", "cloud", "Microsoft 365"], row
 
 
-@pending_not_implemented("AT8.2-6")
 @pytest.mark.parametrize(
     ("url", "header", "after"),
     [
@@ -409,7 +403,6 @@ def test_AT8_2_6_tela_de_relatorios_mostra_a_origem_da_sessao(
     assert origins_cell(env.client, url, header, after, SID_OLD) == "—"
 
 
-@pending_not_implemented("AT8.2-7")
 def test_AT8_2_7_nome_de_alvo_repetido_com_tipos_diferentes_fica_sem_origem(
     env_factory,
 ):
@@ -440,7 +433,6 @@ def test_AT8_2_7_nome_de_alvo_repetido_com_tipos_diferentes_fica_sem_origem(
             assert item[field] is None, (field, item[field])
 
 
-@pending_not_implemented("AT8.2-8")
 def test_AT8_2_8_valores_sao_fechados_e_sem_conta_url_ou_nome(env_factory):
     """AT8.2-8: family in {"cloud"}, label in the closed table, no "@", "://" or target name."""
     env = env_factory()
