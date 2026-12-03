@@ -49,12 +49,6 @@ def _as_sql_bytes(value: bytes | bytearray | memoryview | None) -> bytes:
     raise TypeError("expected a BLOB value, got NULL")
 
 
-def _as_dt_iso(value: object | None) -> str | None:
-    if isinstance(value, datetime):
-        return value.isoformat()
-    return None
-
-
 class ScanSession(Base):
     """
     One scan run: UUID + timestamp, status.
@@ -850,7 +844,7 @@ class LocalDBManager:
                     {
                         "credential_id": _as_sql_bytes(r.credential_id),
                         "public_key": _as_sql_bytes(r.public_key),
-                        "sign_count": r.sign_count,
+                        "sign_count": int(r.sign_count),
                         "user_id": _as_sql_bytes(r.user_id),
                     }
                 )
@@ -2170,8 +2164,12 @@ class LocalDBManager:
                 out.append(
                     {
                         "session_id": sid_val,
-                        "started_at": _as_dt_iso(s.started_at),
-                        "finished_at": _as_dt_iso(s.finished_at),
+                        "started_at": s.started_at.isoformat()
+                        if s.started_at
+                        else None,
+                        "finished_at": s.finished_at.isoformat()
+                        if s.finished_at
+                        else None,
                         "status": s.status,
                         "tenant_name": getattr(s, "tenant_name", None),
                         "technician_name": getattr(s, "technician_name", None),
@@ -2501,10 +2499,11 @@ class LocalDBManager:
             rows = session.query(DataWipeLog).order_by(DataWipeLog.id.asc()).all()
             out: list[dict[str, Any]] = []
             for r in rows:
+                wiped = r.wiped_at
                 out.append(
                     {
                         "id": r.id,
-                        "wiped_at": _as_dt_iso(r.wiped_at),
+                        "wiped_at": wiped.isoformat() if wiped else None,
                         "reason": r.reason,
                     }
                 )
