@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import errno
 import json
 import os
 import re
@@ -443,8 +444,14 @@ def load_app_only_credential(paths: AppOnlyCredentialPaths) -> rsa.RSAPrivateKey
     try:
         fd = os.open(paths.private_key_path, flags)
     except OSError as exc:
+        # Fixed reason (design T8.4 §1): never the operating system message.
+        reason = (
+            "path is a symbolic link"
+            if exc.errno == errno.ELOOP
+            else "the file could not be opened"
+        )
         raise config_error(
-            f"auth.credential.private_key_path is refused: {exc}"
+            f"auth.credential.private_key_path is refused: {reason}"
         ) from None
     try:
         try:
