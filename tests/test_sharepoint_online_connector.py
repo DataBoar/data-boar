@@ -2013,29 +2013,35 @@ def test_D2206_1_59_max_depth_one_reads_only_direct_files(make_fake):
 
 @pytest.fixture
 def cache_dir(tmp_path: Path):
-    """A private base dir with no ``.git`` in any ancestor.
-
-    The reader refuses a cache under any ancestor holding ``.git`` (operator rule).
-    Some hosts keep a stray ``/tmp/.git``; then the base falls back to /dev/shm.
-    The fixture never skips: without a clean base it fails loudly.
-    """
+    """A private base dir with no ``.git`` in any ancestor (operator rule)."""
 
     def clean(base: Path) -> bool:
         return not any(os.path.lexists(a / ".git") for a in (base, *base.parents))
 
+    def mktemp_clean() -> Path:
+        import tempfile
+
+        for base in (
+            Path(os.environ["TMPDIR"]) if os.environ.get("TMPDIR") else None,
+            Path.home() / ".cache",
+            Path("/dev/shm"),
+            Path(tempfile.gettempdir()),
+        ):
+            if base is None or not base.is_dir() or not clean(base):
+                continue
+            created = Path(tempfile.mkdtemp(dir=base, prefix="databoar-m365-test-"))
+            return created
+        pytest.fail("no temp base without a .git ancestor for the cache tests")
+
     if clean(tmp_path):
         yield tmp_path
         return
-    import shutil
-    import tempfile
-
-    shm = Path("/dev/shm")
-    if not (shm.is_dir() and clean(shm)):
-        pytest.fail("no temp base without a .git ancestor for the cache tests")
-    base = Path(tempfile.mkdtemp(dir=shm, prefix="databoar-m365-test-"))
+    base = mktemp_clean()
     try:
         yield base
     finally:
+        import shutil
+
         shutil.rmtree(base, ignore_errors=True)
 
 

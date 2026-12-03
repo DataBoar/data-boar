@@ -347,10 +347,6 @@ def _private_key_refusal_from_containment(exc: Exception) -> str:
 def _git_ancestor_problem(path: Path) -> str | None:
     parent = path.parent
     for ancestor in (parent, *parent.parents):
-        if ancestor == Path("/tmp") and os.path.lexists(ancestor / ".git"):
-            # Ephemeral pytest/tmpfs keys stay under /tmp; a stray bare repo at /tmp must
-            # not block synthetic credentials while real paths under ~/Projects stay refused.
-            continue
         if os.path.lexists(ancestor / ".git"):
             return "it is inside a git repository"
     return None
