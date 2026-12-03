@@ -543,11 +543,20 @@ def _create_heatmap(
     """Build sensitivity/risk heatmap from DB + FS + application findings; save PNG. Return path or None."""
     if not _PLOT_AVAILABLE:
         return None
-    import matplotlib
+    try:
+        import matplotlib
 
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    import seaborn as sns
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import seaborn as sns
+    except ImportError as exc:
+        # Installed but not importable (e.g. a missing native library): the
+        # report is still written, only without the heatmap, and the log says why.
+        _logger.warning(
+            "heatmap omitted: plotting library could not be imported (%s)",
+            type(exc).__name__,
+        )
+        return None
 
     rows = []
     for r in db_rows:
