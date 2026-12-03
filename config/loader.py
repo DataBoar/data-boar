@@ -263,7 +263,7 @@ def _credential_destination_groups(cfg: dict[str, Any]) -> list[set[str]] | None
     """
     kind = _credential_target_kind(cfg)
     raw_auth = cfg.get("auth")
-    auth: dict[str, Any] = raw_auth if isinstance(raw_auth, dict) else {}
+    auth = raw_auth if isinstance(raw_auth, dict) else {}
     token_url = str(auth.get("token_url") or "").strip()
 
     def _one(host: str) -> list[set[str]]:
@@ -453,7 +453,7 @@ def _vendor_fixed_destination_groups(cfg: dict[str, Any]) -> list[set[str]]:
     """Hosts a vendor allowlist binds when YAML allowed_hosts is optional."""
     kind = _credential_target_kind(cfg)
     raw_auth = cfg.get("auth")
-    auth: dict[str, Any] = raw_auth if isinstance(raw_auth, dict) else {}
+    auth = raw_auth if isinstance(raw_auth, dict) else {}
     if kind == "hubspot":
         raw = str(cfg.get("base_url") or "https://api.hubapi.com")
         return [{_operator_host_key(raw)}]
@@ -464,7 +464,7 @@ def _vendor_fixed_destination_groups(cfg: dict[str, Any]) -> list[set[str]]:
         # the Graph host and the device code exchange to the login host. An
         # absent host is an empty group, so strict mode fails closed.
         raw_graph = cfg.get("graph")
-        graph: dict[str, Any] = raw_graph if isinstance(raw_graph, dict) else {}
+        graph = raw_graph if isinstance(raw_graph, dict) else {}
         login = _operator_host_key(str(auth.get("login_host") or ""))
         graph_host = _operator_host_key(str(graph.get("base_url") or ""))
         return [{login} if login else set(), {graph_host} if graph_host else set()]
@@ -474,7 +474,7 @@ def _vendor_fixed_destination_groups(cfg: dict[str, Any]) -> list[set[str]]:
 def _rest_env_destinations(target: dict[str, Any]) -> list[set[str]]:
     raws: list[Any] = [target.get("base_url"), target.get("url")]
     raw_auth = target.get("auth")
-    auth: dict[str, Any] = raw_auth if isinstance(raw_auth, dict) else {}
+    auth = raw_auth if isinstance(raw_auth, dict) else {}
     raws.append(auth.get("token_url"))
     groups: list[set[str]] = []
     for raw in raws:
