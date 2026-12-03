@@ -23,8 +23,9 @@ from core.connector_origin import (
     origin_for_type,
     with_origin,
 )
-from core.database import LocalDBManager
+from core.database import LocalDBManager, ScanTargetOrigin
 from core.engine import AuditEngine
+from sqlalchemy.exc import OperationalError
 
 CPF_TEXT = "Ficha sintetica: CPF 987.654.321-00\n"
 
@@ -271,6 +272,75 @@ def test_DT8_2_13_origin_failure_does_not_block_the_target(
     warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
     assert any("fs-real" in w and "RuntimeError" in w for w in warnings), warnings
     assert not any("detalhe-interno" in w for w in warnings)
+
+
+class _OriginCommitBoom:
+    """Proxy session whose commit raises OperationalError for a ScanTargetOrigin.
+
+    Delegates everything else to the real session, so the rest of the scan keeps
+    using the real database (save_finding, save_failure, checkpoints, ...).
+    """
+
+    def __init__(self, real: object) -> None:
+        self._real = real
+        self._boom = False
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._real, name)
+
+    def add(self, obj: object) -> None:
+        if isinstance(obj, ScanTargetOrigin):
+            self._boom = True
+        self._real.add(obj)
+
+    def commit(self) -> None:
+        if self._boom:
+            raise OperationalError(
+                "INSERT INTO scan_target_origins ...",
+                {},
+                Exception("simulated disk failure"),
+            )
+        self._real.commit()
+
+
+def test_DT8_2_13b_origin_save_propagates_operational_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Duplicate origin saves are swallowed; every other commit error propagates."""
+    mgr = _db(tmp_path)
+    factory = mgr._session_factory
+
+    def boom_factory() -> _OriginCommitBoom:
+        return _OriginCommitBoom(factory())
+
+    monkeypatch.setattr(mgr, "_session_factory", boom_factory)
+    try:
+        with pytest.raises(OperationalError):
+            mgr.record_target_origin("fs-real", "filesystem")
+    finally:
+        mgr.dispose()
+
+
+def test_DT8_2_13c_engine_warns_on_operational_error_and_keeps_scanning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A real LocalDBManager commit failure must produce the engine warning
+    (target + exception class) and must not cost the target's findings (T8.2 §3)."""
+    engine = _engine(tmp_path)
+    mgr = engine.db_manager
+    factory = mgr._session_factory
+
+    def boom_factory() -> _OriginCommitBoom:
+        return _OriginCommitBoom(factory())
+
+    monkeypatch.setattr(mgr, "_session_factory", boom_factory)
+    with caplog.at_level(logging.WARNING):
+        engine._run_target(_fs_target(tmp_path))
+    _db_rows, fs_rows, _app_rows, _fail = mgr.get_findings("eng-sess")
+    mgr.dispose()
+    assert any(r["target_name"] == "fs-real" for r in fs_rows), fs_rows
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert any("fs-real" in w and "OperationalError" in w for w in warnings), warnings
 
 
 def test_DT8_2_14_two_threads_record_two_rows(tmp_path: Path) -> None:
