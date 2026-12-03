@@ -14,7 +14,11 @@ Phase 1 identity fields (``source_mtime_ns``, ``source_size``,
 """
 
 import csv
+import html
 import io
+import re
+
+import pytest
 
 from fastapi.testclient import TestClient
 
@@ -217,6 +221,15 @@ def test_build_findings_csv_sanitizes_formula_prefixes() -> None:
     assert out["path"] == "'-1+1"
 
 
+@pytest.fixture
+def routes_restored(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Snapshot the module globals the helper replaces; pytest puts them back."""
+    import api.routes as routes
+
+    for name in ("_config_path", "_config", "_audit_engine"):
+        monkeypatch.setattr(routes, name, getattr(routes, name))
+
+
 def _seed_origin_sessions(db_path: str) -> tuple[str, str]:
     """An old session with no origin record, then a newer one with a registered target."""
     from core.database import LocalDBManager
@@ -244,39 +257,66 @@ def _seed_origin_sessions(db_path: str) -> tuple[str, str]:
     return "dt82_old_session", "dt82_new_session"
 
 
-def test_DT8_2_10_findings_routes_carry_origin_or_null(tmp_path):
+def test_DT8_2_10_findings_routes_carry_origin_or_null(tmp_path, routes_restored):
     """DT8.2-10: the four /findings routes end with the three origin fields: filled
     for a registered target, null (empty in CSV) for a session with no record."""
     origin_fields = ["connector_type", "connector_family", "connector_label"]
     filled = ["sharepoint_online", "cloud", "Microsoft 365"]
-    client, routes, ocp, oc, oe = _make_config_and_client(tmp_path)
-    try:
-        old_sid, new_sid = _seed_origin_sessions(str(tmp_path / "audit_results.db"))
-        for url, expected in (
-            ("/findings", filled),
-            (f"/findings/{new_sid}", filled),
-            (f"/findings/{old_sid}", [None, None, None]),
-        ):
-            resp = client.get(url)
-            assert resp.status_code == 200, (url, resp.text)
-            items = resp.json()["findings"]
-            assert items, url
-            for item in items:
-                assert list(item)[-3:] == origin_fields, url
-                assert [item[k] for k in origin_fields] == expected, url
-        for url, expected in (
-            ("/findings/csv", filled),
-            (f"/findings/{new_sid}/csv", filled),
-            (f"/findings/{old_sid}/csv", ["", "", ""]),
-        ):
-            resp = client.get(url)
-            assert resp.status_code == 200, (url, resp.text)
-            rows = list(csv.reader(io.StringIO(resp.text)))
-            assert rows[0][-3:] == origin_fields, url
-            assert len(rows) > 1, url
-            for row in rows[1:]:
-                assert row[-3:] == expected, url
-    finally:
-        routes._config_path = ocp
-        routes._config = oc
-        routes._audit_engine = oe
+    client, _routes, _ocp, _oc, _oe = _make_config_and_client(tmp_path)
+    old_sid, new_sid = _seed_origin_sessions(str(tmp_path / "audit_results.db"))
+    for url, expected in (
+        ("/findings", filled),
+        (f"/findings/{new_sid}", filled),
+        (f"/findings/{old_sid}", [None, None, None]),
+    ):
+        resp = client.get(url)
+        assert resp.status_code == 200, (url, resp.text)
+        items = resp.json()["findings"]
+        assert items, url
+        for item in items:
+            assert list(item)[-3:] == origin_fields, url
+            assert [item[k] for k in origin_fields] == expected, url
+    for url, expected in (
+        ("/findings/csv", filled),
+        (f"/findings/{new_sid}/csv", filled),
+        (f"/findings/{old_sid}/csv", ["", "", ""]),
+    ):
+        resp = client.get(url)
+        assert resp.status_code == 200, (url, resp.text)
+        rows = list(csv.reader(io.StringIO(resp.text)))
+        assert rows[0][-3:] == origin_fields, url
+        assert len(rows) > 1, url
+        for row in rows[1:]:
+            assert row[-3:] == expected, url
+
+
+def _cells(row: str) -> list[str]:
+    return [c.strip() for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
+
+
+@pytest.mark.parametrize(
+    ("slug", "technician", "header", "db"),
+    [
+        ("en", "Technician / Operator", "Sources", "DB findings"),
+        ("pt-br", "Técnico / operador", "Origens", "Achados BD"),
+    ],
+)
+def test_DT8_2_16_reports_page_shows_origins_column(
+    tmp_path, routes_restored, slug, technician, header, db
+):
+    """DT8.2-16: /reports shows the new header between technician and DB findings,
+    "Microsoft 365" on the registered session and an em dash on the old one."""
+    client, _routes, _ocp, _oc, _oe = _make_config_and_client(tmp_path)
+    old_sid, new_sid = _seed_origin_sessions(str(tmp_path / "audit_results.db"))
+    resp = client.get(f"/{slug}/reports")
+    assert resp.status_code == 200, resp.text
+    page = html.unescape(resp.text)
+    heads = [h.strip() for h in re.findall(r"<th[^>]*>(.*?)</th>", page, re.S)]
+    assert header in heads, heads
+    at = heads.index(header)
+    assert heads[at - 1] == technician and heads[at + 1] == db, heads
+    rows = re.findall(r"<tr[^>]*>(.*?)</tr>", page, re.S)
+    new_row = next(r for r in rows if new_sid in r)
+    old_row = next(r for r in rows if old_sid in r)
+    assert _cells(new_row)[at] == "Microsoft 365", _cells(new_row)
+    assert _cells(old_row)[at] == "\u2014", _cells(old_row)

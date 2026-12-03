@@ -312,3 +312,67 @@ def test_DT8_2_15_session_labels_sorted_and_empty_for_old_sessions(
         "sess-origin-1": ["Filesystem", "Microsoft 365"],
         "sess-sem-registro": [],
     }
+
+
+def test_DT8_2_11_report_finding_sheets_end_with_the_origin_columns(
+    tmp_path: Path,
+) -> None:
+    """Premise [T]: the three finding sheets end with the three origin columns."""
+    import pandas as pd
+
+    from report.generator import generate_report
+
+    mgr = _db(tmp_path, "dt82_11_session")
+    try:
+        mgr.record_target_origin("m365", "sharepoint_online")
+        common = {"sensitivity_level": "HIGH", "pattern_detected": "CPF"}
+        mgr.save_finding(
+            "filesystem",
+            target_name="m365",
+            path="onedrive:users/u1",
+            file_name="ficha.txt",
+            data_type="txt",
+            norm_tag="LGPD Art. 5",
+            **common,
+        )
+        mgr.save_finding(
+            "database",
+            target_name="db-local",
+            schema_name="public",
+            table_name="pessoas",
+            column_name="cpf",
+            norm_tag="LGPD Art. 5",
+            ml_confidence=0,
+            **common,
+        )
+        mgr.save_finding(
+            "crm",
+            target_name="crm-local",
+            path="contacts",
+            file_name="cpf",
+            data_type="application/json",
+            norm_tag="LGPD",
+            ml_confidence=75,
+            **common,
+        )
+        mgr.finish_session("dt82_11_session")
+        out = generate_report(
+            mgr, "dt82_11_session", output_dir=str(tmp_path), config={}
+        )
+    finally:
+        mgr.dispose()
+    assert out
+    with pd.ExcelFile(out) as xl:
+        sheets = {
+            name: pd.read_excel(xl, sheet_name=name)
+            for name in (
+                "Filesystem findings",
+                "Database findings",
+                "Application findings",
+            )
+        }
+    for name, frame in sheets.items():
+        assert tuple(frame.columns[-3:]) == ORIGIN_FIELDS, (name, list(frame.columns))
+    fs = sheets["Filesystem findings"].iloc[0]
+    assert fs["connector_label"] == "Microsoft 365"
+    assert fs["connector_family"] == "cloud"
