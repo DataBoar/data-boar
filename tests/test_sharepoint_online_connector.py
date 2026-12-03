@@ -439,19 +439,18 @@ def test_D2206_1_4_allowed_tenant_is_used_verbatim_in_the_login_url(make_fake, t
 
 
 def test_D2206_1_5_auth_mode_and_drive_are_reserved_for_2262(make_fake):
-    """D2206.1-5: app_only and drive != me cite #2262; any other mode is refused."""
-    for auth_mode, drive, cites in (
-        ("app_only", "me", True),
-        ("outra", "me", False),
-        ("delegated", "outro", True),
+    """D2206.1-5: app_only rejects delegated drive layout; unknown modes refused; delegated non-me cites #2262."""
+    for auth_mode, drive, expected_fragment in (
+        ("app_only", "me", "use users.root_folder in app_only mode"),
+        ("outra", "me", "auth.mode must be 'delegated'"),
+        ("delegated", "outro", "#2262"),
     ):
         fake = make_fake()
         target = make_target(drive=drive)
         target["auth"] = {**target["auth"], "mode": auth_mode}
         out = scan(fake, target)
         _assert_config_error(fake, out)
-        if cites:
-            assert "#2262" in out.details("config_error")[0]
+        assert expected_fragment in out.details("config_error")[0]
 
 
 @pytest.mark.parametrize("client_id", [None, "", f"{SECRET}not-a-guid", "1234"])
