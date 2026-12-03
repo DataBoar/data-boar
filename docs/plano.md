@@ -88,7 +88,7 @@ Estados conferidos por issues e arquivos no `origin/main` em 30/nov; "não inici
 | Trilha | Conteúdo | Estado [V] |
 |---|---|---|
 | T0 | Fechar o v1.8.1 | Em andamento: 42 fechadas, 22 abertas |
-| T1 | PostgreSQL: compatibilidade | T1.1 (#2411) e T1.2 (#2413) mesclados; o T1.2 **não é exercido pela varredura** (T1.7, #2433). PR épica #2436 mesclada (T1.6 a T1.8 e documentação #2422). T1.10 mesclada na #2448; T1.9 cancelada. O épico #2410 fecha sem ela. T1.9 (#2435, CI, gate) em PR dedicada, por último, com selo |
+| T1 | PostgreSQL: compatibilidade | T1.1 (#2411) e T1.2 (#2413) mesclados; o T1.2 **não é exercido pela varredura** (T1.7, #2433). PR épica #2436 mesclada (T1.6 a T1.8 e documentação #2422). T1.10 mesclada na #2448; T1.9 cancelada. O épico #2410 fecha sem ela. |
 | T2 | PostgreSQL: exposição e RAG | **Não entregue.** Código mesclado dentro do épico T1 (T1.3 #2414, T1.4 #2415, T1.5 #2416), mas a lente de exposição, o inventário de Storage e o detector RAG não são chamados pela varredura (só testes e, no caso da lente, o detector RAG os importam). Há ainda 7 defeitos relatados por auditor, não conferidos. Ninguém trabalhando; falta o plano para aprovação |
 | T3 | Contrato de credencial (#2367) | Desenho e plano na PR #2421; implementação não iniciada |
 | T4 | HubSpot (#1730) | Não iniciada na trilha; já existe `connectors/hubspot_connector.py` |
@@ -121,7 +121,7 @@ A tabela de trilhas dá a T1 e a T2 o escopo que o épico #2410 e o `PLANS_TODO.
 | 2206.0 (#2260) | Fase 0: prova real em modo delegado contra OneDrive pessoal | Provada na máquina de desenvolvimento e na VPS [V]; a issue ainda está aberta e deve ser fechada com a evidência |
 | 2206.1 (#2261) | Fase 1: leitor `sharepoint_online`, modo delegado, Enterprise | Concluída: PR #2265 mesclada em 17/nov [V] |
 | 2206.7 (#2269) | Correção do cache do token (só toca arquivo com marcador do Boar) | Concluída: PR #2271 mesclada em 18/nov [V] |
-| 2206.2 (#2262) | Fase 1c: app-only para tenant de trabalho | Implementado na PR #2453 pelas suposições de O-1 a O-7 (`Files.Read.All`; só certificado; `User-Agent` no formato da Microsoft só neste conector; nome do arquivo mantido no achado; só membros diretos; só PEM; usuários em sequência), ainda sem confirmação; sem prova real, por falta de tenant [H] |
+| 2206.2 (#2262) | Fase 1c: app-only para tenant de trabalho | Implementado na PR #2453 conforme O-1 a O-7 (`Files.Read.All`; só certificado; `User-Agent` no formato da Microsoft só neste conector; nome do arquivo mantido no achado; só membros diretos; só PEM; usuários em sequência), confirmadas pelo operador no chat em 2026-12-02 ([registro](https://github.com/DataBoar/data-boar/issues/2262#issuecomment-7362750216)); sem prova real, por falta de tenant [H] |
 | 2206.3 (#2263) | ADR das decisões DEC-1 a DEC-8 | Pendente; precisa do selo do operador |
 | 2206.4 (#2264) | Ocultar Bearer e URLs pré-autenticadas nos logs | Pendente; dev externo: opencode (plano B: pi), depois do desenho e dos testes do QA |
 | 2206.5 (#2266) | Documentação de governança, pitches CISO e DPO | Branch `docs/m365-governance` (03f1ecf7), local; falta o `check-all` completo e a decisão sobre uma PR só |
@@ -167,7 +167,7 @@ Itens P1 abertos [V]:
 
 1. ~~**PR #2257** (docs): reassinar o commit 6ea907f2.~~ Encerrado: a PR foi mesclada (conferido em 30/nov).
 2. **Reboot da VPS** antes ou depois da reunião; hoje o §7 do runbook está pendente.
-3. **App-only (#2262):** implementado na PR #2453 pelas suposições de O-1 a O-7; confirmar ou mudar, e o ADR.
+3. **App-only (#2262):** O-1 a O-7 confirmadas em 2026-12-02 e implementadas na PR #2453; falta o ADR.
 4. **Raiz do OneDrive (P3, tarefa 2206.10):** o operador pediu para completar a raiz; falta ele confirmar a proposta (chave explícita, fluxo normal, imagem nova só quando ele mandar).
 5. **Entra:** remover `Files.Read.All` do app registrado.
 6. **Docs de governança:** uma PR só, ou junto do épico #2262.
@@ -189,7 +189,7 @@ Itens P1 abertos [V]:
 |---|---|---|
 | P1 | A visão deve ter datas por versão? | Não: só ordem e andamento. |
 | P2 | Ordem das etapas: 1.8.1, depois 1.8.2, 1.8.3, e 1.8.4 e 1.8.5 em paralelo? | Sim (a ordem veio da numeração das versões). |
-| P4 | Há tenant de trabalho para provar o app-only (#2262)? | Não: segue como roadmap, sem prova, com O-1 a O-7 implementadas pela suposição e sem confirmação. |
+| P4 | Há tenant de trabalho para provar o app-only (#2262)? | Não: segue como roadmap, sem prova, com O-1 a O-7 confirmadas pelo operador no chat em 2026-12-02. |
 | P5 | E-mail (Exchange Online): escopo por caixa postal ou por grupo? | Por caixa ou grupo, só depois do app-only. |
 | P6 | Mostrar "Microsoft 365" como origem nos achados e relatórios (#2272)? | Sim. |
 | P7 | Documentação de governança do M365 (CISO e DPO): uma PR só ou junto do app-only? | Uma PR só, junto da épica. |
@@ -205,7 +205,7 @@ Itens P1 abertos [V]:
 | P13 | A lente PostgreSQL roda sempre que a licença permite, ou só com opt-in no config? | Sempre que a licença permite. | T1.6 |
 | P14 | Na retomada de uma varredura interrompida, as tabelas já concluídas ficam de fora da lente? | Sim, com a marca `partial_resume` visível no relatório. | T1.6 |
 | P15 | A coluna "Origens" na tela de sessões basta para o cliente ver de qual conector veio cada achado? | Sim, basta; filtro por origem fica para depois. | T8.2 |
-| P16 | `object_storage` conta como família `cloud` na origem dos achados? | Sim, conta como `cloud`. | T8.2 |
+| P16 | `object_storage` conta como família `cloud` na origem dos achados? | Não: `object_storage`, `api` e `rest` ficam sem família (DEC-T8.2-2, como implementado). | T8.2 |
 | P17 | Os rótulos de origem (ex.: "Microsoft 365") ficam em inglês no dashboard em português? | Nome do produto em inglês; o resto traduzido. | T8.2 |
 | P11 | Senha escrita no config (#2367, P-1 do desenho): recusar já ou avisar por uma versão antes? | Aviso de depreciação por uma versão, com modo estrito opcional; recusa vira padrão na versão seguinte. | #2367 |
 

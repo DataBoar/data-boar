@@ -80,7 +80,7 @@ Zero trust here means: check each access explicitly, assume that a credential ma
 | --- | --- | --- |
 | **Verify explicitly** | The person signs in with their own account and MFA; the admin decides whether the device code flow is allowed by Conditional Access. | The app proves its identity with a certificate, not a shared secret. Conditional Access for workload identities depends on the customer's tenant licence and is not verified. |
 | **Assume breach** | To stop access, the administrator removes the consent of the app, and the user revokes the refresh token ([TECH_GUIDE, "Revoking consent"](../TECH_GUIDE.md#revoking-consent)). | Certificate rotation on a schedule and immediate revocation by removing the certificate or the consent. |
-| **Limit access in time and in scope** | Each run asks for a sign-in unless the optional token cache is enabled. The scope is set in the configuration. | Access is limited by `Sites.Selected` and by the schedule the customer chooses. |
+| **Limit access in time and in scope** | Each run asks for a sign-in unless the optional token cache is enabled. The scope is set in the configuration. | The application permission (`Files.Read.All`) is tenant-wide; the reader limits what it reads to the scope in the configuration, on the schedule the customer chooses. |
 
 ## 5. Legal basis and principles (official sources)
 

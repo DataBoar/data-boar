@@ -80,7 +80,7 @@ Zero trust aqui significa: verificar explicitamente cada acesso, supor que uma c
 | --- | --- | --- |
 | **Verificar explicitamente** | A pessoa entra com a própria conta e MFA; o administrador decide se o fluxo de código de dispositivo é permitido pelo Acesso Condicional. | O aplicativo comprova a sua identidade com certificado, e não com segredo compartilhado. O Acesso Condicional para identidades de carga de trabalho depende da licença do tenant do cliente e não foi verificado. |
 | **Supor violação** | Para cortar o acesso, o administrador remove o consentimento do aplicativo, e o usuário revoga o refresh token ([TECH_GUIDE, "Revogar o consentimento"](../TECH_GUIDE.pt_BR.md#revogar-o-consentimento)). | Rotação do certificado em calendário e revogação imediata, removendo o certificado ou o consentimento. |
-| **Limitar o acesso no tempo e no escopo** | Cada execução pede login, a não ser que o cache opcional de token esteja ligado. O escopo é definido na configuração. | O acesso é limitado por `Sites.Selected` e pelo agendamento que o cliente escolher. |
+| **Limitar o acesso no tempo e no escopo** | Cada execução pede login, a não ser que o cache opcional de token esteja ligado. O escopo é definido na configuração. | A permissão de aplicativo (`Files.Read.All`) vale para o tenant inteiro; o leitor limita o que lê ao escopo da configuração, no agendamento que o cliente escolher. |
 
 ## 5. Base legal e princípios (fontes oficiais)
 
