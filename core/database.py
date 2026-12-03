@@ -24,7 +24,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.orm import Mapped, declarative_base, mapped_column, sessionmaker
 from sqlalchemy.pool import NullPool
 
 from core.connector_origin import ConnectorOrigin
@@ -500,11 +500,15 @@ class ScanTargetOrigin(Base):
     """
 
     __tablename__ = "scan_target_origins"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    session_id = Column(String(64), nullable=False, index=True)
-    target_name = Column(String(100), nullable=False)
-    connector_type = Column(String(40), nullable=False)
-    created_at = Column(DateTime, default=_utc_now)
+    # Typed with Mapped/mapped_column (same DDL as the Column form) so readers
+    # of this table need no type erasure (review B6 of PR #2453).
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    target_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    connector_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, default=_utc_now, nullable=True
+    )
     __table_args__ = (
         UniqueConstraint(
             "session_id",
@@ -2272,10 +2276,7 @@ class LocalDBManager:
             # Group by target_name
             by_target: dict[str, list[str]] = {}
             for r in rows:
-                orm = _as_orm_row(r)
-                by_target.setdefault(_as_sql_str(orm.target_name), []).append(
-                    _as_sql_str(orm.connector_type)
-                )
+                by_target.setdefault(r.target_name, []).append(r.connector_type)
             result: dict[str, ConnectorOrigin | None] = {}
             for target_name, types in by_target.items():
                 if len(types) == 1:
