@@ -17,6 +17,7 @@ from tests.m365_fake_graph_app_only import (
 )
 from tests.m365_fake_graph import TEST_CLIENT_ID
 from tests.acceptance.t8_m365 import test_sharepoint_online_app_only_acceptance as A
+from tests.acceptance.t8_m365.test_sharepoint_online_app_only_acceptance import GROUP
 
 
 @pytest.fixture()
@@ -24,111 +25,129 @@ def creds(tmp_path):
     return make_credentials(tmp_path / "creds")
 
 
+def _make_fake_override(creds, members_json):
+    """Create a FakeTenant that returns the given JSON for /groups/{GROUP}/members."""
+    override_hit = {"count": 0}
+    handler_called = {"count": 0}
+
+    # Create the base fake
+    fake = FakeTenant(creds, TEST_CLIENT_ID, {"u1": type("S", (), {"tree": {}})()}, {})
+
+    # Save original transport handler
+    original_handle = fake.transport.handler
+
+    def patched_handle(request):
+        handler_called["count"] += 1
+        path = request.url.path
+        # Real path is /v1.0/groups/{GROUP}/members; match the suffix as the brief requires
+        if path.endswith(f"/groups/{GROUP}/members"):
+            override_hit["count"] += 1
+            return httpx.Response(200, json=members_json)
+        return original_handle(request)
+
+    # Replace the transport's handler
+    fake.transport = httpx.MockTransport(patched_handle)
+
+    return fake, override_hit, handler_called
+
+
 def test_group_members_missing_value_fails_target(monkeypatch, creds):
     """200 with no 'value' key must fail the target, not yield empty list."""
-
-    class MembersOverrideTenant(FakeTenant):
-        def _handle(self, request):
-            if request.url.path.endswith("/groups/valid-group/members"):
-                return httpx.Response(200, json={"@odata.context": "..."})
-            return super()._handle(request)
-
+    fake, override_hit, handler_called = _make_fake_override(
+        creds, {"@odata.context": "..."}
+    )
     from tests.m365_fake_graph import install_fake_dns
 
-    fake = MembersOverrideTenant(
-        creds, TEST_CLIENT_ID, {"u1": type("S", (), {"tree": {}})()}, {}
-    )
     install_fake_dns(monkeypatch, fake)
     target = A.with_users(
-        A.make_app_only_target(creds), source="group", group_id="valid-group"
+        A.make_app_only_target(creds), source="group", group_id=GROUP, user_ids=None
     )
     conn, db, _clock, _stream = A._build(fake, target)
     conn.run()
+    assert handler_called["count"] > 0, "transport handler never called"
+    assert override_hit["count"] > 0, (
+        f"override not hit (handler called: {handler_called['count']}) — check group_id path"
+    )
     assert any(r == "scope_violation" for _, r, _ in db.failures), db.failures
 
 
 def test_group_members_non_list_value_fails_target(monkeypatch, creds):
     """200 with 'value' as a string must fail the target."""
-
-    class MembersOverrideTenant(FakeTenant):
-        def _handle(self, request):
-            if request.url.path.endswith("/groups/valid-group/members"):
-                return httpx.Response(
-                    200, json={"value": "this-is-a-string", "@odata.context": "..."}
-                )
-            return super()._handle(request)
-
+    fake, override_hit, handler_called = _make_fake_override(
+        creds, {"value": "this-is-a-string", "@odata.context": "..."}
+    )
     from tests.m365_fake_graph import install_fake_dns
 
-    fake = MembersOverrideTenant(
-        creds, TEST_CLIENT_ID, {"u1": type("S", (), {"tree": {}})()}, {}
-    )
     install_fake_dns(monkeypatch, fake)
     target = A.with_users(
-        A.make_app_only_target(creds), source="group", group_id="valid-group"
+        A.make_app_only_target(creds), source="group", group_id=GROUP, user_ids=None
     )
     conn, db, _clock, _stream = A._build(fake, target)
     conn.run()
+    assert handler_called["count"] > 0, "transport handler never called"
+    assert override_hit["count"] > 0, (
+        f"override not hit (handler called: {handler_called['count']}) — check group_id path"
+    )
     assert any(r == "scope_violation" for _, r, _ in db.failures), db.failures
 
 
 def test_group_members_value_dict_fails_target(monkeypatch, creds):
     """200 with 'value' as a dict must fail the target."""
-
-    class MembersOverrideTenant(FakeTenant):
-        def _handle(self, request):
-            if request.url.path.endswith("/groups/valid-group/members"):
-                return httpx.Response(
-                    200, json={"value": {"some": "object"}, "@odata.context": "..."}
-                )
-            return super()._handle(request)
-
+    fake, override_hit, handler_called = _make_fake_override(
+        creds, {"value": {"some": "object"}, "@odata.context": "..."}
+    )
     from tests.m365_fake_graph import install_fake_dns
 
-    fake = MembersOverrideTenant(
-        creds, TEST_CLIENT_ID, {"u1": type("S", (), {"tree": {}})()}, {}
-    )
     install_fake_dns(monkeypatch, fake)
     target = A.with_users(
-        A.make_app_only_target(creds), source="group", group_id="valid-group"
+        A.make_app_only_target(creds), source="group", group_id=GROUP, user_ids=None
     )
     conn, db, _clock, _stream = A._build(fake, target)
     conn.run()
+    assert handler_called["count"] > 0, "transport handler never called"
+    assert override_hit["count"] > 0, (
+        f"override not hit (handler called: {handler_called['count']}) — check group_id path"
+    )
     assert any(r == "scope_violation" for _, r, _ in db.failures), db.failures
 
 
 def test_group_members_empty_list_succeeds(monkeypatch, creds):
     """200 with 'value': [] is valid — zero members, not a violation."""
-
-    class MembersOverrideTenant(FakeTenant):
-        def _handle(self, request):
-            if request.url.path.endswith("/groups/valid-group/members"):
-                return httpx.Response(200, json={"value": [], "@odata.context": "..."})
-            return super()._handle(request)
-
+    fake, override_hit, handler_called = _make_fake_override(
+        creds, {"value": [], "@odata.context": "..."}
+    )
     from tests.m365_fake_graph import install_fake_dns
 
-    fake = MembersOverrideTenant(
-        creds, TEST_CLIENT_ID, {"u1": type("S", (), {"tree": {}})()}, {}
-    )
     install_fake_dns(monkeypatch, fake)
     target = A.with_users(
-        A.make_app_only_target(creds), source="group", group_id="valid-group"
+        A.make_app_only_target(creds), source="group", group_id=GROUP, user_ids=None
     )
     conn, db, _clock, _stream = A._build(fake, target)
     conn.run()
-    assert not any(r == "scope_violation" for _, r, _ in db.failures), db.failures
+    assert handler_called["count"] > 0, "transport handler never called"
+    assert override_hit["count"] > 0, (
+        f"override not hit (handler called: {handler_called['count']}) — check group_id path"
+    )
+    assert db.failures == [], f"expected no failures, got: {db.failures}"
 
 
 def test_group_members_normal_list_succeeds(monkeypatch, creds):
     """200 with normal list of users succeeds (regression guard)."""
     from tests.m365_fake_graph import install_fake_dns
 
-    fake = FakeTenant(creds, TEST_CLIENT_ID, {"u1": type("S", (), {"tree": {}})()}, {})
+    # The connector requests /groups/{GROUP}/members first; need an empty group to serve it
+    fake = FakeTenant(
+        creds,
+        TEST_CLIENT_ID,
+        {"u1": type("S", (), {"tree": {}})()},
+        {
+            GROUP: []
+        },  # empty group so /groups/{GROUP}/members returns 200 with value: []
+    )
     install_fake_dns(monkeypatch, fake)
     target = A.with_users(
-        A.make_app_only_target(creds), source="group", group_id="valid-group"
+        A.make_app_only_target(creds), source="group", group_id=GROUP, user_ids=None
     )
     conn, db, _clock, _stream = A._build(fake, target)
     conn.run()
-    assert not any(r == "scope_violation" for _, r, _ in db.failures), db.failures
+    assert db.failures == [], f"expected no failures, got: {db.failures}"
