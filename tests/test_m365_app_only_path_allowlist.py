@@ -48,6 +48,10 @@ _DENIED_FRAGMENTS = (
     "/copy",
 )
 
+# Derived: word of the fragment (leading slash stripped, '$' kept) for structural
+# collision tests: "$batch" -> "$batch", "/permissions" -> "permissions".
+_FRAGMENT_WORDS = tuple(f.lstrip("/") for f in _DENIED_FRAGMENTS)
+
 
 def _check(path: str) -> str | None:
     url = httpx.URL(f"https://{_GRAPH_HOST}{_GRAPH_PREFIX}{path}")
@@ -95,6 +99,23 @@ def test_fragment_on_structural_part_of_a_root_route_is_refused(
 def test_fragment_on_plain_structural_route_is_refused(fragment: str) -> None:
     """Without a root:/ client part the whole path is structural."""
     path = f"/users/{_USER_GUID}/drive/items/ITEM1{fragment}"
+    assert _check(path) == _REFUSAL
+
+
+@pytest.mark.parametrize("fragment_word", _FRAGMENT_WORDS)
+def test_deny_fragment_as_user_word_in_structural_part_is_refused(
+    fragment_word: str,
+) -> None:
+    """B13: structural part containing a deny fragment word as a user word
+    (e.g. /users/permissions/drive/root:/Docs) is refused."""
+    path = f"/users/{fragment_word}/drive/root:/Docs"
+    assert _check(path) == _REFUSAL
+
+
+def test_sites_in_user_word_structural_part_is_refused() -> None:
+    """B13: /users/sites/drive/root:/Docs — the /sites/ rule applies to
+    the structural part even when it looks like a user word."""
+    path = "/users/sites/drive/root:/Docs"
     assert _check(path) == _REFUSAL
 
 

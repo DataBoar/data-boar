@@ -439,7 +439,7 @@ Orientação rápida para as mais comuns:
 - `--web` — sobe a API REST / dashboard em vez da varredura única (precisa do gate de transporte acima: `--allow-insecure-http` ou TLS).
 - `--port N` / `--host HOST` — bind do `--web` (padrão `127.0.0.1:8088`; `--host 0.0.0.0` só com controles de rede).
 - `--validate-config` — pré-voo dos alvos, sem varredura (exit 0 se OK).
-- `--reset-data` — **perigoso**: apaga sessões/achados/relatórios do SQLite (auditado em `data_wipe_log`).
+- `--reset-data` — **perigoso**: apaga sessões/achados/relatórios do SQLite; **preserva** `data_wipe_log` (auditoria append-only de operações de wipe) e `notification_send_log` (auditoria append-only de notificações do operador, ADR-0037). Operações de wipe são auditadas em `data_wipe_log`.
 
 Ao usar a API (`--web`), o servidor carrega a config de **`CONFIG_PATH`** (variável de ambiente) ou `config.yaml` no diretório de trabalho se `--config` não for informado na CLI.
 

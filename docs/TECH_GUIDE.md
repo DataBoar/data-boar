@@ -439,7 +439,7 @@ Quick orientation for the most common ones:
 - `--web` — start the REST API / dashboard instead of a one-shot scan (needs the transport gate above: `--allow-insecure-http` or TLS).
 - `--port N` / `--host HOST` — bind for `--web` (default `127.0.0.1:8088`; `--host 0.0.0.0` only with network controls).
 - `--validate-config` — pre-flight targets, no scan (exit 0 if OK).
-- `--reset-data` — **dangerous**: wipe sessions/findings/reports from SQLite (audited in `data_wipe_log`).
+- `--reset-data` — **dangerous**: wipe sessions/findings/reports from SQLite; **preserves** `data_wipe_log` (append-only audit of wipe operations) and `notification_send_log` (append-only operator notification audit trail per ADR-0037). Wipe events are audited in `data_wipe_log`.
 
 When using the API (`--web`), the server loads config from **`CONFIG_PATH`** (environment variable) or `config.yaml` in the working directory if `--config` is not provided on the CLI.
 
