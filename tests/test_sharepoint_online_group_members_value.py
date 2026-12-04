@@ -13,6 +13,7 @@ import pytest
 
 from tests.m365_fake_graph_app_only import (
     FakeTenant,
+    UserSpec,
     make_credentials,
 )
 from tests.m365_fake_graph import TEST_CLIENT_ID
@@ -31,19 +32,23 @@ def _make_fake_override(creds, members_json):
     handler_called = {"count": 0}
 
     # Create the base fake
-    fake = FakeTenant(creds, TEST_CLIENT_ID, {"u1": type("S", (), {"tree": {}})()}, {})
+    fake = FakeTenant(creds, TEST_CLIENT_ID, {"u1": UserSpec({"tree": {}})}, {})
 
     # Save original transport handler
     original_handle = fake.transport.handler
 
-    def patched_handle(request):
+    def patched_handle(request: httpx.Request) -> httpx.Response:
         handler_called["count"] += 1
         path = request.url.path
         # Real path is /v1.0/groups/{GROUP}/members; match the suffix as the brief requires
         if path.endswith(f"/groups/{GROUP}/members"):
             override_hit["count"] += 1
             return httpx.Response(200, json=members_json)
-        return original_handle(request)
+        # The original handler is typed as returning Response | Coroutine; we know
+        # it returns Response for this synchronous test
+        from typing import cast
+
+        return cast(httpx.Response, original_handle(request))
 
     # Replace the transport's handler
     fake.transport = httpx.MockTransport(patched_handle)
@@ -139,7 +144,7 @@ def test_group_members_normal_list_succeeds(monkeypatch, creds):
     fake = FakeTenant(
         creds,
         TEST_CLIENT_ID,
-        {"u1": type("S", (), {"tree": {}})()},
+        {"u1": UserSpec({"tree": {}})},
         {
             GROUP: []
         },  # empty group so /groups/{GROUP}/members returns 200 with value: []

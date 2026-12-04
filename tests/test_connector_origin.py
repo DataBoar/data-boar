@@ -15,6 +15,8 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from sqlalchemy.orm import Session
+from sqlalchemy.exc import OperationalError
 
 from core.connector_origin import (
     _ORIGINS,
@@ -25,7 +27,6 @@ from core.connector_origin import (
 )
 from core.database import LocalDBManager, ScanTargetOrigin
 from core.engine import AuditEngine
-from sqlalchemy.exc import OperationalError
 
 CPF_TEXT = "Ficha sintetica: CPF 987.654.321-00\n"
 
@@ -281,7 +282,7 @@ class _OriginCommitBoom:
     using the real database (save_finding, save_failure, checkpoints, ...).
     """
 
-    def __init__(self, real: object) -> None:
+    def __init__(self, real: Session) -> None:
         self._real = real
         self._boom = False
 
