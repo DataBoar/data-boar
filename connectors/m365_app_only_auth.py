@@ -195,11 +195,12 @@ def parse_app_only_user_scope(cfg: dict[str, Any]) -> AppOnlyUserScope:
                 raise config_error(
                     "users.user_ids must be a list of user object GUIDs (no e-mail or UPN)"
                 )
-            if raw in seen:
+            lowered = raw.lower()
+            if lowered in seen:
                 raise config_error(
                     "users.user_ids must be a list of user object GUIDs (no e-mail or UPN)"
                 )
-            seen.add(raw)
+            seen.add(lowered)
             parsed.append(raw)
         user_ids = tuple(parsed)
     include_disabled = users.get("include_disabled")
