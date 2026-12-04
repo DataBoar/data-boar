@@ -1250,7 +1250,10 @@ class SharePointOnlineConnector:
     def _run_app_only_scan(
         self, client: httpx.Client, counts: dict[str, int], stats: dict[str, int]
     ) -> None:
-        assert self._settings is not None and self._settings.users is not None
+        if self._settings is None or self._settings.users is None:
+            raise SharePointOnlineError(
+                "config_error", "app_only scan needs validated settings with users"
+            )
         users_scope = self._settings.users
         extra = {"not_a_user": 0, "disabled": 0, "no_drive": 0, "excluded": 0}
         user_ids = self._app_only_user_ids(client, extra)
@@ -1362,7 +1365,10 @@ class SharePointOnlineConnector:
 
     def _app_only_account_enabled(self, client: httpx.Client, guid: str) -> bool | None:
         settings = self._settings
-        assert settings is not None
+        if settings is None:
+            raise SharePointOnlineError(
+                "config_error", "app_only account check needs validated settings"
+            )
         url = httpx.URL(
             f"{settings.graph_root}/users/{quote(guid, safe='')}"
             "?$select=id,accountEnabled"
@@ -1444,7 +1450,11 @@ class SharePointOnlineConnector:
             lifetime = _bounded_int(body.get("expires_in"), 60, 1800, 900)
             interval = _bounded_int(body.get("interval"), 1, 60, 5)
             deadline = started + lifetime
-            assert isinstance(verification_uri, str) and isinstance(user_code, str)
+            if not (isinstance(verification_uri, str) and isinstance(user_code, str)):
+                raise SharePointOnlineError(
+                    "unreachable",
+                    "verification_uri/user_code not strings after validation",
+                )
             self._prompt(verification_uri, user_code, lifetime)
             form = {
                 "grant_type": DEVICE_CODE_GRANT,
