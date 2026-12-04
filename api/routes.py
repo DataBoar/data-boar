@@ -2434,6 +2434,14 @@ async def dashboard(request: Request, locale_slug: LocaleSlug):
     )
 
 
+# Explicit cap for the YAML accepted by the config editor (single field inside
+# the form; MAX_REQUEST_BODY_BYTES caps the whole request, not this field). An
+# upload above the cap is rejected with the editor error page, without saving
+# and without echoing the payload. Strictly below the body cap so the route
+# bound is reachable and graceful.
+CONFIG_YAML_MAX_BYTES = 256_000
+
+
 @app.get("/{locale_slug}/config", response_class=HTMLResponse)
 async def config_page(request: Request, locale_slug: LocaleSlug):
     """Configuration editor (YAML). Secret values are redacted so the UI never displays them. Query: saved=1 or error=... for feedback after POST."""
@@ -2471,10 +2479,35 @@ async def config_save(request: Request, locale_slug: LocaleSlug):
     if isinstance(yaml_field, str):
         yaml_content = yaml_field
     elif isinstance(yaml_field, UploadFile):
-        raw_blob = await yaml_field.read()
+        try:
+            raw_blob = await yaml_field.read(CONFIG_YAML_MAX_BYTES + 1)
+        finally:
+            await yaml_field.close()
         yaml_content = raw_blob.decode("utf-8", errors="replace")
     else:
         yaml_content = str(yaml_field or "")
+    if len(yaml_content.encode("utf-8", errors="replace")) > CONFIG_YAML_MAX_BYTES:
+        # Reject without saving and without echoing the oversized payload; the
+        # editor shows the saved config instead.
+        t_call = make_t(
+            tag,
+            (_get_config().get("locale") or {}).get("supported_locales")
+            or ["en", "pt-BR"],
+            (_get_config().get("locale") or {}).get("default_locale") or "en",
+            {},
+        )
+        err_ctx = {
+            "config_path": _get_config_path(),
+            "config_yaml": _get_config_yaml_for_display(),
+            "config_saved": False,
+            "config_save_error": t_call("config.too_large_error"),
+        }
+        err_ctx.update(csrf_context_for_request(request))
+        return templates.TemplateResponse(
+            request=request,
+            name=_TEMPLATE_CONFIG,
+            context=_i18n_template_context(request, ls, tag, err_ctx),
+        )
     if not yaml_content:
         t_call = make_t(
             tag,
