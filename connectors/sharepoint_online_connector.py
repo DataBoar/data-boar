@@ -1401,7 +1401,10 @@ class SharePointOnlineConnector:
         *,
         deadline: float | None = None,
     ) -> tuple[int, dict[str, Any]]:
-        assert self._settings is not None
+        if self._settings is None:
+            raise SharePointOnlineError(
+                "config_error", "settings not validated before login post"
+            )
         request = client.build_request(
             "POST",
             f"https://{self._settings.login_host}/{self._settings.tenant}/"
@@ -1427,7 +1430,10 @@ class SharePointOnlineConnector:
     def _device_code_sign_in(self, client: httpx.Client) -> None:
         if not self._interactive_allowed():
             raise SharePointOnlineError("auth_required", AUTH_REQUIRED_MESSAGE)
-        assert self._settings is not None
+        if self._settings is None:
+            raise SharePointOnlineError(
+                "config_error", "settings not validated before device code sign in"
+            )
         with _DEVICE_CODE_LOCK:
             started = self._monotonic()
             status, body = self._login_post(
@@ -1526,7 +1532,10 @@ class SharePointOnlineConnector:
         if tokens is None:
             raise SharePointOnlineError("auth_failed", TOKEN_REJECTED_MESSAGE)
         now = self._monotonic()
-        assert self._settings is not None
+        if self._settings is None:
+            raise SharePointOnlineError(
+                "config_error", "settings not validated before access token refresh"
+            )
         if self._settings.mode == "app_only":
             if now >= tokens.expires_at - REFRESH_MARGIN_SECONDS:
                 self._app_only_fetch_token(client)
@@ -1585,7 +1594,10 @@ class SharePointOnlineConnector:
     ) -> httpx.Response:
         """GET with a per-request bearer; one refresh and one retry on 401."""
         settings = self._settings
-        assert settings is not None
+        if settings is None:
+            raise SharePointOnlineError(
+                "config_error", "settings not validated before graph get"
+            )
         for attempt in (1, 2):
             token = self._access_token(client)
             request = client.build_request(
@@ -1789,7 +1801,10 @@ class SharePointOnlineConnector:
     def _walk(self, client: httpx.Client, stats: dict[str, int]) -> Iterator[_Item]:
         """Breadth-first walk by item id from the resolved root folder."""
         settings = self._settings
-        assert settings is not None
+        if settings is None:
+            raise SharePointOnlineError(
+                "config_error", "settings not validated before walk"
+            )
         root_id, root_display = self._resolve_root(client)
         queue: deque[tuple[str, str, int]] = deque([(root_id, root_display, 0)])
         seen = {root_id}
