@@ -1315,7 +1315,12 @@ class SharePointOnlineConnector:
             body = self._graph_json(client, url, "users.group_id")
             pages += 1
             values = body.get("value")
-            rows = values if isinstance(values, list) else []
+            if not isinstance(values, list):
+                raise SharePointOnlineError(
+                    "scope_violation",
+                    "users.group_id: 200 response without a list 'value' is a scope violation",
+                )
+            rows = values
             for row in rows:
                 if not isinstance(row, dict):
                     extra["not_a_user"] += 1
