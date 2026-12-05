@@ -149,10 +149,10 @@ Roteiro da Fase 0:
 
 | Falha (`reason`) | Causa provável |
 | --- | --- |
-| `auth_required` | A varredura não rodou num terminal, ou rodou pelo dashboard web, pela API ou por um agendador. A entrada delegada precisa de uma pessoa; varredura sem pessoa precisa do modo app-only ([#2262](https://github.com/DataBoar/data-boar/issues/2262), ainda não disponível). |
+| `auth_required` | A varredura não rodou num terminal, ou rodou pelo dashboard web, pela API ou por um agendador. A entrada delegada precisa de uma pessoa; varredura sem pessoa usa o modo app-only ([#2262](https://github.com/DataBoar/data-boar/issues/2262)) — veja [M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md](M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md) (não validado em tenant). |
 | `auth_failed` "token endpoint error invalid_client (AADSTS7000218)" | "Permitir fluxos de cliente público" está em Não. |
 | `auth_failed` "Microsoft sign-in was declined" ou "code expired" | O consentimento foi recusado, ou o código não foi digitado a tempo. Rode de novo. |
 | `auth_failed` num tenant de trabalho ou escola | O tenant pode bloquear o device code por acesso condicional (política gerenciada pela Microsoft). Este runbook cobre só contas pessoais. |
-| `config_error` citando `#2262` | `auth.mode: app_only` ou `drive` diferente de `me`: ainda não disponível. |
+| `config_error` em modo ou drive | Par incorreto: `auth.mode: delegated` exige `drive: me`; `auth.mode: app_only` exige `drive: users`. Veja [USAGE.pt_BR.md](../USAGE.pt_BR.md). |
 | `scope_violation` "download host not allowlisted" | O host real de download não está na allowlist. Anote só o sufixo e informe (P0-5). |
 | `skipped` "N items skipped: ..." | Itens fora das regras (atalhos, pacotes, outro drive). Só contagens, sem nomes. |

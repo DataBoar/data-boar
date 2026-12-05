@@ -439,7 +439,7 @@ Quick orientation for the most common ones:
 - `--web` — start the REST API / dashboard instead of a one-shot scan (needs the transport gate above: `--allow-insecure-http` or TLS).
 - `--port N` / `--host HOST` — bind for `--web` (default `127.0.0.1:8088`; `--host 0.0.0.0` only with network controls).
 - `--validate-config` — pre-flight targets, no scan (exit 0 if OK).
-- `--reset-data` — **dangerous**: wipe sessions/findings/reports from SQLite (audited in `data_wipe_log`).
+- `--reset-data` — **dangerous**: wipe sessions/findings/reports from SQLite; **preserves** `data_wipe_log` (append-only audit of wipe operations) and `notification_send_log` (append-only operator notification audit trail per ADR-0037). Wipe events are audited in `data_wipe_log`.
 
 When using the API (`--web`), the server loads config from **`CONFIG_PATH`** (environment variable) or `config.yaml` in the working directory if `--config` is not provided on the CLI.
 
@@ -801,9 +801,13 @@ The Windows check reads the ACL as security identifiers, not as display names, s
 
 **Risk.** Refresh tokens are valid for 90 days for this kind of client and replace themselves on every use ([refresh tokens](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens)); with `Files.Read` the file is a credential that reads the user's whole drive at rest. Keep it on an encrypted disk of the scanning host, outside any repository or backup that leaves the host. To revoke it: delete the file **and** revoke the consent as above (personal account, work user, or the administrator under Enterprise applications).
 
-### App-only mode: planned, not delivered
+### App-only mode: implemented, not validated
 
-Unattended scans of a work tenant would use **app-only** access with a **certificate** credential and the `Sites.Selected` permission, which limits the app to site collections (and, per Microsoft, lists, folders or files) that an administrator grants explicitly ([selected permissions overview](https://learn.microsoft.com/en-us/graph/permissions-selected-overview)). This is **planned** in [#2262](https://github.com/DataBoar/data-boar/issues/2262): **not delivered and not validated**. Today `auth.mode: app_only` fails with `config_error`.
+Unattended scans of a work tenant use **app-only** access with a **certificate** credential and application permissions (default `Files.Read.All`; `Sites.Selected` documented as a future, tenant-proven option — [selected permissions overview](https://learn.microsoft.com/en-us/graph/permissions-selected-overview)). Delivered in [#2262](https://github.com/DataBoar/data-boar/issues/2262) / T8.4: **`auth.mode: app_only`** with `drive: users`, simulated tests only — **not validated on any customer tenant** (proof P-1 through P-11). Operator runbook: [M365_GRAPH_APP_ONLY_RUNBOOK.md](ops/M365_GRAPH_APP_ONLY_RUNBOOK.md). Configuration keys: [USAGE.md](USAGE.md).
+
+### Governance (customer responsibility)
+
+The customer is the **controller**. The purpose, the legal basis, the scope, the retention of results and any notice to employees are decisions of the customer's CISO, DPO and legal team, not of the tool. The reader only reads, writes findings without content, and decides nothing about the data. The full text, with the official sources and the steps for the impact assessment (LGPD art. 38 and GDPR art. 35), is in [M365_GRAPH_GOVERNANCE.md](ops/M365_GRAPH_GOVERNANCE.md). Nothing in it promises compliance; it is technical evidence, not legal advice.
 
 ## Adding new connectors
 
