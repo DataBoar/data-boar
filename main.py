@@ -535,7 +535,14 @@ def _https_cert_chain(
     cert_str: str | None, key_str: str | None
 ) -> tuple[str, str | None]:
     """Certificate/key for the HTTPS dashboard bind; exit 2 when the certificate is missing."""
-    raise NotImplementedError("_https_cert_chain")
+    if not cert_str:
+        print(
+            "Dashboard transport error: HTTPS mode without a certificate file.",
+            file=sys.stderr,
+            flush=True,
+        )
+        sys.exit(2)
+    return cert_str, key_str
 
 
 def _run_export_ropa_cli(
@@ -1797,6 +1804,7 @@ def main() -> None:
         )
         sys.exit(2)
 
+    config: dict[str, Any]
     try:
         if reconcile_anchor:
             config = {"sqlite_path": peek_sqlite_path(args.config)}
@@ -1921,12 +1929,12 @@ def main() -> None:
                 engine.db_manager.dispose()
         return
 
-    if export_ropa:
+    if args.export_ropa is not None:
         _emit_runtime_trust_info(runtime_trust, to_stdout=False, to_stderr=True)
         _run_export_ropa_cli(config, args.config, args.export_ropa, args.ropa_output)
         return
 
-    if export_sarif:
+    if args.export_sarif is not None:
         _emit_runtime_trust_info(runtime_trust, to_stdout=False, to_stderr=True)
         _run_export_sarif_cli(config, args.config, args.export_sarif, args.sarif_output)
         return
@@ -2326,7 +2334,8 @@ def main() -> None:
             print(info, file=sys.stderr, flush=True)
             ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ssl_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-            ssl_ctx.load_cert_chain(certfile=cert_str, keyfile=key_str)
+            certfile, keyfile = _https_cert_chain(cert_str, key_str)
+            ssl_ctx.load_cert_chain(certfile=certfile, keyfile=keyfile)
             # S2a wave-2a/2b: cipher/protocol + optional cert fingerprint (no bind).
             _tls_posture = probe_ssl_context(
                 ssl_ctx,
