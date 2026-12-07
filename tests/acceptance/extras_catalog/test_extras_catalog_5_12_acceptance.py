@@ -109,7 +109,6 @@ def _links_to_catalog(guide: Path, section: str) -> list[str]:
     return hits
 
 
-@PENDING
 def test_A5_12_1_quickstart_path0_has_pipx_extra_command_and_catalog_link() -> None:
     """A5.12-1: Path 0 of both quickstarts shows a pipx extra command and the catalog."""
     guides = (
@@ -187,7 +186,6 @@ def _validate_config_without(
     )
 
 
-@PENDING
 def test_A5_12_2_validate_config_names_extra_pipx_and_catalog(
     tmp_path: Path, hermetic_license_env: Path
 ) -> None:
@@ -250,7 +248,6 @@ def _run(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     not os.environ.get("DATA_BOAR_TEST_WHEEL"),
     reason="live: set DATA_BOAR_TEST_WHEEL to the branch wheel (A5.12-3)",
 )
-@PENDING
 def test_A5_12_3_check_extras_from_installed_wheel(tmp_path: Path) -> None:
     """A5.12-3: ``data-boar --check-extras`` from a wheel install lists all extras.
 
