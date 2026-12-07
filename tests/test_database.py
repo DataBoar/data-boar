@@ -15,6 +15,11 @@ from core.database import (
     DataWipeLog,
     FilesystemFinding,
     LocalDBManager,
+    NotificationSendLog,
+    ScanFileCheckpoint,
+    ScanObjectState,
+    ScanTableCheckpoint,
+    ScanTargetOrigin,
     failure_hint,
 )
 
@@ -455,6 +460,81 @@ def test_wipe_all_data_logs_and_clears(tmp_path):
             assert "pytest wipe" in wipes[0].reason
             inventories = s.query(DataSourceInventory).all()
             assert inventories == []
+        finally:
+            s.close()
+    finally:
+        mgr.dispose()
+
+
+def test_wipe_all_data_clears_state_tables_and_keeps_wipe_log(tmp_path):
+    """wipe_all_data must clear checkpoint/state/origin tables (#2262).
+
+    ScanTargetOrigin (new in the T8 epic), ScanFileCheckpoint, ScanTableCheckpoint
+    and ScanObjectState hold scan progress and audit data; a --reset-data wipe that
+    leaves them behind resurrects stale state. data_wipe_log and notification_send_log
+    stay append-only (ADR-0037): rows from before the wipe are kept, not deleted.
+    """
+    db_path = str(tmp_path / "test_wipe_state_tables.db")
+    mgr = LocalDBManager(db_path)
+    try:
+        # Seed one row in each table that must be cleared by the wipe.
+        s = mgr._session_factory()
+        try:
+            s.add(
+                ScanTargetOrigin(
+                    session_id="s-wipe",
+                    target_name="T1",
+                    connector_type="m365_app_only",
+                )
+            )
+            s.add(
+                ScanFileCheckpoint(
+                    session_id="s-wipe",
+                    target_name="T1",
+                    abs_path="/data/doc.txt",
+                )
+            )
+            s.add(
+                ScanTableCheckpoint(
+                    session_id="s-wipe",
+                    target_name="T1",
+                    table_name="public.people",
+                )
+            )
+            s.add(
+                ScanObjectState(
+                    target_name="T1",
+                    abs_path="/data/doc.txt",
+                    last_session_id="s-wipe",
+                )
+            )
+            s.add(
+                NotificationSendLog(
+                    trigger="scan_complete", recipient="operator", success=True
+                )
+            )
+            # A wipe-log row from an earlier wipe must survive the next wipe.
+            s.add(DataWipeLog(reason="earlier wipe"))
+            s.commit()
+        finally:
+            s.close()
+
+        mgr.wipe_all_data("pytest wipe state tables")
+
+        s = mgr._session_factory()
+        try:
+            assert s.query(ScanTargetOrigin).count() == 0
+            assert s.query(ScanFileCheckpoint).count() == 0
+            assert s.query(ScanTableCheckpoint).count() == 0
+            assert s.query(ScanObjectState).count() == 0
+            # notification_send_log is append-only (ADR-0037): the seeded row survives.
+            assert s.query(NotificationSendLog).count() == 1
+            # Append-only: the earlier row plus the new wipe entry.
+            wipes = s.query(DataWipeLog).order_by(DataWipeLog.id).all()
+            assert [w.reason for w in wipes] == [
+                "earlier wipe",
+                "pytest wipe state tables",
+            ]
         finally:
             s.close()
     finally:
