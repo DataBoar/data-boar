@@ -9,3 +9,7 @@ See the file LICENSE in the root of this repository for the full text.
 The Data Boar mascot and logo assets are original artwork for this project
 and are covered by the same license. See docs/MASCOT.md for
 copyright and license details.
+
+Exception: the directory rust/boar_fast_filter/ carries its own license
+file (rust/boar_fast_filter/LICENSE) and is NOT covered by the BSD 3-Clause
+License of the repository root. See that file for its terms.
