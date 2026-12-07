@@ -23,12 +23,12 @@
 | `bigdata` | Snowflake targets (`driver: snowflake`) | none | commercial |
 | `shares` | SMB/CIFS and WebDAV shares, SharePoint with NTLM | none | commercial |
 | `compressed` | `.7z` archives | none | open-core |
-| `dl` | Deep-learning detection backend (sentence-transformers) | not measured | open-core |
+| `dl` | Deep-learning detection backend (sentence-transformers) | none | open-core |
 | `detection-fuzzy` | Fuzzy column-name matching (`sensitivity_detection.fuzzy_column_match`) | none | open-core |
 | `richmedia` | Image OCR and audio/video/HEIC metadata | OCR: the `tesseract` program | commercial |
 | `dataformats` | Parquet, Avro and DBF files | none | commercial |
 | `legacy-doc` | Body text of `.doc` files (mammoth; binary Word 97-2003 often stays empty) | none | open-core |
-| `grc-dashboard` | GRC dashboard (Streamlit) | not measured (GitPython documents the `git` program) | open-core |
+| `grc-dashboard` | GRC dashboard (Streamlit) | the `git` program (GitPython) | open-core |
 | `otel` | OpenTelemetry export (traces, metrics, logs) | none | open-core |
 
 <!-- extras-catalog:end -->
