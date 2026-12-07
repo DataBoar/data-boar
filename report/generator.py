@@ -15,6 +15,7 @@ so branches stay in sync with main and merge conflicts are avoided (see CONTRIBU
 """
 
 import copy
+import importlib.util
 import json
 import logging
 from collections import defaultdict
@@ -91,17 +92,11 @@ def _mascot_path() -> Path | None:
     return None
 
 
-# Optional matplotlib/seaborn for heatmap
-try:
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    import seaborn as sns
-
-    _PLOT_AVAILABLE = True
-except ImportError:
-    _PLOT_AVAILABLE = False
+# Optional matplotlib/seaborn for heatmap (imports happen inside _create_heatmap).
+_PLOT_AVAILABLE = (
+    importlib.util.find_spec("matplotlib") is not None
+    and importlib.util.find_spec("seaborn") is not None
+)
 
 
 _SENSITY_RANK = {"HIGH": 3, "MEDIUM": 2, "LOW": 1}
@@ -490,7 +485,8 @@ def _postgres_posture_rows(inv_rows: list[dict]) -> list[dict[str, Any]]:
 def _write_postgres_posture_sheet(writer: Any, rows: list[dict[str, Any]]) -> None:
     if not rows:
         return
-    _excel_safe_dataframe(pd.DataFrame(rows, columns=list(_POSTURE_COLUMNS))).to_excel(
+    posture_cols: list[str] = list(_POSTURE_COLUMNS)
+    _excel_safe_dataframe(pd.DataFrame(rows, columns=posture_cols)).to_excel(
         writer, sheet_name=_SHEET_POSTGRES_POSTURE, index=False
     )
     if getattr(writer, "engine", None) == "openpyxl":
@@ -504,9 +500,10 @@ def _write_postgres_posture_sheet(writer: Any, rows: list[dict[str, Any]]) -> No
 def _write_target_coverage_sheet(writer: Any, coverage_rows: list[dict]) -> None:
     if not coverage_rows:
         return
-    _excel_safe_dataframe(
-        pd.DataFrame(coverage_rows, columns=list(_COVERAGE_COLUMNS))
-    ).to_excel(writer, sheet_name=_SHEET_TARGET_COVERAGE, index=False)
+    coverage_cols: list[str] = list(_COVERAGE_COLUMNS)
+    _excel_safe_dataframe(pd.DataFrame(coverage_rows, columns=coverage_cols)).to_excel(
+        writer, sheet_name=_SHEET_TARGET_COVERAGE, index=False
+    )
     if getattr(writer, "engine", None) != "openpyxl":
         return
     from openpyxl.styles import Font, PatternFill
@@ -546,6 +543,21 @@ def _create_heatmap(
     """Build sensitivity/risk heatmap from DB + FS + application findings; save PNG. Return path or None."""
     if not _PLOT_AVAILABLE:
         return None
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import seaborn as sns
+    except ImportError as exc:
+        # Installed but not importable (e.g. a missing native library): the
+        # report is still written, only without the heatmap, and the log says why.
+        _logger.warning(
+            "heatmap omitted: plotting library could not be imported (%s)",
+            type(exc).__name__,
+        )
+        return None
+
     rows = []
     for r in db_rows:
         rows.append(
@@ -1520,18 +1532,21 @@ def _write_excel_sheets(
         db_high_keys, fs_high_keys = _apply_minor_confidence_and_return_keys(
             db_rows_for_sheets, path_like, config
         )
+        from core.connector_origin import with_origin
+
+        sheet_origins = db_manager.get_target_origins(session_id)
         if db_rows_for_sheets:
-            _excel_safe_dataframe(db_rows_for_sheets).to_excel(
-                writer, sheet_name=_SHEET_DB_FINDINGS, index=False
-            )
+            _excel_safe_dataframe(
+                with_origin(db_rows_for_sheets, sheet_origins)
+            ).to_excel(writer, sheet_name=_SHEET_DB_FINDINGS, index=False)
         if fs_rows_for_sheets:
-            _excel_safe_dataframe(fs_rows_for_sheets).to_excel(
-                writer, sheet_name=_SHEET_FS_FINDINGS, index=False
-            )
+            _excel_safe_dataframe(
+                with_origin(fs_rows_for_sheets, sheet_origins)
+            ).to_excel(writer, sheet_name=_SHEET_FS_FINDINGS, index=False)
         if app_rows_for_sheets:
-            _excel_safe_dataframe(app_rows_for_sheets).to_excel(
-                writer, sheet_name=_SHEET_APP_FINDINGS, index=False
-            )
+            _excel_safe_dataframe(
+                with_origin(app_rows_for_sheets, sheet_origins)
+            ).to_excel(writer, sheet_name=_SHEET_APP_FINDINGS, index=False)
         sr = suggested_review_rows or []
         if sr:
             _excel_safe_dataframe(sr).to_excel(

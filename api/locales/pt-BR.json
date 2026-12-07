@@ -121,7 +121,8 @@
     "saved_ok": "Configuração salva com sucesso.",
     "yaml_label": "Configuração YAML",
     "save": "Salvar configuração",
-    "readme_blurb": "Veja README e docs/USAGE.md para tipos de alvo (banco, sistema de arquivos, api, powerbi, dataverse, compartilhamentos) e opções."
+    "readme_blurb": "Veja README e docs/USAGE.md para tipos de alvo (banco, sistema de arquivos, api, powerbi, dataverse, compartilhamentos) e opções.",
+    "too_large_error": "O YAML enviado é grande demais. O tamanho máximo aceito é 256 KB."
   },
   "reports": {
     "page_title": "Relatórios — Data Boar",
@@ -136,6 +137,7 @@
     "th_status": "Status",
     "th_tenant": "Cliente / tenant",
     "th_technician": "Técnico / operador",
+    "th_origins": "Origens",
     "th_db": "Achados BD",
     "th_fs": "Achados FS",
     "th_failures": "Falhas",

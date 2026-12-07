@@ -13,6 +13,9 @@ from sqlalchemy.exc import NotSupportedError, ProgrammingError
 
 from core.postgres_posture import collect_postgres_posture
 
+# Excluded from default collection (pyproject addopts); run with `pytest -m pg_live` (#2451).
+pytestmark = pytest.mark.pg_live
+
 DT16_ISOLATED_STORAGE_TABLE = "dt16_hygiene_buckets"
 DT16_NO_STORAGE_ROLE = "dt16_posture_no_storage_usage"
 
@@ -32,7 +35,8 @@ def install_vector_extension_or_skip(conn: Any) -> None:
     try:
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
     except (ProgrammingError, NotSupportedError) as exc:
-        # 42501 (privilege, ProgrammingError) and 0A000 (NotSupportedError) only.
+        # ProgrammingError covers SQLSTATE class 42 (42501 insufficient_privilege,
+        # but also e.g. 42601 syntax error); NotSupportedError covers 0A000.
         # A missing package is caught by the pg_available_extensions check above;
         # connection errors (OperationalError) and other DBAPI errors propagate.
         pytest.skip(
@@ -53,23 +57,30 @@ def prepare_storage_schema_isolated(conn: Any) -> tuple[bool, bool]:
         ).scalar()
     )
     conn.execute(text("CREATE SCHEMA IF NOT EXISTS storage"))
-    buckets_exists = conn.execute(
-        text("SELECT to_regclass('storage.buckets') IS NOT NULL")
-    ).scalar()
-    if buckets_exists:
-        return (not schema_existed, False)
-    table_existed = bool(
-        conn.execute(
-            text("SELECT to_regclass(:qname) IS NOT NULL").bindparams(
-                qname=f"storage.{DT16_ISOLATED_STORAGE_TABLE}"
-            )
+    try:
+        buckets_exists = conn.execute(
+            text("SELECT to_regclass('storage.buckets') IS NOT NULL")
         ).scalar()
-    )
-    conn.execute(
-        text(
-            f"CREATE TABLE IF NOT EXISTS storage.{DT16_ISOLATED_STORAGE_TABLE} (id serial PRIMARY KEY)"
+        if buckets_exists:
+            return (not schema_existed, False)
+        table_existed = bool(
+            conn.execute(
+                text("SELECT to_regclass(:qname) IS NOT NULL").bindparams(
+                    qname=f"storage.{DT16_ISOLATED_STORAGE_TABLE}"
+                )
+            ).scalar()
         )
-    )
+        conn.execute(
+            text(
+                f"CREATE TABLE IF NOT EXISTS storage.{DT16_ISOLATED_STORAGE_TABLE} (id serial PRIMARY KEY)"
+            )
+        )
+    except BaseException:
+        # The caller never receives the flags on failure, so its teardown cannot
+        # drop the schema: undo it here, but only if this call created it (#2450 N2).
+        if not schema_existed:
+            conn.execute(text("DROP SCHEMA IF EXISTS storage"))
+        raise
     return (not schema_existed, not table_existed)
 
 

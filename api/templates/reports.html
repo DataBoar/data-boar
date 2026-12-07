@@ -13,6 +13,7 @@
       <th>{{ t('reports.th_status') }}</th>
       <th>{{ t('reports.th_tenant') }}</th>
       <th>{{ t('reports.th_technician') }}</th>
+      <th>{{ t('reports.th_origins') }}</th>
       <th>{{ t('reports.th_db') }}</th>
       <th>{{ t('reports.th_fs') }}</th>
       <th>{{ t('reports.th_failures') }}</th>
@@ -28,13 +29,14 @@
       <td>{{ s.status }}</td>
       <td>{{ s.tenant_name or "—" }}</td>
       <td>{{ s.technician_name or "—" }}</td>
+      <td>{{ (origins_by_session.get(s.session_id, []) | join(', ')) or "—" }}</td>
       <td>{{ s.database_findings }}</td>
       <td>{{ s.filesystem_findings }}</td>
       <td>{{ s.scan_failures }}</td>
       <td><a href="/reports/{{ s.session_id }}" download class="btn btn-sm">{{ t('reports.download') }}</a></td>
     </tr>
     {% else %}
-    <tr><td colspan="10" style="text-align: center; padding: 1.5rem 0;"><img src="/static/mascot/data-soup-pot.png" alt="" aria-hidden="true" width="260" height="191" style="max-width: 100%; height: auto;"><br>{{ t('reports.no_sessions') }} <a href="{{ base_path }}/">{{ t('reports.dashboard_link') }}</a>.</td></tr>
+    <tr><td colspan="11" style="text-align: center; padding: 1.5rem 0;"><img src="/static/mascot/data-soup-pot.png" alt="" aria-hidden="true" width="260" height="191" style="max-width: 100%; height: auto;"><br>{{ t('reports.no_sessions') }} <a href="{{ base_path }}/">{{ t('reports.dashboard_link') }}</a>.</td></tr>
     {% endfor %}
   </tbody>
 </table>

@@ -121,7 +121,8 @@
     "saved_ok": "Configuration saved successfully.",
     "yaml_label": "YAML configuration",
     "save": "Save configuration",
-    "readme_blurb": "See README and docs/USAGE.md for target types (database, filesystem, api, powerbi, dataverse, shares) and options."
+    "readme_blurb": "See README and docs/USAGE.md for target types (database, filesystem, api, powerbi, dataverse, shares) and options.",
+    "too_large_error": "The uploaded YAML is too large. Maximum accepted size is 256 KB."
   },
   "reports": {
     "page_title": "Reports — Data Boar",
@@ -136,6 +137,7 @@
     "th_status": "Status",
     "th_tenant": "Tenant / Customer",
     "th_technician": "Technician / Operator",
+    "th_origins": "Sources",
     "th_db": "DB findings",
     "th_fs": "FS findings",
     "th_failures": "Failures",
