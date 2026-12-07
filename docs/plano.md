@@ -85,7 +85,7 @@ Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de s
 | 5.10 | Skills agnósticas no repo (`.agents/skills`) e skill `operar-data-boar` (renomear a issue para `[5.10]`) | #2455 | Não iniciada | gestão (arquiteto-senior) |
 | 5.11 | Testes faltantes: `record_target_origin` e a propagação de `OperationalError` (renomear para `[5.11]`) | #2463 | Não iniciada | backend |
 | 5.12 | **P0** Catálogo de extras para instalação por pipx/PyPI no 1.8.1 (renomear para `[5.12]`) | #2464 | Não iniciada | gestão (arquiteto-senior) |
-| 5.13 | **Segurança de dependências:** o OSV acusa 60 avisos em `filelock 4.2.10` (corrigido na 4.3.0); derruba o CI de todo PR. Dependabot #2465 | #2465 | Aberta; o próprio PR também falha no OSV, causa a investigar | backend |
+| 5.13 | **Segurança de dependências:** o OSV acusa 60 avisos em `filelock 4.2.10` (corrigido na 4.3.0) e derruba o CI de todo PR. O Dependabot #2465 só mudou o `requirements.txt`; `uv.lock` e `pylock.toml` seguem em 4.2.10 | #2466 | Aguarda autorização do operador (dependências) | backend |
 
 ## Trilhas aprovadas (ordem do operador, 30/nov/2026)
 
