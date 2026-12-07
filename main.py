@@ -1312,11 +1312,19 @@ def main() -> None:
         sys.exit(0)
 
     if args.check_extras:
-        from core.extras_manifest import format_check_extras_table
+        from core.extras_manifest import (
+            ExtrasSourceNotFoundError,
+            format_check_extras_table,
+        )
         from core.extras_runtime import verify_extras_abi_or_exit
 
         verify_extras_abi_or_exit()
-        print(format_check_extras_table(), end="")
+        try:
+            table = format_check_extras_table()
+        except ExtrasSourceNotFoundError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            sys.exit(2)
+        print(table, end="")
         sys.exit(0)
 
     # Fail closed when a mounted /extras pack does not match this interpreter ABI (#1400).
