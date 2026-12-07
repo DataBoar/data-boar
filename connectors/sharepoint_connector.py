@@ -112,10 +112,14 @@ class SharePointConnector:
 
     def run(self) -> None:
         if not _REQUESTS_NTLM_AVAILABLE:
+            from core.extras_runtime import missing_optional_message
+
             self.db_manager.save_failure(
                 self.config.get("name", "SharePoint"),
                 "error",
-                'requests and requests_ntlm required. Install with: pip install requests requests_ntlm or uv pip install -e ".[shares]"',
+                missing_optional_message(
+                    subject="SharePoint connector (requests_ntlm)", extra="shares"
+                ),
             )
             return
         target_name = self.config.get("name", "SharePoint")

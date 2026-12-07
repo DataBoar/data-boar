@@ -82,9 +82,10 @@ class SnowflakeConnector:
 
     def connect(self) -> None:
         if not _SNOWFLAKE_AVAILABLE:
+            from core.extras_runtime import missing_optional_message
+
             raise RuntimeError(
-                "snowflake-connector-python is required for Snowflake targets. "
-                'Install with: uv pip install -e ".[bigdata]"'
+                missing_optional_message(subject="Snowflake connector", extra="bigdata")
             )
         cfg = self.config
         user = cfg.get("user") or cfg.get("username", "")
