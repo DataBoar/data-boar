@@ -25,8 +25,10 @@ SDK_CONTRACT_VERSION = "1.0.0"
 NONCE_BYTES = 32
 FRESHNESS_WINDOW_S = 300
 
-# Guest refuses hosts at these trust levels (zero-trust: distrust tinted core).
-_GUEST_REJECT_HOST_TRUST = frozenset({"untrusted", "adulterated"})
+# Guest accepts ONLY these host trust levels (fail closed, #2474 / #2471).
+# Allowlist, exact match: same set as the Rust ``guest_accepts_host_trust`` in
+# rust/boar_fast_filter, so the decision does not depend on the wheel being installed.
+_GUEST_ACCEPT_HOST_TRUST = frozenset({"trusted", "degraded"})
 
 
 class MeshRole(str, Enum):
@@ -77,8 +79,15 @@ def _iso_now() -> str:
 
 
 def trust_is_acceptable_for_guest(host_trust_level: str) -> bool:
-    """Guest-side gate: refuse tinted/adulterated host (#1116 / GAP-010)."""
-    return host_trust_level not in _GUEST_REJECT_HOST_TRUST
+    """Guest-side gate (#1116 / GAP-010): accept only an allowlisted host trust level.
+
+    Fail closed: only ``"trusted"`` and ``"degraded"`` pass, by exact match (no case
+    folding, no trimming). ``"unknown"``, the empty string, tinted levels
+    (``"untrusted"``, ``"adulterated"``) and any unrecognised text are refused.
+    Same decision as the Rust ``guest_accepts_host_trust`` (parity test in
+    tests/test_sdk_bidirectional_1116.py).
+    """
+    return host_trust_level in _GUEST_ACCEPT_HOST_TRUST
 
 
 def make_challenge(
