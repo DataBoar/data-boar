@@ -16,14 +16,11 @@ KNOWN_OPTIONAL_BY_TYPE: dict[str, str] = {
     "cifs": "shares",
     "webdav": "shares",
 }
+# Non-SQL database drivers only; SQL engines come from
+# ``connectors.sql_driver_deps.required_extra_for_driver`` (single SQL map, 5.12).
 KNOWN_OPTIONAL_BY_DRIVER: dict[str, str] = {
     "redis": "nosql",
     "mongodb": "nosql",
-    "postgresql": "postgres",
-    "mysql": "mysql",
-    "mariadb": "mariadb",
-    "mssql": "mssql",
-    "oracle": "oracle",
     "snowflake": "bigdata",
 }
 
@@ -35,17 +32,23 @@ EXTRAS_CATALOG_URL = (
 
 def pipx_inject_command(extra: str) -> str:
     """``pipx inject data-boar "data-boar[<extra>]"`` (task 5.12, #2464)."""
-    raise NotImplementedError("5.12: pipx_inject_command")
+    return f'pipx inject data-boar "data-boar[{extra}]"'
 
 
 def install_hint_for_extra(extra: str) -> str:
-    """MSSQL-style install line + container runtime extension path."""
+    """One ASCII line naming every install channel for ``extra`` (DEC-2, DEC-5).
+
+    Static text (no runtime channel detection), double quotes only so the commands
+    work in bash, zsh, PowerShell and ``cmd.exe``.
+    """
     return (
-        f"Install with: pip install 'data-boar[{extra}]' "
-        f'(or: uv pip install -e ".[{extra}]"). '
-        "Container runtime: mount ABI-compatible prebuilt wheels at /extras "
-        "(PYTHONPATH=/extras; nonroot uid 65532; no rebuild) — "
-        "see docs/DOCKER_SETUP.md (Extras and pool licensing)."
+        f'Install the "{extra}" extra: {pipx_inject_command(extra)} (pipx); '
+        f'pip install "data-boar[{extra}]" (pip/venv); '
+        f'uv pip install -e ".[{extra}]" (clone). '
+        "Container: mount ABI-compatible prebuilt wheels at /extras "
+        "(PYTHONPATH=/extras; nonroot uid 65532; no rebuild), "
+        "see docs/DOCKER_SETUP.md (Extras and pool licensing). "
+        f"Catalog: {EXTRAS_CATALOG_URL}"
     )
 
 
@@ -64,10 +67,12 @@ def optional_extra_for_target(target: dict) -> str | None:
         return KNOWN_OPTIONAL_BY_TYPE[t]
     if t == "database":
         driver = (target.get("driver") or "").strip().lower()
-        engine = driver.split("+", 1)[0] if driver else ""
-        return KNOWN_OPTIONAL_BY_DRIVER.get(engine) or KNOWN_OPTIONAL_BY_DRIVER.get(
-            driver
-        )
+        if not driver:
+            return None
+        from connectors.sql_driver_deps import required_extra_for_driver
+
+        engine = driver.split("+", 1)[0]
+        return required_extra_for_driver(driver) or KNOWN_OPTIONAL_BY_DRIVER.get(engine)
     return None
 
 
