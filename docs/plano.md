@@ -85,7 +85,10 @@ Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de s
 | 5.10 | Skills agnósticas no repo (`.agents/skills`) e skill `operar-data-boar` (renomear a issue para `[5.10]`) | #2455 | Não iniciada | gestão (arquiteto-senior) |
 | 5.11 | Testes faltantes: `record_target_origin` e a propagação de `OperationalError` (renomear para `[5.11]`) | #2463 | Não iniciada | backend |
 | 5.12 | **P0** Catálogo de extras para instalação por pipx/PyPI no 1.8.1 (renomear para `[5.12]`) | #2464 | Não iniciada | gestão (arquiteto-senior) |
-| 5.13 | **Segurança de dependências:** o OSV acusa 60 avisos em `filelock 4.2.10` (corrigido na 4.3.0) e derruba o CI de todo PR. O Dependabot #2465 só mudou o `requirements.txt`; `uv.lock` e `pylock.toml` seguem em 4.2.10 | #2466 | Aguarda autorização do operador (dependências) | backend |
+| 5.13 | **Segurança de dependências:** filelock 4.2.10 → 4.3.0 em `uv.lock`, `pylock.toml` e `requirements.txt` (60 avisos no OSV derrubavam o CI de todo PR). PR #2465 do Dependabot fechado como substituído | #2466 | Mesclado (PR #2467, 07/dez) | backend |
+| 5.14 | Comentário desatualizado em `.github/dependabot.yml:40-44` (filelock 4.x e snowflake); sugestão S2 da revisão do #2467 | #2469 | Não iniciada (trilha rápida) | gestão (project-manager) |
+| 5.15 | CI: `operator-gated-pr-guard.yml` termina em `startup_failure` em todo PR | #2470 | Não iniciada | backend |
+| 5.16 | **Segurança:** o fallback Python do gate de confiança do guest (`core/sdk/mutual_attestation.py`) vira lista de permissão igual à do Rust (PR #2468), com teste de paridade com e sem a extensão, a decisão sobre `trust_level` ou `trust_state` e a docstring do dogfood corrigida. Antes de qualquer chamador de produção do dogfood. *(pedida pelo revisor-senior na revisão do PR #2468, S1)* | #2471 | Não iniciada; precisa de desenho | backend |
 
 ## Trilhas aprovadas (ordem do operador, 30/nov/2026)
 
