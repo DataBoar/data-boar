@@ -28,6 +28,16 @@ KNOWN_OPTIONAL_BY_DRIVER: dict[str, str] = {
 }
 
 
+EXTRAS_CATALOG_URL = (
+    "https://github.com/DataBoar/data-boar/blob/main/docs/PACKAGING_EXTRAS.md"
+)
+
+
+def pipx_inject_command(extra: str) -> str:
+    """``pipx inject data-boar "data-boar[<extra>]"`` (task 5.12, #2464)."""
+    raise NotImplementedError("5.12: pipx_inject_command")
+
+
 def install_hint_for_extra(extra: str) -> str:
     """MSSQL-style install line + container runtime extension path."""
     return (

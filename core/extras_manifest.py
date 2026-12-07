@@ -92,6 +92,20 @@ def _module_origin(module: str) -> str:
     return "ambiente"
 
 
+class ExtrasSourceNotFoundError(RuntimeError):
+    """Neither ``pyproject.toml`` nor installed ``data-boar`` metadata is available."""
+
+
+def parse_metadata_extras(metadata_text: str) -> dict[str, list[str]]:
+    """Extras map from a wheel ``METADATA`` text (task 5.12, #2464)."""
+    raise NotImplementedError("5.12: parse_metadata_extras")
+
+
+def _installed_metadata_text() -> str | None:
+    """``METADATA`` of the installed ``data-boar`` distribution, or None."""
+    raise NotImplementedError("5.12: _installed_metadata_text")
+
+
 def read_optional_dependencies(pyproject: Path | None = None) -> dict[str, list[str]]:
     path = pyproject or (repo_root() / "pyproject.toml")
     with path.open("rb") as handle:
