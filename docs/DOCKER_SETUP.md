@@ -36,7 +36,7 @@ The published image is **lean on purpose**: it installs only the **base SQL grou
 
 **Runtime extension (no shell, no pip in the image):**
 
-1. Build an ABI-compatible wheel pack on a host that matches the image Python (**cp314t** — the published image is free-threaded) — typically `pip install --target ./extras-pack 'data-boar[nosql,shares,…]'` or equivalent wheels from the project wheelhouse channel.
+1. Build an ABI-compatible wheel pack on a host that matches the image Python (**cp314t** — the published image is free-threaded) — typically `pip install --target ./extras-pack "data-boar[nosql,shares,…]"` or equivalent wheels from the project wheelhouse channel.
 2. Mount read-only: `-v /path/to/extras-pack:/extras:ro` (nonroot uid **65532**; no `--user 0`).
 3. The image sets **`PYTHONPATH=/extras:/app`** (`/extras` first, then `/app`) and **`VOLUME ["/extras"]`**.
 

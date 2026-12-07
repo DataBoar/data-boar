@@ -109,6 +109,25 @@ uv sync
 pip install -e .
 ```
 
+Pelo PyPI, sem clone: `pipx install data-boar` (ou `pip install data-boar` dentro de um virtualenv).
+
+<!-- extras-quick:begin -->
+
+**Vai varrer um banco, um compartilhamento ou um formato especial? Acrescente o extra** ([catálogo completo](PACKAGING_EXTRAS.pt_BR.md)):
+
+| Você varre | Extra |
+|---|---|
+| PostgreSQL | `postgres` |
+| MySQL | `mysql` |
+| SQL Server | `mssql` |
+| Compartilhamentos de rede (SMB/CIFS, WebDAV) | `shares` |
+| Arquivos `.7z` | `compressed` |
+| Texto em imagens (OCR; instale também o programa `tesseract`) | `richmedia` |
+
+`pipx install "data-boar[postgres,shares]"` · já instalado: `pipx inject data-boar "data-boar[postgres]"`
+
+<!-- extras-quick:end -->
+
 ### Tab completion no Bash (opcional)
 
 Depois do `uv sync`, você pode ativar o completion dos oito scripts publicados (`data-boar`, `data-boar-report` e os atalhos de formato). Carregue o script versionado do clone (ajuste o caminho):
@@ -474,7 +493,7 @@ Para **implantação**, **uso da API web** (com exemplos de requisição/respost
 
 ## Bancos e drivers suportados
 
-| Engine           | Driver (config)             | Extra opcional (`pip install 'data-boar[…]'`) | Nota                                                                                                                                  |
+| Engine           | Driver (config)             | Extra opcional (`pip install "data-boar[…]"`) | Nota                                                                                                                                  |
 | -----------      | --------------------------- | --------------------------------------------- | -------------------------                                                                                                             |
 | PostgreSQL       | `postgresql+psycopg2`       | `postgres`                                    | psycopg2-binary                                                                                                                       |
 | MySQL            | `mysql+pymysql`             | `mysql`                                       | pymysql (Python puro)                                                                                                                 |
@@ -487,7 +506,7 @@ Para **implantação**, **uso da API web** (com exemplos de requisição/respost
 | MongoDB          | `mongodb`                   | `nosql`                                       | pymongo                                                                                                                               |
 | Redis            | `redis`                     | `nosql`                                       | redis                                                                                                                                 |
 
-Para MongoDB/Redis, adicione um alvo com `type: database` e `driver: mongodb` ou `redis` (host, port, database/password conforme necessário). Instale dependências opcionais: `uv pip install -e ".[nosql]"`. Sem o extra, esses conectores gravam **`scan_failures.reason=missing_optional_dependency`** (não **`unreachable`**). Para Snowflake, adicione um alvo com `type: database` e `driver: snowflake` e instale o extra `.[bigdata]`. Para **todos os motores SQL** em lab/Docker: `uv pip install -e ".[sql-all]"` ou `pip install 'data-boar[sql-all]'`.
+Para MongoDB/Redis, adicione um alvo com `type: database` e `driver: mongodb` ou `redis` (host, port, database/password conforme necessário). Instale dependências opcionais: `uv pip install -e ".[nosql]"`. Sem o extra, esses conectores gravam **`scan_failures.reason=missing_optional_dependency`** (não **`unreachable`**). Para Snowflake, adicione um alvo com `type: database` e `driver: snowflake` e instale o extra `.[bigdata]`. Para **todos os motores SQL** em lab/Docker: `uv pip install -e ".[sql-all]"` ou `pip install "data-boar[sql-all]"`. Todos os extras, com dependência do sistema e licença: [catálogo de extras](PACKAGING_EXTRAS.pt_BR.md).
 
 **Amostragem Redis (#1348 Part B):** `SCAN` até `file_scan.sample_limit` chaves (padrão do engine **5**). Os nomes nessa janela são varridos juntos como contexto compartilhado. Nomes LOW amostram pelo `TYPE` (`GET` / `HSCAN` / `LRANGE` / `SSCAN` / `ZRANGE` / `XRANGE`). Tipos não suportados gravam **`redis_value_not_sampled`** (contagens JSON), não `unreachable`. O teto de payload `value_sample_limit` é o padrão do construtor (**100**); **não há chave YAML**. Preview: 500 caracteres. Achados: `table_name="keys"`, `column_name=<chave>`. Loopback/RFC1918 ainda precisam de `allow_private_networks: true`. Ver [USAGE.pt_BR.md](USAGE.pt_BR.md) (*Redis*).
 

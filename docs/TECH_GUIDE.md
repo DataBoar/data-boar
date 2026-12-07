@@ -109,6 +109,25 @@ uv sync
 pip install -e .
 ```
 
+From PyPI, without a clone: `pipx install data-boar` (or `pip install data-boar` inside a virtualenv).
+
+<!-- extras-quick:begin -->
+
+**Scanning a database, a share or a special format? Add its extra** ([full catalog](PACKAGING_EXTRAS.md)):
+
+| You scan | Extra |
+|---|---|
+| PostgreSQL | `postgres` |
+| MySQL | `mysql` |
+| SQL Server | `mssql` |
+| Network shares (SMB/CIFS, WebDAV) | `shares` |
+| `.7z` archives | `compressed` |
+| Text in images (OCR; also install the `tesseract` program) | `richmedia` |
+
+`pipx install "data-boar[postgres,shares]"` · already installed: `pipx inject data-boar "data-boar[postgres]"`
+
+<!-- extras-quick:end -->
+
 ### Bash tab completion (optional)
 
 After `uv sync`, you can enable tab completion for the eight published console scripts (`data-boar`, `data-boar-report`, and the format shortcuts). Source the tracked script from your clone (adjust the path):
@@ -474,7 +493,7 @@ For **deployment**, **using the web API** (with request/response examples), **co
 
 ## Supported databases and drivers
 
-| Engine           | Driver (config)             | Optional extra (`pip install 'data-boar[…]'`) | Note                                                                                                                                   |
+| Engine           | Driver (config)             | Optional extra (`pip install "data-boar[…]"`) | Note                                                                                                                                   |
 | -----------      | --------------------------- | ---------------------------------------------- | -------------------------                                                                                                              |
 | PostgreSQL       | `postgresql+psycopg2`       | `postgres`                                     | psycopg2-binary                                                                                                                        |
 | MySQL            | `mysql+pymysql`             | `mysql`                                        | pymysql (pure Python)                                                                                                                  |
@@ -487,7 +506,7 @@ For **deployment**, **using the web API** (with request/response examples), **co
 | MongoDB          | `mongodb`                   | `nosql`                                        | pymongo                                                                                                                                |
 | Redis            | `redis`                     | `nosql`                                        | redis                                                                                                                                  |
 
-For MongoDB/Redis, add a target with `type: database` and `driver: mongodb` or `redis` (host, port, database/password as needed). Install optional deps: `uv pip install -e ".[nosql]"`. When the extra is missing, those connectors record **`scan_failures.reason=missing_optional_dependency`** (not **`unreachable`**). For Snowflake, add a target with `type: database` and `driver: snowflake` and install the `.[bigdata]` extra. For **all SQL engines** in lab/Docker: `uv pip install -e ".[sql-all]"` or `pip install 'data-boar[sql-all]'`.
+For MongoDB/Redis, add a target with `type: database` and `driver: mongodb` or `redis` (host, port, database/password as needed). Install optional deps: `uv pip install -e ".[nosql]"`. When the extra is missing, those connectors record **`scan_failures.reason=missing_optional_dependency`** (not **`unreachable`**). For Snowflake, add a target with `type: database` and `driver: snowflake` and install the `.[bigdata]` extra. For **all SQL engines** in lab/Docker: `uv pip install -e ".[sql-all]"` or `pip install "data-boar[sql-all]"`. Every extra, its system dependency and its license: [extras catalog](PACKAGING_EXTRAS.md).
 
 **Redis sampling (#1348 Part B):** `SCAN` up to `file_scan.sample_limit` keys (engine default **5**). Names in that window are scanned together as shared context. LOW names then sample by Redis `TYPE` (`GET` / `HSCAN` / `LRANGE` / `SSCAN` / `ZRANGE` / `XRANGE`). Unsupported types record **`redis_value_not_sampled`** (JSON counts), not `unreachable`. Payload cap `value_sample_limit` is the connector constructor default (**100**); there is **no YAML key**. Preview is 500 characters. Findings: `table_name="keys"`, `column_name=<key>`. Loopback/RFC1918 still need `allow_private_networks: true`. See [USAGE.md](USAGE.md) (*Redis*).
 

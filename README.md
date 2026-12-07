@@ -97,11 +97,28 @@ Data Boar runs as a **one-shot CLI** audit or as a **REST API** (default port 80
 | Sensitivity detection (ML/DL terms)                               | [SENSITIVITY_DETECTION.md](docs/SENSITIVITY_DETECTION.md) · [SENSITIVITY_DETECTION.pt_BR.md](docs/SENSITIVITY_DETECTION.pt_BR.md)                                                                                                            |
 | Minor / child-related data (thresholds, optional full scan, cross-ref, samples) | [MINOR_DETECTION.md](docs/MINOR_DETECTION.md) · [MINOR_DETECTION.pt_BR.md](docs/MINOR_DETECTION.pt_BR.md)                                                                                                                                   |
 | Testing, security, contributing                                   | [docs/TESTING.md](docs/TESTING.md) · [SECURITY.md](SECURITY.md) · [CONTRIBUTING.md](CONTRIBUTING.md)                                                                                                                                         |
-| **`pip` / `uvx` from PyPI** | The package **is on** [PyPI](https://pypi.org/project/data-boar/). Install with **`pip install data-boar`** or **`pipx install data-boar`**. Zero-clone CLI: **`uvx data-boar --config config.yaml`**. Lowest-friction demo: **`uvx data-boar --demo`**. The last **stable** wheel on PyPI/Hub is **`1.8.0`** (published **2026-11-01**). Contributor clone: **git clone** + **`uv sync`** — see [CONTRIBUTING.md — Repository and install identity](CONTRIBUTING.md#repository-and-install-identity-data-boar). On Debian/Ubuntu and Fedora with Python >=3.12, `pip`/`pipx` is usually frictionless; RHEL9-family and Alpine/musl currently need one extra onboarding step — see [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). |
+| **`pip` / `uvx` from PyPI** | The package **is on** [PyPI](https://pypi.org/project/data-boar/). Install with **`pip install data-boar`** or **`pipx install data-boar`**; databases, shares and special formats need an optional extra (see the [extras catalog](docs/PACKAGING_EXTRAS.md)). Zero-clone CLI: **`uvx data-boar --config config.yaml`**. Lowest-friction demo: **`uvx data-boar --demo`**. The last **stable** wheel on PyPI/Hub is **`1.8.0`** (published **2026-11-01**). Contributor clone: **git clone** + **`uv sync`** — see [CONTRIBUTING.md — Repository and install identity](CONTRIBUTING.md#repository-and-install-identity-data-boar). On Debian/Ubuntu and Fedora with Python >=3.12, `pip`/`pipx` is usually frictionless; RHEL9-family and Alpine/musl currently need one extra onboarding step — see [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). |
 
 **Quick start:** the [5-min QuickStart](QUICKSTART.md) walks through both paths (Docker or local `uv`, copy-paste); the full flag and configuration reference is in [USAGE.md](docs/USAGE.md). For Linux distro caveats (including current RHEL9-family and Alpine/musl `pipx` onboarding pre-steps), see [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) and the [OS compatibility matrix](docs/ops/OS_COMPATIBILITY_TESTING_MATRIX.md). On **Linux (native, not Docker)**, install system libraries **before** `uv sync` — see [Technical guide — Requirements and environment preparation](docs/TECH_GUIDE.md#requirements-and-environment-preparation). **Do not commit** root `config.yaml` (`.gitignore`); it may contain LAN paths and secrets — see [CONTRIBUTING.md](CONTRIBUTING.md#public-repo-hygiene-lan-credentials).
 
-**SQL drivers:** match each target's `driver` to an optional extra — default MSSQL uses `mssql` / `mssql+pymssql` with `data-boar[mssql]` (or alias `data-boar[mssql-pymssql]`); set `driver: mssql+pyodbc` and install `data-boar[mssql-pyodbc]` when ODBC is required (see [USAGE.md — Targets: databases](docs/USAGE.md#targets-databases)). For open-core self-hosted SQL (PostgreSQL, MySQL, MariaDB; SQLite is core), install `data-boar[sql-community]`; use `data-boar[sql-all]` for every SQL driver bundle including MSSQL/Oracle — installing a driver does not bypass tier gating for Pro-gated database targets.
+**SQL drivers:** match each target's `driver` to an optional extra — default MSSQL uses `mssql` / `mssql+pymssql` with `data-boar[mssql]` (or alias `data-boar[mssql-pymssql]`); set `driver: mssql+pyodbc` and install `data-boar[mssql-pyodbc]` when ODBC is required (see [USAGE.md — Targets: databases](docs/USAGE.md#targets-databases)). For open-core self-hosted SQL (PostgreSQL, MySQL, MariaDB; SQLite is core), install `"data-boar[sql-community]"`; use `"data-boar[sql-all]"` for every SQL driver bundle including MSSQL/Oracle — installing a driver does not bypass tier gating for Pro-gated database targets. Both bundles include `mariadb`, which needs the MariaDB Connector/C and a C compiler on Linux and macOS; for PostgreSQL and MySQL without compiling anything, use `"data-boar[postgres,mysql]"`. Every extra, its system dependency and its license: [extras catalog](docs/PACKAGING_EXTRAS.md).
+
+<!-- extras-quick:begin -->
+
+**Scanning a database, a share or a special format? Add its extra** ([full catalog](docs/PACKAGING_EXTRAS.md)):
+
+| You scan | Extra |
+|---|---|
+| PostgreSQL | `postgres` |
+| MySQL | `mysql` |
+| SQL Server | `mssql` |
+| Network shares (SMB/CIFS, WebDAV) | `shares` |
+| `.7z` archives | `compressed` |
+| Text in images (OCR; also install the `tesseract` program) | `richmedia` |
+
+`pipx install "data-boar[postgres,shares]"` · already installed: `pipx inject data-boar "data-boar[postgres]"`
+
+<!-- extras-quick:end -->
 
 **Full documentation index** (browse all topics and languages): [docs/README.md](docs/README.md) · [docs/README.pt_BR.md](docs/README.pt_BR.md).
 

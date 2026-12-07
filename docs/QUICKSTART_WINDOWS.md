@@ -70,6 +70,23 @@ python -m pipx ensurepath
 pipx install data-boar
 ```
 
+<!-- extras-quick:begin -->
+
+**Vai varrer um banco, um compartilhamento ou um formato especial? Acrescente o extra** ([catálogo completo](PACKAGING_EXTRAS.pt_BR.md)):
+
+| Você varre | Extra |
+|---|---|
+| PostgreSQL | `postgres` |
+| MySQL | `mysql` |
+| SQL Server | `mssql` |
+| Compartilhamentos de rede (SMB/CIFS, WebDAV) | `shares` |
+| Arquivos `.7z` | `compressed` |
+| Texto em imagens (OCR; instale também o programa `tesseract`) | `richmedia` |
+
+`pipx install "data-boar[postgres,shares]"` · já instalado: `pipx inject data-boar "data-boar[postgres]"`
+
+<!-- extras-quick:end -->
+
 ---
 
 ## Passo 3 — rodar o DEMO (comece sempre por aqui)
