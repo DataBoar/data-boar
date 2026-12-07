@@ -338,3 +338,39 @@ def test_docker_smoke_scripts_guard_in_artifact() -> None:
     )
     assert "assert_in_artifact_imports" in sh
     assert "assert_in_artifact_imports" in ps1
+
+
+def test_snowflake_and_sharepoint_missing_extra_name_pipx_inject(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Beyond the 5.12 spec: every target connector names pipx inject + catalog.
+
+    The #2464 addendum asks that a target failing on a missing optional dependency
+    names the extra and the pipx command; Snowflake and SharePoint had their own
+    clone-only hint (``uv pip install -e ".[...]"``).
+    """
+    from unittest.mock import MagicMock
+
+    import connectors.sharepoint_connector as sp
+    import connectors.snowflake_connector as sf
+
+    monkeypatch.setattr(sf, "_SNOWFLAKE_AVAILABLE", False)
+    conn = sf.SnowflakeConnector(
+        {"name": "sf"}, scanner=MagicMock(), db_manager=MagicMock()
+    )
+    with pytest.raises(RuntimeError) as ei:
+        conn.connect()
+    assert pipx_inject_command("bigdata") in str(ei.value)
+    assert EXTRAS_CATALOG_URL in str(ei.value)
+
+    monkeypatch.setattr(sp, "_REQUESTS_NTLM_AVAILABLE", False)
+    dbm = MagicMock()
+    sp.SharePointConnector(
+        {"name": "sp", "site_url": "https://example.invalid"},
+        scanner=MagicMock(),
+        db_manager=dbm,
+    ).run()
+    dbm.save_failure.assert_called_once()
+    _name, _reason, details = dbm.save_failure.call_args.args
+    assert pipx_inject_command("shares") in details
+    assert EXTRAS_CATALOG_URL in details
