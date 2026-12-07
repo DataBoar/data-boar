@@ -64,12 +64,12 @@ Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de s
 | ID | Entrega | Issue | Estado | Quem |
 |---|---|---|---|---|
 | 5.3 | Paridade `.ps1`/`.sh`: levar ao `check-all.ps1` o passo Rust Build (#2186), com `cargo fetch --locked` antes do modo offline; teste em `tests/test_scripts.py` e linha no `PLANS_TODO.md` ligando os dois arquivos. Vale o comentário de correção da issue, não o texto original | #2420 | Não iniciada; PR própria, depois da #2421 | dev externo (opencode) |
-| 5.4 | Teste instável: `test_measure_tcp_rtt_ms_localhost_is_fast` fecha o socket antes de a thread de aceite configurar o timeout (pré-voo build 18 vermelho) | #2424 | Corrigida na PR #2427; fecha no merge | dev externo (opencode) |
-| 5.5 | Dívida de lint: os três erros de `pyright` em `tests/test_scripts.py` e `tests/test_scan_plan.py` | #2425 | Corrigida na PR #2427; fecha no merge | dev externo (opencode) |
+| 5.4 | Teste instável: `test_measure_tcp_rtt_ms_localhost_is_fast` fecha o socket antes de a thread de aceite configurar o timeout (pré-voo build 18 vermelho) | #2424 | PR #2427 mesclada em 01/dez; #2424 fechada [V] | dev externo (opencode) |
+| 5.5 | Dívida de lint: os três erros de `pyright` em `tests/test_scripts.py` e `tests/test_scan_plan.py` | #2425 | PR #2427 mesclada em 01/dez; #2425 fechada [V] | dev externo (opencode) |
 | 5.6 | Dívida de lint: demais erros de `pyright` em `tests/` (265) e decisão sobre um gate; precisa de desenho em lotes antes de implementar | #2426 | Não iniciada | a definir |
-| 5.7 | CI: `apt-get update` estoura os 420 s no runner; falta confirmar a causa; PR dedicada de gate, com selo | #2428 | Não iniciada; próxima depois da #2427 | dev externo (opencode) |
-| 5.8 | Transformar as lições de 01/dez em testes, gates ou regras | #2429 | Não iniciada | a definir |
-| 5.9 | Endurecer a regra de merge autônomo e alinhar ADRs antes de instalar o `merge-green --pm` | #2431 | Não iniciada | a definir |
+| 5.7 | CI: `apt-get update` estoura os 420 s no runner; falta confirmar a causa; PR dedicada de gate, com selo | #2428 | Não iniciada; a #2427 já foi mesclada | dev externo (opencode) |
+| 5.8 | Transformar as lições de 01/dez em testes, gates ou regras | #2429 | Não iniciada | gestão (arquiteto-senior) |
+| 5.9 | Endurecer a regra de merge autônomo e alinhar ADRs antes de instalar o `merge-green --pm` | #2431 | Não iniciada | gestão (arquiteto-senior) |
 | T1.6 | Ligar a lente de exposição, o inventário de Storage e o detector RAG à varredura (inclui R1: coluna `id` de `storage.buckets`; R2: `table_privileges`) | #2432 | Mesclado na PR épica #2436 | backend |
 | T1.7 | Fazer o T1.2 (Redshift e Citus) valer na varredura | #2433 | Mesclado na PR épica #2436 | backend |
 | T1.8 | Varredura principal não amostra a coluna pgvector | #2434 | Mesclado na PR épica #2436 | backend |
@@ -78,6 +78,14 @@ Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de s
 | T1.12 | Acabamento do teste live de postura (N1 a N3 da revisão da #2448) | #2450 | Em revisão (PR #2453) | backend |
 | T1.13 | Teste live de postura PostgreSQL só no bump de versão, pelo Maestro; fora do CI e do check-all (ordem do operador, 2026-12-02) | #2451 | Em revisão (PR #2453) | backend |
 | T1.10 | Higiene do teste live de postura PostgreSQL (achados da cyber na #2436); entra antes das demais trilhas T | #2439 | Mesclada na PR #2448 | backend |
+| T16.1 | SDK: mover os pins L1 e L3 e validar a saída real do produtor | #2458 | Não iniciada | backend |
+| T16.2 | SDK: UUID próprio como `session_id` na projeção do plano de metadados | #2456 | Não iniciada | backend |
+| T17.1 | **P0** Varredura: DOCX, PPTX, XLSX e ODF com senha não são lidos com `file_scan.file_passwords` | #2459 | Não iniciada | backend |
+| T18.1 | **P0** Licenciamento: reservar marca e copyright do nome, logos e mascote; alinhar NOTICE, FAQ e MASCOT | #2457 | Não iniciada | gestão (project-manager) |
+| 5.10 | Skills agnósticas no repo (`.agents/skills`) e skill `operar-data-boar` (renomear a issue para `[5.10]`) | #2455 | Não iniciada | gestão (arquiteto-senior) |
+| 5.11 | Testes faltantes: `record_target_origin` e a propagação de `OperationalError` (renomear para `[5.11]`) | #2463 | Não iniciada | backend |
+| 5.12 | **P0** Catálogo de extras para instalação por pipx/PyPI no 1.8.1 (renomear para `[5.12]`) | #2464 | Não iniciada | gestão (arquiteto-senior) |
+| 5.13 | **Segurança de dependências:** o OSV acusa 60 avisos em `filelock 4.2.10` (corrigido na 4.3.0); derruba o CI de todo PR. Dependabot #2465 | #2465 | Aberta; o próprio PR também falha no OSV, causa a investigar | backend |
 
 ## Trilhas aprovadas (ordem do operador, 30/nov/2026)
 
