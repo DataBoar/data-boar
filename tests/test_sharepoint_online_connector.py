@@ -22,7 +22,10 @@ import threading
 import time
 import zipfile
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
+
+if TYPE_CHECKING:
+    from core.database import LocalDBManager
 from urllib.parse import urlsplit
 
 import httpx
@@ -150,18 +153,19 @@ def build(
     scanner: Any = None,
     transport: Any = None,
     clock: FakeClock | None = None,
-    db: FakeDB | None = None,
+    db: FakeDB | LocalDBManager | None = None,
     **kwargs: Any,
 ) -> Out:
     m = mod()
-    db = db if db is not None else FakeDB()
+    connector_db = db if db is not None else FakeDB()
+    record_db = connector_db if isinstance(connector_db, FakeDB) else FakeDB()
     clock = clock if clock is not None else FakeClock()
     if stream is None:
         stream = TtyStream() if tty else io.StringIO()
     conn = m.SharePointOnlineConnector(
         target if target is not None else make_target(),
         scanner if scanner is not None else RegexScanner(),
-        db,
+        connector_db,
         _transport=transport if transport is not None else fake.transport,
         _sleep=clock.sleep,
         _monotonic=clock.monotonic,
@@ -169,7 +173,7 @@ def build(
         _interactive=interactive,
         **kwargs,
     )
-    return Out(conn, db, clock, stream)
+    return Out(conn, record_db, clock, stream)
 
 
 def scan(fake: FakeGraph, target: dict[str, Any] | None = None, **kw: Any) -> Out:
@@ -315,7 +319,7 @@ class _QuietHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, *_args: Any) -> None:
+    def log_message(self, format: str, *args: Any) -> None:
         return
 
 
@@ -439,19 +443,18 @@ def test_D2206_1_4_allowed_tenant_is_used_verbatim_in_the_login_url(make_fake, t
 
 
 def test_D2206_1_5_auth_mode_and_drive_are_reserved_for_2262(make_fake):
-    """D2206.1-5: app_only and drive != me cite #2262; any other mode is refused."""
-    for auth_mode, drive, cites in (
-        ("app_only", "me", True),
-        ("outra", "me", False),
-        ("delegated", "outro", True),
+    """D2206.1-5: app_only rejects delegated drive layout; unknown modes refused; delegated non-me cites #2262."""
+    for auth_mode, drive, expected_fragment in (
+        ("app_only", "me", "use users.root_folder in app_only mode"),
+        ("outra", "me", "auth.mode must be 'delegated'"),
+        ("delegated", "outro", "#2262"),
     ):
         fake = make_fake()
         target = make_target(drive=drive)
         target["auth"] = {**target["auth"], "mode": auth_mode}
         out = scan(fake, target)
         _assert_config_error(fake, out)
-        if cites:
-            assert "#2262" in out.details("config_error")[0]
+        assert expected_fragment in out.details("config_error")[0]
 
 
 @pytest.mark.parametrize("client_id", [None, "", f"{SECRET}not-a-guid", "1234"])
@@ -2010,29 +2013,35 @@ def test_D2206_1_59_max_depth_one_reads_only_direct_files(make_fake):
 
 @pytest.fixture
 def cache_dir(tmp_path: Path):
-    """A private base dir with no ``.git`` in any ancestor.
-
-    The reader refuses a cache under any ancestor holding ``.git`` (operator rule).
-    Some hosts keep a stray ``/tmp/.git``; then the base falls back to /dev/shm.
-    The fixture never skips: without a clean base it fails loudly.
-    """
+    """A private base dir with no ``.git`` in any ancestor (operator rule)."""
 
     def clean(base: Path) -> bool:
         return not any(os.path.lexists(a / ".git") for a in (base, *base.parents))
 
+    def mktemp_clean() -> Path:
+        import tempfile
+
+        for base in (
+            Path(os.environ["TMPDIR"]) if os.environ.get("TMPDIR") else None,
+            Path.home() / ".cache",
+            Path("/dev/shm"),
+            Path(tempfile.gettempdir()),
+        ):
+            if base is None or not base.is_dir() or not clean(base):
+                continue
+            created = Path(tempfile.mkdtemp(dir=base, prefix="databoar-m365-test-"))
+            return created
+        pytest.fail("no temp base without a .git ancestor for the cache tests")
+
     if clean(tmp_path):
         yield tmp_path
         return
-    import shutil
-    import tempfile
-
-    shm = Path("/dev/shm")
-    if not (shm.is_dir() and clean(shm)):
-        pytest.fail("no temp base without a .git ancestor for the cache tests")
-    base = Path(tempfile.mkdtemp(dir=shm, prefix="databoar-m365-test-"))
+    base = mktemp_clean()
     try:
         yield base
     finally:
+        import shutil
+
         shutil.rmtree(base, ignore_errors=True)
 
 
@@ -2342,7 +2351,7 @@ class _RecordingHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, *_args: Any) -> None:
+    def log_message(self, format: str, *args: Any) -> None:
         return
 
 
