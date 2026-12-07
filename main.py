@@ -531,6 +531,13 @@ def _run_governance_report_cli(
         engine.db_manager.dispose()
 
 
+def _https_cert_chain(
+    cert_str: str | None, key_str: str | None
+) -> tuple[str, str | None]:
+    """Certificate/key for the HTTPS dashboard bind; exit 2 when the certificate is missing."""
+    raise NotImplementedError("_https_cert_chain")
+
+
 def _run_export_ropa_cli(
     config: dict[str, Any],
     config_path: str,
