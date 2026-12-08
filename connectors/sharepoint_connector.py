@@ -172,6 +172,17 @@ class SharePointConnector:
         session.headers["User-Agent"] = get_http_user_agent()
         session.verify = verify_ssl
         if use_ntlm and user and password:
+            if HttpNtlmAuth is None:
+                from core.extras_runtime import missing_optional_message
+
+                self.db_manager.save_failure(
+                    target_name,
+                    "error",
+                    missing_optional_message(
+                        subject="SharePoint connector (requests_ntlm)", extra="shares"
+                    ),
+                )
+                return
             session.auth = HttpNtlmAuth(user, password)
         elif user and password:
             session.auth = (user, password)
