@@ -112,10 +112,14 @@ class SharePointConnector:
 
     def run(self) -> None:
         if not _REQUESTS_NTLM_AVAILABLE:
+            from core.extras_runtime import missing_optional_message
+
             self.db_manager.save_failure(
                 self.config.get("name", "SharePoint"),
                 "error",
-                'requests and requests_ntlm required. Install with: pip install requests requests_ntlm or uv pip install -e ".[shares]"',
+                missing_optional_message(
+                    subject="SharePoint connector (requests_ntlm)", extra="shares"
+                ),
             )
             return
         target_name = self.config.get("name", "SharePoint")
@@ -168,6 +172,18 @@ class SharePointConnector:
         session.headers["User-Agent"] = get_http_user_agent()
         session.verify = verify_ssl
         if use_ntlm and user and password:
+            # Type narrowing for pyright: unreachable when _REQUESTS_NTLM_AVAILABLE is true.
+            if HttpNtlmAuth is None:
+                from core.extras_runtime import missing_optional_message
+
+                self.db_manager.save_failure(
+                    target_name,
+                    "error",
+                    missing_optional_message(
+                        subject="SharePoint connector (requests_ntlm)", extra="shares"
+                    ),
+                )
+                return
             session.auth = HttpNtlmAuth(user, password)
         elif user and password:
             session.auth = (user, password)

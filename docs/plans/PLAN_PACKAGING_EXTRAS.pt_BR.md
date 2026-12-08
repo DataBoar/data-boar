@@ -1,6 +1,6 @@
 # Plano: extras de conector SQL + install enxuto do core (#1047)
 
-<!-- plans-hub-summary: Extras SQL + core enxuto (#1047); v1.8.0 #1059 [noavx] wheelhouse (#929) + perfis [nlp]/[ocr]/[dl]; detecção de CPU + degrade LOUD FN-first -->
+<!-- plans-hub-summary: Extras SQL + core enxuto (#1047); v1.8.0 #1059 [noavx] wheelhouse (#929) + perfis [nlp]/[ocr]/[dl]; detecção de CPU + degrade LOUD FN-first; 1.8.1 catálogo de extras PyPI/pipx com guarda de paridade (#2464) -->
 <!-- plans-hub-related: PLAN_WHEELHOUSE_DISTRIBUTION.md, PLAN_CI_OPTIONAL_EXTRAS_COVERAGE.md, PLAN_QUICKSTART.md -->
 
 **English:** [PLAN_PACKAGING_EXTRAS.md](PLAN_PACKAGING_EXTRAS.md)
@@ -262,3 +262,13 @@ Fallback Python existe (demo produz mesmos findings sem módulo Rust), então (b
 | P2 | Nomear `[noavx]` no onboarding pip/pipx de USAGE/TECH_GUIDE; ponteiro para #929 + dois passos do wheelhouse (sem receita nova) | ✅ Feito (#929 / PR #1874) |
 | P3 | Pre-flight de CPU + banner / rodapé de capacidade **LOUD** (texto FN-first) | 🔄 Pre-flight em runtime + aviso no log (#929); banner / rodapé do relatório ainda aberto |
 | P4 | Aliases opcionais de extra `[nlp]` / `[ocr]` no `pyproject` se permanecerem distintos de `[dl]` / `[richmedia]` | ⬜ Pendente |
+
+## Catálogo de extras do PyPI/pipx (#2464)
+
+**Situação:** entregue no PR épico do 1.8.1 da tarefa 5.12 ([#2464](https://github.com/DataBoar/data-boar/issues/2464)).
+
+- **Catálogo:** primeira seção de [`docs/PACKAGING_EXTRAS.pt_BR.md`](../PACKAGING_EXTRAS.pt_BR.md) (+ [EN](../PACKAGING_EXTRAS.md)): extra → o que habilita → dependência do sistema (medida em Linux x86_64, Python 3.12) → `open-core` / `commercial`, com comandos `pipx install` / `pipx inject` prontos e aspas duplas. A receita dos pacotes nativos desceu para baixo dele, sem mudança.
+- **Descoberta:** bloco fixo "qual extra?" com seis extras no passo de instalação do `QUICKSTART`, `README`, `TECH_GUIDE` (EN + pt-BR) e `QUICKSTART_WINDOWS`; links no `USAGE` e no `TROUBLESHOOTING`; extras da imagem no `DOCKER_SETUP` e no `deploy/README.md`.
+- **CLI:** uma dica de instalação (`core/extras_runtime.py`) com `pipx inject`, `pip`, clone, `/extras` e o catálogo; `--check-extras` lê os metadados da distribuição instalada numa instalação do PyPI (antes quebrava sem `pyproject.toml`); `--prefilter-status` ganha `hint` para `rust_extension_missing`.
+- **Guardas:** `tests/test_extras_catalog_parity.py` falha quando um extra do `pyproject.toml` falta na tabela (EN/pt-BR), quando a coluna de licença diverge do `FEATURE_TIER_MAP` e quando um extra público exige pacote `*boar*` que não seja `data-boar` (guarda de confusão de dependência).
+- **Em aberto:** canal do acelerador Rust (#2185); se `sql-community` mantém o `mariadb` (sem wheel para Linux); extras de formato que pulam o arquivo sem nomear o extra.

@@ -15,6 +15,9 @@ from pathlib import Path
 from typing import Any
 
 # Base image installs these optional-dependency groups only (lean container; #1399/#1400).
+# ``falta`` column cap for terminals; ``acao`` (the command) is never truncated.
+_FALTA_MAX = 72
+
 IMAGE_BASE_EXTRAS: frozenset[str] = frozenset({"sql-community", "mssql", "oracle"})
 
 # Channel (a) native / Enterprise embed — ADR-0084 / #1403. Inventory only; does not
@@ -92,12 +95,69 @@ def _module_origin(module: str) -> str:
     return "ambiente"
 
 
+class ExtrasSourceNotFoundError(RuntimeError):
+    """Neither ``pyproject.toml`` nor installed ``data-boar`` metadata is available."""
+
+
+def parse_metadata_extras(metadata_text: str) -> dict[str, list[str]]:
+    """Extras map from a wheel ``METADATA`` text (DEC-3, task 5.12).
+
+    ``Provides-Extra`` lists the extras; each ``Requires-Dist`` with a marker is
+    attributed to an extra when the marker holds for ``extra == <name>`` and does not
+    hold without it (so core dependencies with platform markers never leak into an
+    extra). Combined markers are evaluated with ``packaging.markers``, not by text.
+    Returned requirements carry no marker, like ``pyproject.toml``.
+    """
+    from email.parser import HeaderParser
+
+    from packaging.markers import Marker
+
+    headers = HeaderParser().parsestr(metadata_text)
+    names = [str(n).strip() for n in headers.get_all("Provides-Extra") or []]
+    out: dict[str, list[str]] = {name: [] for name in names}
+    for raw in headers.get_all("Requires-Dist") or []:
+        req, sep, marker_text = str(raw).partition(";")
+        if not sep or not marker_text.strip():
+            continue
+        marker = Marker(marker_text.strip())
+        if marker.evaluate({"extra": ""}):
+            continue
+        for name in names:
+            if marker.evaluate({"extra": name}):
+                out[name].append(req.strip())
+    return out
+
+
+def _installed_metadata_text() -> str | None:
+    """``METADATA`` of the installed ``data-boar`` distribution, or None."""
+    import importlib.metadata as md
+
+    try:
+        return md.distribution("data-boar").read_text("METADATA")
+    except md.PackageNotFoundError:
+        return None
+
+
 def read_optional_dependencies(pyproject: Path | None = None) -> dict[str, list[str]]:
-    path = pyproject or (repo_root() / "pyproject.toml")
-    with path.open("rb") as handle:
-        data = tomllib.load(handle)
-    raw = data.get("project", {}).get("optional-dependencies") or {}
-    return {str(k): list(v) for k, v in raw.items()}
+    """Extras declared by the product: ``pyproject.toml`` (clone) or wheel metadata.
+
+    A PyPI/pipx install ships neither ``pyproject.toml`` nor ``EXTRAS_MANIFEST.json``
+    (P10 of the 5.12 design), so the installed distribution metadata is the fallback.
+    """
+    candidates = [pyproject] if pyproject is not None else []
+    candidates.append(repo_root() / "pyproject.toml")
+    for path in candidates:
+        if path.is_file():
+            with path.open("rb") as handle:
+                data = tomllib.load(handle)
+            raw = data.get("project", {}).get("optional-dependencies") or {}
+            return {str(k): list(v) for k, v in raw.items()}
+    text = _installed_metadata_text()
+    if text is None:
+        raise ExtrasSourceNotFoundError(
+            "cannot locate extras: no pyproject.toml and no installed data-boar metadata"
+        )
+    return parse_metadata_extras(text)
 
 
 def expected_abi_tokens() -> list[str]:
@@ -212,7 +272,10 @@ def assert_in_artifact_imports(manifest: dict[str, Any] | None = None) -> None:
 
 
 def check_extras_rows(manifest: dict[str, Any] | None = None) -> list[dict[str, str]]:
-    """Rows for ``--check-extras``: extra × estado × origem × ação."""
+    """Rows for ``--check-extras``: extra × estado × origem × falta × ação."""
+    # Lazy: core.extras_runtime imports this module at load time.
+    from core.extras_runtime import pipx_inject_command
+
     data = manifest if manifest is not None else load_manifest()
     rows: list[dict[str, str]] = []
     for name, meta in sorted((data.get("extras") or {}).items()):
@@ -247,23 +310,13 @@ def check_extras_rows(manifest: dict[str, Any] | None = None) -> list[dict[str, 
         else:
             origem = "ambiente"
 
-        if estado == "OK":
-            acao = "-"
-        else:
-            acao = (
-                f"pip install 'data-boar[{name}]' "
-                f'(or: uv pip install -e ".[{name}]"); '
-                "container: mount ABI-compatible wheels at /extras "
-                "(PYTHONPATH=/extras) - see docs/DOCKER_SETUP.md"
-            )
-            if faltam:
-                # ASCII arrow: Windows cp1252 consoles cannot encode U+2192 (#1427).
-                acao = f"falta: {', '.join(faltam)}  ->  {acao}"
+        acao = "-" if estado == "OK" else pipx_inject_command(name)
         rows.append(
             {
                 "extra": name,
                 "estado": estado,
                 "origem": origem,
+                "falta": ", ".join(faltam) if faltam else "-",
                 "acao": acao,
             }
         )
@@ -271,21 +324,30 @@ def check_extras_rows(manifest: dict[str, Any] | None = None) -> list[dict[str, 
 
 
 def format_check_extras_table(rows: list[dict[str, str]] | None = None) -> str:
+    """Table for ``--check-extras``; ``acao`` is the last column and never truncated."""
+    from core.extras_runtime import EXTRAS_CATALOG_URL
+
     data = rows if rows is not None else check_extras_rows()
+    cols = ("extra", "estado", "origem", "falta", "acao")
     if not data:
-        return "extra              estado     origem\n(no extras declared)\n"
-    cols = ("extra", "estado", "origem", "acao")
+        # Empty table: emit the same 5-column header as the populated table
+        header = "  ".join(c.ljust(len(c)) for c in cols).rstrip()
+        return header + "\n(no extras declared)\n"
     widths = {c: max(len(c), *(len(r[c]) for r in data)) for c in cols}
-    # Cap action column for terminals
-    widths["acao"] = min(widths["acao"], 72)
-    header = "  ".join(c.ljust(widths[c]) for c in cols)
-    lines = [header]
+    widths["falta"] = min(widths["falta"], _FALTA_MAX)
+    lines = ["  ".join(c.ljust(widths[c]) for c in cols).rstrip()]
     for row in data:
         parts = []
         for c in cols:
             val = row[c]
-            if c == "acao" and len(val) > widths["acao"]:
-                val = val[: widths["acao"] - 1] + "..."
+            if c == "falta" and len(val) > widths["falta"]:
+                val = val[: widths["falta"] - 3] + "..."
             parts.append(val.ljust(widths[c]))
-        lines.append("  ".join(parts))
+        lines.append("  ".join(parts).rstrip())
+    if any(r["estado"] != "OK" for r in data):
+        lines.append(
+            "Other install channels (pip, clone, container /extras): "
+            "see docs/DOCKER_SETUP.md and the catalog."
+        )
+        lines.append(f"Catalog: {EXTRAS_CATALOG_URL}")
     return "\n".join(lines) + "\n"

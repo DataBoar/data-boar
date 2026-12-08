@@ -36,7 +36,7 @@ A imagem publicada é **enxuta de propósito**: instala só os grupos SQL base d
 
 **Extensão em runtime (sem shell, sem pip na imagem):**
 
-1. Monte um pack de wheels ABI-compatível com o Python da imagem (**cp314t** — a imagem publicada é free-threaded) — tipicamente `pip install --target ./extras-pack 'data-boar[nosql,shares,…]'` ou wheels do canal wheelhouse do projeto.
+1. Monte um pack de wheels ABI-compatível com o Python da imagem (**cp314t** — a imagem publicada é free-threaded) — tipicamente `pip install --target ./extras-pack "data-boar[nosql,shares,…]"` ou wheels do canal wheelhouse do projeto.
 2. Monte somente leitura: `-v /caminho/extras-pack:/extras:ro` (uid nonroot **65532**; sem `--user 0`).
 3. A imagem define **`PYTHONPATH=/extras:/app`** (`/extras` primeiro, depois `/app`) e **`VOLUME ["/extras"]`**.
 

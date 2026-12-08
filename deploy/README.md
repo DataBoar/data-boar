@@ -5,6 +5,11 @@ This folder contains **deploy-time assets** (Compose files, Kubernetes manifests
 - **Deploy guide (English):** [docs/deploy/DEPLOY.md](../docs/deploy/DEPLOY.md)
 - **Guia de implantação (Português):** [docs/deploy/DEPLOY.pt_BR.md](../docs/deploy/DEPLOY.pt_BR.md)
 
+Container image and optional extras:
+
+- **Extras in the image:** `sql-community`, `mssql`, `oracle` (the same set as `IMAGE_BASE_EXTRAS`). Nothing to install with pipx or pip inside the image.
+- **Another extra** (for example `nosql` or `shares`): mount an ABI-compatible wheel pack read-only at `/extras`, without rebuilding — see [DOCKER_SETUP.md — Extras and pool licensing](../docs/DOCKER_SETUP.md) ([pt-BR](../docs/DOCKER_SETUP.pt_BR.md)); then confirm with `python main.py --check-extras` inside the container.
+
 Contents of this folder:
 
 - `config.example.yaml` — Example config; copy to `/data/config.yaml` (or `./data/config.yaml` for bind mount).
