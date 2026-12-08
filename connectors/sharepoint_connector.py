@@ -111,7 +111,7 @@ class SharePointConnector:
             self.extensions = set(self.extensions) | set(IMAGE_EXTENSIONS)
 
     def run(self) -> None:
-        if not _REQUESTS_NTLM_AVAILABLE or HttpNtlmAuth is None:
+        if not _REQUESTS_NTLM_AVAILABLE:
             from core.extras_runtime import missing_optional_message
 
             self.db_manager.save_failure(
