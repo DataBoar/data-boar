@@ -109,6 +109,10 @@ def test_B3_key_file_controls_rerun_on_every_signing(
         ) -> httpx.Response:
             if not (tmp_path / "store" / ".git").exists():
                 (tmp_path / "store" / ".git").mkdir()
+                # Create a real git repo with HEAD
+                (tmp_path / "store" / ".git" / "HEAD").write_text(
+                    "ref: refs/heads/main\n", encoding="utf-8"
+                )
                 self.expire_access_after(0)
             return super()._user_drive(request, guid, tail)
 
