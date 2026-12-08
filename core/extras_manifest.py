@@ -328,9 +328,11 @@ def format_check_extras_table(rows: list[dict[str, str]] | None = None) -> str:
     from core.extras_runtime import EXTRAS_CATALOG_URL
 
     data = rows if rows is not None else check_extras_rows()
-    if not data:
-        return "extra              estado     origem\n(no extras declared)\n"
     cols = ("extra", "estado", "origem", "falta", "acao")
+    if not data:
+        # Empty table: emit the same 5-column header as the populated table
+        header = "  ".join(c.ljust(len(c)) for c in cols).rstrip()
+        return header + "\n(no extras declared)\n"
     widths = {c: max(len(c), *(len(r[c]) for r in data)) for c in cols}
     widths["falta"] = min(widths["falta"], _FALTA_MAX)
     lines = ["  ".join(c.ljust(widths[c]) for c in cols).rstrip()]
