@@ -172,6 +172,7 @@ class SharePointConnector:
         session.headers["User-Agent"] = get_http_user_agent()
         session.verify = verify_ssl
         if use_ntlm and user and password:
+            # Type narrowing for pyright: unreachable when _REQUESTS_NTLM_AVAILABLE is true.
             if HttpNtlmAuth is None:
                 from core.extras_runtime import missing_optional_message
 

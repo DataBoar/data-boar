@@ -48,7 +48,7 @@ Commands (double quotes work in bash, zsh, PowerShell and `cmd.exe`):
 
 **`mariadb`, `sql-community` and `sql-all` on Linux and macOS:** they need the MariaDB Connector/C and a C compiler, because PyPI has no Linux wheel for `mariadb`. For PostgreSQL and MySQL without compiling anything, use `"data-boar[postgres,mysql]"`.
 
-**Rust accelerator:** `boar_fast_filter` is a Pro+ feature. It is **not** an extra and does **not** come from PyPI; without it the scan runs the Python regex path (fail-soft: the connector records a failure with the install hint and the scan continues). Distribution channel and terms: see [#2185](https://github.com/DataBoar/data-boar/issues/2185).
+**Rust accelerator:** `boar_fast_filter` is a Pro+ feature. It is **not** an extra and does **not** come from PyPI; without it the scan continues on the Python regex path (fail-soft: a warning is logged, and `--prefilter-status` reports `rust_extension_missing`). Distribution channel and terms: see [#2185](https://github.com/DataBoar/data-boar/issues/2185).
 
 **`[noavx]` is not a PyPI extra:** it is the wheelhouse channel for older CPUs ([#929](https://github.com/DataBoar/data-boar/issues/929)).
 

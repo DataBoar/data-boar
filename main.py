@@ -2326,16 +2326,16 @@ def main() -> None:
 
         ssl_ctx: ssl.SSLContext | None = None
         if mode == "https":
+            ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ssl_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            certfile, keyfile = _https_cert_chain(cert_str, key_str)
+            ssl_ctx.load_cert_chain(certfile=certfile, keyfile=keyfile)
             info = (
                 "[INFO] Dashboard transport: HTTPS (TLS >= 1.2) — "
                 f"bound on {host}:{port}"
             )
             print(info)
             print(info, file=sys.stderr, flush=True)
-            ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            ssl_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-            certfile, keyfile = _https_cert_chain(cert_str, key_str)
-            ssl_ctx.load_cert_chain(certfile=certfile, keyfile=keyfile)
             # S2a wave-2a/2b: cipher/protocol + optional cert fingerprint (no bind).
             _tls_posture = probe_ssl_context(
                 ssl_ctx,
