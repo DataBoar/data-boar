@@ -48,7 +48,7 @@ Comandos (as aspas duplas funcionam no bash, zsh, PowerShell e `cmd.exe`):
 
 **`mariadb`, `sql-community` e `sql-all` no Linux e no macOS:** precisam do MariaDB Connector/C e de um compilador C, porque o PyPI não tem wheel do `mariadb` para Linux. Para PostgreSQL e MySQL sem compilar nada, use `"data-boar[postgres,mysql]"`.
 
-**Acelerador Rust:** `boar_fast_filter` é recurso Pro+. **Não** é extra e **não** vem pelo PyPI; sem ele, a varredura segue pelo caminho Python de regex (fail-soft, sem perder achado). Canal de distribuição e termos: veja a [#2185](https://github.com/DataBoar/data-boar/issues/2185).
+**Acelerador Rust:** `boar_fast_filter` é recurso Pro+. **Não** é extra e **não** vem pelo PyPI; sem ele, a varredura segue pelo caminho Python de regex (fail-soft: o conector registra uma falha com a dica de instalação e a varredura continua). Canal de distribuição e termos: veja a [#2185](https://github.com/DataBoar/data-boar/issues/2185).
 
 **`[noavx]` não é extra do PyPI:** é o canal wheelhouse para CPUs antigas ([#929](https://github.com/DataBoar/data-boar/issues/929)).
 
