@@ -343,3 +343,18 @@ def test_d5_12_12_no_extra_requirement_names_a_boar_package() -> None:
         and n != "data-boar"
     ]
     assert not problems, problems
+
+
+def test_d5_12_16_empty_extras_table_uses_five_column_header() -> None:
+    """D5.12-16: empty --check-extras table uses the 5-column header (not the old 3-col)."""
+    from core.extras_manifest import format_check_extras_table
+
+    text = format_check_extras_table([])
+    lines = text.splitlines()
+    # Should have the 5-column header matching the populated table
+    assert lines[0].split() == ["extra", "estado", "origem", "falta", "acao"], (
+        f"empty table header is {lines[0]!r}, want 5-column header"
+    )
+    # And the message should be on the second line, not replace the header
+    assert len(lines) == 2
+    assert "(no extras declared)" in lines[1]
