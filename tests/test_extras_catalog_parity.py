@@ -333,6 +333,36 @@ def test_d5_12_11_rust_accelerator_note_without_install_command() -> None:
     assert not problems, problems
 
 
+_RECORDS_FAILURE_EN = re.compile(
+    r"records?\s+a\s+failure\s+with\s+the\s+install\s+hint", re.IGNORECASE
+)
+_RECORDS_FAILURE_PT = re.compile(
+    r"registra\s+uma\s+falha\s+com\s+a\s+dica\s+de\s+instala[cç][aã]o", re.IGNORECASE
+)
+
+
+def test_rust_accelerator_note_no_false_failure_claim() -> None:
+    """Review fix: Rust note must not claim the connector 'records a failure' for missing accelerator.
+
+    Real behavior: scan continues on Python regex path, a warning is logged,
+    and --prefilter-status reports rust_extension_missing. No save_failure, no install hint.
+    """
+    problems: list[str] = []
+    for catalog in CATALOGS:
+        text = catalog.read_text(encoding="utf-8")
+        if catalog.name.endswith(".pt_BR.md"):
+            if _RECORDS_FAILURE_PT.search(text):
+                problems.append(
+                    f"{catalog.name}: falsely claims connector records a failure for missing Rust accelerator"
+                )
+        else:
+            if _RECORDS_FAILURE_EN.search(text):
+                problems.append(
+                    f"{catalog.name}: falsely claims connector records a failure for missing Rust accelerator"
+                )
+    assert not problems, problems
+
+
 def test_d5_12_12_no_extra_requirement_names_a_boar_package() -> None:
     """D5.12-12: no public extra requires a ``*boar*`` package except data-boar (DEC-7)."""
     problems = [
@@ -345,8 +375,8 @@ def test_d5_12_12_no_extra_requirement_names_a_boar_package() -> None:
     assert not problems, problems
 
 
-def test_d5_12_16_empty_extras_table_uses_five_column_header() -> None:
-    """D5.12-16: empty --check-extras table uses the 5-column header (not the old 3-col)."""
+def test_empty_extras_table_uses_five_column_header() -> None:
+    """Review fix: empty --check-extras table uses the 5-column header (not the old 3-col)."""
     from core.extras_manifest import format_check_extras_table
 
     text = format_check_extras_table([])
