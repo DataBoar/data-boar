@@ -25,3 +25,6 @@ wildcards = "allow"
 unknown-registry = "warn"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+
+[licenses.private]
+ignore = true
