@@ -295,8 +295,13 @@ def test_DT8_4_11_symlinked_key_is_refused_unread(
 def test_DT8_4_11_key_inside_git_repository_is_refused_unread(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "repo" / ".git").mkdir(parents=True)
-    creds = make_credentials(tmp_path / "repo" / "creds")
+    """End-to-end: load_app_only_credential fails before reading PEM when under a REAL `.git` ancestor."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".git").mkdir()
+    # Create a real git repo with HEAD
+    (repo / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    creds = make_credentials(repo / "m365-creds")
     fake = _tenant(monkeypatch, creds)
     parsed = _key_never_parsed(monkeypatch)
     _assert_key_refused_fixed(fake, A.make_app_only_target(creds), parsed)

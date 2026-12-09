@@ -2206,6 +2206,7 @@ def test_D2206_1_60_unsafe_locations_are_refused(make_fake, cache_dir):
     cases.append(link_dir / "m365.json")
     repo = cache_dir / "repo"
     (repo / ".git").mkdir(parents=True)
+    (repo / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
     (repo / "private").mkdir(mode=stat.S_IRWXU)
     cases.append(repo / "private" / "m365.json")
     for path in cases:

@@ -435,6 +435,8 @@ CACHE_UNRECOGNISED_MESSAGE = (
 
 def _token_cache_path(auth: dict[str, Any]) -> Path | None:
     """Optional refresh-token cache (the only optional key; absent = memory only)."""
+    from connectors.git_utils import git_ancestor_problem
+
     if "token_cache_path" not in auth:
         return None
     if not _posix_file_permissions():
@@ -447,9 +449,9 @@ def _token_cache_path(auth: dict[str, Any]) -> Path | None:
     parent = path.parent
     if path.name in ("", ".", ".."):
         raise _cache_refused("it must name a file")
-    for ancestor in (parent, *parent.parents):
-        if os.path.lexists(ancestor / ".git"):
-            raise _cache_refused("it is inside a git repository")
+    git_problem = git_ancestor_problem(path)
+    if git_problem:
+        raise _cache_refused(git_problem)
     if os.path.lexists(parent):
         problem = _private_dir_problem(parent)
         if problem:

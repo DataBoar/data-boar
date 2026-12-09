@@ -354,11 +354,9 @@ def _on_windows() -> bool:
 
 
 def _git_ancestor_problem(path: Path) -> str | None:
-    parent = path.parent
-    for ancestor in (parent, *parent.parents):
-        if os.path.lexists(ancestor / ".git"):
-            return "it is inside a git repository"
-    return None
+    from connectors.git_utils import git_ancestor_problem as _git_ancestor
+
+    return _git_ancestor(path)
 
 
 def _private_dir_problem(path: Path) -> str | None:
