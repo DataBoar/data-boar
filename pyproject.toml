@@ -72,6 +72,7 @@ dependencies = [
     "kiwisolver>=1.4.9",
     "markupsafe>=3.0.3",
     "matplotlib>=3.10.8",
+    "msoffcrypto-tool>=6.1.0",
     "numpy>=2.4.6",
     "odfpy>=1.4.1",
     "openpyxl>=3.1.5",
