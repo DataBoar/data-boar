@@ -95,14 +95,9 @@ def _run_scan_stdin() -> None:
         sys.exit(1)
 
     findings = scan_text_for_pii(text)
-    if findings:
-        result = {
-            "findings": [
-                {"category": k, "count": v} for k, v in sorted(findings.items())
-            ]
-        }
-    else:
-        result = {}
+    result = {
+        "findings": [{"category": k, "count": v} for k, v in sorted(findings.items())]
+    }
 
     print(json.dumps(result, sort_keys=True, ensure_ascii=False))
 

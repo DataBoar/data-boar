@@ -944,6 +944,13 @@ scan:
   target_latency_ms: 200
 ```
 
+**Config (em `api:`):**
+
+```yaml
+api:
+  scan_text: false   # opt-in: habilita POST /scan-text (varredura pre-LLM)
+```
+
 **Interações:**
 
 - **Teto de licença (#551):** `guard.worker_cap()` ainda limita `scan.max_workers` antes do scan; ARL não ultrapassa esse teto.

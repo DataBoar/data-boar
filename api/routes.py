@@ -656,6 +656,7 @@ report:
   output_dir: .
 api:
   port: 8088
+  scan_text: false
 locale:
   default_locale: en
   supported_locales: [en, pt-BR]
@@ -1705,8 +1706,16 @@ async def scan_pdf():
 async def scan_text(request: Request, body: ScanTextBody):
     """Pre-LLM text scan: returns finding classes and counts only (never matched values).
     Opt-in, default off; requires authentication (same as /scan).
-    Max input size: 10MB. Returns empty object if no PII detected.
+    Max input size: 10MB. Returns {"findings": []} if no PII detected.
     """
+    cfg = _get_config()
+    api_cfg = cfg.get("api") or {}
+    if not api_cfg.get("scan_text"):
+        raise HTTPException(
+            status_code=404,
+            detail="Pre-LLM scan endpoint not enabled. Set api.scan_text: true in config.",
+        )
+
     _reject_non_json_or_cross_site_scan(request)
     _raise_if_license_blocks_scan()
 
@@ -1724,15 +1733,9 @@ async def scan_text(request: Request, body: ScanTextBody):
     from core.log_self_scan import scan_text_for_pii
 
     categories = scan_text_for_pii(body.text)
-    if categories:
-        result = {
-            "findings": [
-                {"category": k, "count": v} for k, v in sorted(categories.items())
-            ]
-        }
-    else:
-        result = {}
-
+    result = {
+        "findings": [{"category": k, "count": v} for k, v in sorted(categories.items())]
+    }
     return result
 
 

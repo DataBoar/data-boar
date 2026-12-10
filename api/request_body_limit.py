@@ -6,8 +6,8 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 # JSON/config and scan-start bodies: bound memory before the framework parses them.
-MAX_REQUEST_BODY_BYTES = 1_000_000
-REQUEST_BODY_TOO_LARGE_DETAIL = "Request body too large. Maximum size is 1 MB."
+MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024
+REQUEST_BODY_TOO_LARGE_DETAIL = "Request body too large. Maximum size is 10 MB."
 
 _SCOPE = dict[str, Any]
 _Receive = Callable[[], Awaitable[dict[str, Any]]]

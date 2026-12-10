@@ -1613,6 +1613,8 @@ report:
 api:
   port: 8088
   workers: 1       # uvicorn workers; 1 = minimal, 2+ for concurrent API traffic
+  # Optional: enable pre-LLM text scan endpoint (POST /scan-text). Default off.
+  # scan_text: true
   # Optional HTTPS PEM paths (same as --https-cert-file / --https-key-file)
   # https_cert_file: "/etc/data-boar/certs/fullchain.pem"
   # https_key_file: "/etc/data-boar/certs/privkey.pem"
