@@ -139,8 +139,18 @@ Parceiro enterprise (WeAI, plataforma tipo Cortex: Postgres + pgvector, S3 compa
 | T19.6 | S2: notificação Slack (contagens e identificadores, nunca PII) | #2487 | depois | backend |
 | T19.7 | S3: incidente Jira e ServiceNow, dedupe por id estável | #2487 | depois | backend |
 | T19.8 | V3: spike de inversão de embedding, só medido, sem promessa de produto | #2488 | depois | backend |
+| T19.9 | O2489: opt-in `allow_insecure_http` + `allow_private_networks` para endpoint S3-compatible privado em HTTP (lab) | #2489 | não | backend |
 
-Ordem: T19.5 → desenhos (S1, V1, V2) → testes do QA → T19.1 → T19.2 → T19.3 → T19.4; depois T19.6, T19.7, T19.8. Perguntas ao cliente: P18 e P19 (seção 8).
+Ordem: T19.5 → desenhos (S1, V1, V2) → testes do QA → T19.1 → T19.2 → T19.3 → T19.4; depois T19.6, T19.7, T19.8; T19.9 com a mesma PR épica. Perguntas ao cliente: P18 e P19 (seção 8).
+
+| ID | Tarefa | Issue / fase | Demo | Área |
+| --- | --- | --- | --- | --- |
+| T8.M1 | App-only SharePoint / OneDrive (`auth.mode: app_only`) | #2262 (fase 1c) | não (só Graph simulado) | backend |
+| T8.M2 | Varredura incremental Graph delta | fase 1b | não | backend |
+| T8.M3 | Correio Exchange Online (`exchange_online`) | fase 2 | não | backend |
+| T8.M4 | Guia de permissão e consentimento (EN + pt-BR) | #2266 (fase 3) | não | gestão |
+
+Estado T8.M1–T8.M4: **pendente** de validação em tenant real; implementação na PR épica `epica/2487-2488-saida-e-sonda` (T8.M1 já em `main` via PR #2453, **não testado** em tenant de trabalho).
 
 ## 2. Épico em andamento: leitor Microsoft 365 via Graph (#2206, milestone v1.8.2)
 

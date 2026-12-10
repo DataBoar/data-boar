@@ -30,15 +30,15 @@ Use these tags in headings to keep priorities explicit and machine-countable:
 
 Do not edit this block manually; refresh with `python scripts/plans-stats.py --write`.
 
-- **Status rows counted:** 326  (Done: 193 | Incomplete: 133)
-- **Incomplete breakdown:** Pending `⬜`=109, Tracked `🔄` / `Tracked (partially done)`=24, Under consideration=0, Backlog-marked rows=0
+- **Status rows counted:** 329  (Done: 194 | Incomplete: 135)
+- **Incomplete breakdown:** Pending `⬜`=107, Tracked `🔄` / `Tracked (partially done)`=28, Under consideration=0, Backlog-marked rows=0
 
 | Horizon | Total rows | Done | Incomplete |
 | ------- | ----------: | ----: | ----------: |
 | `H0` | 65 | 41 | 24 |
-| `H1` | 85 | 55 | 30 |
+| `H1` | 87 | 56 | 31 |
 | `H2` | 4 | 4 | 0 |
-| `H3` | 155 | 79 | 76 |
+| `H3` | 156 | 79 | 77 |
 | `H4` | 0 | 0 | 0 |
 | `H5` | 0 | 0 | 0 |
 | `UNSPECIFIED` | 17 | 14 | 3 |
@@ -529,8 +529,10 @@ No capacity or timing claim is made without a measurement.
 | 1 | PLAN written (design, least privilege, fail-closed tier entry) | ✅ Done |
 | 2 | Phase 0 ([#2260](https://github.com/DataBoar/data-boar/issues/2260)): real proof against a personal OneDrive, delegated device-code mode (rclone/WebDAV discarded) | ✅ Done 2026-11-18 via connector on presentation demo; evidence [m365_graph_onedrive_delegated_2260_2026-11-18.md](../ops/evidence/m365_graph_onedrive_delegated_2260_2026-11-18.md) |
 | 3 | Phase 1 ([#2261](https://github.com/DataBoar/data-boar/issues/2261)): `sharepoint_online` reader, delegated mode, simulated-Graph tests | ✅ Done: PR [#2265](https://github.com/DataBoar/data-boar/pull/2265) + [#2271](https://github.com/DataBoar/data-boar/pull/2271); personal OneDrive proof #2260 2026-11-18 |
-| 3b | Phase 1c ([#2262](https://github.com/DataBoar/data-boar/issues/2262)): app-only (client credentials) for a work tenant | ⬜ Blocked: no work-tenant available; roadmap, no proof |
-| 4 | Phase 2: Exchange Online mail; permission and consent guide (en_US + pt_BR) | ⬜ Pending |
+| 3b | Phase 1c ([#2262](https://github.com/DataBoar/data-boar/issues/2262)): app-only (client credentials) for a work tenant | ✅ Merged via PR [#2453](https://github.com/DataBoar/data-boar/pull/2453); **not-tested** on real work tenant (simulated Graph only) |
+| 3c | Phase 1b: Graph delta incremental scan | 🔄 Tracked on epic `epica/2487-2488-saida-e-sonda`; simulated Graph only; **not-tested** |
+| 4a | Phase 2: Exchange Online mail (`exchange_online`) | 🔄 Tracked on same epic; simulated Graph only; **not-tested** |
+| 4b | Phase 3: permission and consent guide (en_US + pt_BR, [#2266](https://github.com/DataBoar/data-boar/issues/2266)) | 🔄 Tracked on same epic; **not-tested** on real tenants |
 
 ### Windows endpoint agent and SMB desktop recipe – [PLAN_ENDPOINT_AGENT.md](PLAN_ENDPOINT_AGENT.md)
 
@@ -1255,6 +1257,7 @@ Historical mentions (ADRs, some completed plans) may still cite the **original**
 | V1 | Provenance flag "derived from PII" on vector columns (#2488) | 🔄 Tracked |
 | V2 | Canary nearest-neighbour probe with stub embedding and synthetic pgvector fixture (#2488) | ⬜ Pending |
 | S2, S3, V3 | Slack, Jira/ServiceNow, inversion spike | ⬜ Pending |
+| O1 | `s3_compatible` opt-in `allow_insecure_http` for private lab endpoints ([#2489](https://github.com/DataBoar/data-boar/issues/2489)) | 🔄 Tracked on epic `epica/2487-2488-saida-e-sonda` |
 
 ---
 
