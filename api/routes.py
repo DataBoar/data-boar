@@ -59,7 +59,7 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from starlette.datastructures import UploadFile
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -585,6 +585,17 @@ class ScanStartBody(BaseModel):
     scheduled: bool | None = (
         None  # when True, treat as a scheduled/cron-triggered scan (Pro+ ``scheduled_scans``)
     )
+
+
+class ScanTextBody(BaseModel):
+    """Body for POST /scan-text: text to scan for PII classes only (pre-LLM)."""
+
+    text: str
+
+    model_config = ConfigDict(json_schema_extra={"max_length": 10 * 1024 * 1024})
+
+
+MAX_TEXT_SIZE = 10 * 1024 * 1024
 
 
 # Load config and create engine at import time (or on startup event)
@@ -1415,6 +1426,8 @@ def _is_api_or_asset_path(path: str) -> bool:
         return True
     if path.startswith("/findings/"):
         return True
+    if path in ("/scan-text", "/scan_pdf"):
+        return True
     if path.startswith("/openapi") or path in ("/docs", "/redoc"):
         return True
     return False
@@ -1686,6 +1699,41 @@ async def scan_pdf():
         status_code=202,
         content={"status": "accepted", "feature": "report_pdf"},
     )
+
+
+@app.post("/scan-text", responses=_RATE_LIMIT_429)
+async def scan_text(request: Request, body: ScanTextBody):
+    """Pre-LLM text scan: returns finding classes and counts only (never matched values).
+    Opt-in, default off; requires authentication (same as /scan).
+    Max input size: 10MB. Returns empty object if no PII detected.
+    """
+    _reject_non_json_or_cross_site_scan(request)
+    _raise_if_license_blocks_scan()
+
+    # Validate size
+    if len(body.text) > MAX_TEXT_SIZE:
+        raise HTTPException(
+            status_code=413,
+            detail={
+                "error": "payload_too_large",
+                "message": "Input text exceeds 10MB limit",
+                "max_size": MAX_TEXT_SIZE,
+            },
+        )
+
+    from core.log_self_scan import scan_text_for_pii
+
+    categories = scan_text_for_pii(body.text)
+    if categories:
+        result = {
+            "findings": [
+                {"category": k, "count": v} for k, v in sorted(categories.items())
+            ]
+        }
+    else:
+        result = {}
+
+    return result
 
 
 @app.get("/status")

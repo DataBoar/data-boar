@@ -79,6 +79,34 @@ def _exit_license_blocked(e: LicenseBlockedError) -> NoReturn:
     sys.exit(2)
 
 
+def _run_scan_stdin() -> None:
+    """Scan text from stdin and emit JSON with finding classes (never values)."""
+    import json
+
+    from core.log_self_scan import scan_text_for_pii
+
+    # Read stdin with size limit (10MB)
+    text = sys.stdin.read(10 * 1024 * 1024 + 1)
+    if len(text) > 10 * 1024 * 1024:
+        print(
+            "ERROR: Input exceeds 10MB limit",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    findings = scan_text_for_pii(text)
+    if findings:
+        result = {
+            "findings": [
+                {"category": k, "count": v} for k, v in sorted(findings.items())
+            ]
+        }
+    else:
+        result = {}
+
+    print(json.dumps(result, sort_keys=True, ensure_ascii=False))
+
+
 def _emit_runtime_trust_info(
     snapshot: dict[str, Any], *, to_stdout: bool = True, to_stderr: bool = True
 ) -> None:
@@ -1286,6 +1314,16 @@ def main() -> None:
         help="Disable live scan progress lines for this run.",
     )
     parser.add_argument(
+        "--scan-stdin",
+        action="store_true",
+        dest="scan_stdin",
+        help=(
+            "Opt-in pre-LLM text scan: read text from stdin and emit JSON with "
+            "finding classes and counts only (never matched values). "
+            "Max input size: 10MB. Exit 0 with empty JSON object if no PII detected."
+        ),
+    )
+    parser.add_argument(
         "--hub-report",
         metavar="OUTPUT.xlsx",
         dest="hub_report",
@@ -1323,6 +1361,10 @@ def main() -> None:
     if args.version:
         _run_startup_integrity_check({"sqlite_path": "audit_results.db"})
         print(_cli_public_version_line())
+        sys.exit(0)
+
+    if args.scan_stdin:
+        _run_scan_stdin()
         sys.exit(0)
 
     if args.check_extras:

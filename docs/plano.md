@@ -78,8 +78,8 @@ Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de s
 | T1.12 | Acabamento do teste live de postura (N1 a N3 da revisão da #2448) | #2450 | Em revisão (PR #2453) | backend |
 | T1.13 | Teste live de postura PostgreSQL só no bump de versão, pelo Maestro; fora do CI e do check-all (ordem do operador, 2026-12-02) | #2451 | Em revisão (PR #2453) | backend |
 | T1.10 | Higiene do teste live de postura PostgreSQL (achados da cyber na #2436); entra antes das demais trilhas T | #2439 | Mesclada na PR #2448 | backend |
-| T16.1 | SDK: mover os pins L1 e L3 e validar a saída real do produtor | #2458 | Não iniciada | backend |
-| T16.2 | SDK: UUID próprio como `session_id` na projeção do plano de metadados | #2456 | Não iniciada | backend |
+| T16.1 | SDK: mover os pins L1 e L3 e validar a saída real do produtor | #2458 | Pronta para PR (branch) | backend |
+| T16.2 | SDK: UUID próprio como `session_id` na projeção do plano de metadados | #2456 | Pronta para PR (branch) | backend |
 | T17.1 | **P0** Varredura: DOCX, PPTX, XLSX e ODF com senha não são lidos com `file_scan.file_passwords` | #2459 | Não iniciada | backend |
 | T18.1 | **P0** Licenciamento: reservar marca e copyright do nome, logos e mascote; alinhar NOTICE, FAQ e MASCOT | #2457 | Não iniciada | gestão (project-manager) |
 | 5.10 | Skills agnósticas no repo (`.agents/skills`) e skill `operar-data-boar` (renomear a issue para `[5.10]`) | #2455 | Não iniciada | gestão (arquiteto-senior) |
@@ -140,6 +140,7 @@ Parceiro enterprise (WeAI, plataforma tipo Cortex: Postgres + pgvector, S3 compa
 | T19.7 | S3: incidente Jira e ServiceNow, dedupe por id estável | #2487 | depois | backend |
 | T19.8 | V3: spike de inversão de embedding, só medido, sem promessa de produto | #2488 | depois | backend |
 | T19.9 | O2489: opt-in `allow_insecure_http` + `allow_private_networks` para endpoint S3-compatible privado em HTTP (lab) | #2489 | não | backend |
+| T19.10 | pre-LLM text/stream scan via stdin e API (`--scan-stdin`, `POST /scan-text`), so classes de achado, sem valores | #2490 | sim | backend |
 
 Ordem: T19.5 → desenhos (S1, V1, V2) → testes do QA → T19.1 → T19.2 → T19.3 → T19.4; depois T19.6, T19.7, T19.8; T19.9 com a mesma PR épica. Perguntas ao cliente: P18 e P19 (seção 8).
 
