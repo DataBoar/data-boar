@@ -31,6 +31,8 @@ _MAX_DEDUPE_SESSIONS = 10_000
 
 # Same idea for the findings push (#838): one successful SIEM POST per session.
 _FINDINGS_PUSH_OK_SESSIONS: set[str] = set()
+# ITSM sync (#2487): skip repeat post-scan sync when the prior round fully succeeded.
+_ITSM_OK_SESSIONS: set[str] = set()
 
 
 class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
@@ -440,6 +442,14 @@ def _maybe_sync_itsm(
 
     if itsm_settings(config) is None:
         return
+    if bool(n.get("dedupe_scan_complete_per_session", True)):
+        with _SCAN_COMPLETE_OK_LOCK:
+            if session_id in _ITSM_OK_SESSIONS:
+                _LOGGER.info(
+                    "ITSM sync skipped (dedupe): session=%s",
+                    session_id,
+                )
+                return
     result = process_itsm_for_session(config, db_manager, session_id)
     _maybe_record_notification_audit(
         db_manager,
@@ -451,6 +461,11 @@ def _maybe_sync_itsm(
         success=result.ok,
         err=None if result.ok else result.detail,
     )
+    if result.ok:
+        with _SCAN_COMPLETE_OK_LOCK:
+            if len(_ITSM_OK_SESSIONS) >= _MAX_DEDUPE_SESSIONS:
+                _ITSM_OK_SESSIONS.clear()
+            _ITSM_OK_SESSIONS.add(session_id)
 
 
 def notify_scan_complete_sync(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -40,7 +41,8 @@ class SlackRecordingServer:
                 self.end_headers()
                 self.wfile.write(b"ok")
 
-            def log_message(self, *_args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                del format, args
                 return
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -65,7 +67,7 @@ class SlackRecordingServer:
 
 
 @pytest.fixture(autouse=True)
-def _env_and_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+def _env_and_guard(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     reset_license_guard_for_tests()
     monkeypatch.delenv(WEBHOOK_ENV, raising=False)
     yield

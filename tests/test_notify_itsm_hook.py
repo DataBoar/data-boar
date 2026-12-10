@@ -76,3 +76,24 @@ def test_notify_scan_complete_calls_itsm_only_when_enabled(
 
     blob = str(mock_proc.call_args) + caplog.text
     assert fake_cpf_marker not in blob
+
+
+def test_itsm_hook_dedupes_successful_sync_per_session(
+    monkeypatch: pytest.MonkeyPatch, cfg_itsm_on: dict
+):
+    mock_proc = MagicMock(
+        return_value=ItsmResult("sent", "jira", "created=1", created=1)
+    )
+    monkeypatch.setattr(
+        "core.itsm_outbound.process_itsm_for_session",
+        mock_proc,
+    )
+    monkeypatch.setattr(
+        notify,
+        "should_send_scan_complete_notification",
+        lambda _cfg, _summary: False,
+    )
+    db = _FakeDB()
+    notify.notify_scan_complete_sync(cfg_itsm_on, db, "govsess-dedupe-1")
+    notify.notify_scan_complete_sync(cfg_itsm_on, db, "govsess-dedupe-1")
+    assert mock_proc.call_count == 1

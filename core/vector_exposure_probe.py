@@ -29,6 +29,10 @@ _CANARY_PROBES = (
 )
 
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+    re.IGNORECASE,
+)
 _PII_LEVELS = frozenset({"HIGH", "MEDIUM"})
 
 
@@ -67,7 +71,7 @@ def collect_pii_text_column_keys(
         if not table or not column:
             continue
         keys.add((schema, table, column))
-        if schema:
+        if not schema:
             keys.add(("", table, column))
     return keys
 
@@ -128,10 +132,12 @@ def enrich_rag_tables_for_posture(
             block["vector_probe_v2_status"] = v2.get("status")
             enriched.append(block)
         tables = enriched
+    url = str(settings.get("embedding_url") or "").strip()
     meta = {
         "enabled": True,
         "disclaimer": EVIDENCE_DISCLAIMER,
-        "v2_configured": bool(str(settings.get("embedding_url") or "").strip()),
+        "v2_configured": bool(url),
+        "v2_embedder": "stub" if url.startswith("stub://") else None,
     }
     return tables, meta
 
@@ -223,27 +229,36 @@ def run_v2_canary_probe(
 
     try:
         canary_vecs = client.embed(list(_CANARY_PROBES))
-        rows = _fetch_vector_sample(connection, schema, table, vector_col, max_rows)
+        timeout_ms = max(1, int(budget_s * 1000))
+        rows = _fetch_vector_sample(
+            connection,
+            schema,
+            table,
+            vector_col,
+            max_rows,
+            statement_timeout_ms=timeout_ms,
+        )
     except Exception as exc:
         return {"status": "unavailable", "error": type(exc).__name__}
 
     best_score = -1.0
     best_ids: list[str] = []
-    for row_id, raw_vec in rows:
+    for sample_index, (row_id, raw_vec) in enumerate(rows, start=1):
         if time.monotonic() > deadline:
             break
         vec = _parse_vector(raw_vec)
         if vec is None:
             continue
+        public_id = _public_row_id(row_id, sample_index=sample_index)
         for cvec in canary_vecs:
             if len(cvec) != len(vec):
                 continue
             score = _cosine_similarity(cvec, vec)
             if score > best_score:
                 best_score = score
-                best_ids = [str(row_id)]
-            elif score == best_score and str(row_id) not in best_ids:
-                best_ids.append(str(row_id))
+                best_ids = [public_id]
+            elif score == best_score and public_id not in best_ids:
+                best_ids.append(public_id)
 
     return {
         "status": "ran",
@@ -261,13 +276,45 @@ def _safe_ident(name: str) -> str:
     return f'"{name}"'
 
 
+def _public_row_id(raw_id: Any, *, sample_index: int) -> str:
+    """Reportable row id: native int or UUID only; else 1-based sample ordinal."""
+    if isinstance(raw_id, bool):
+        return str(sample_index)
+    if isinstance(raw_id, int):
+        return str(raw_id)
+    text_id = str(raw_id).strip()
+    if _UUID_RE.fullmatch(text_id):
+        return text_id
+    return str(sample_index)
+
+
+def _statement_timeout_ms(settings: dict[str, Any]) -> int | None:
+    try:
+        budget_s = float(settings.get("time_budget_seconds", 30))
+    except (TypeError, ValueError):
+        budget_s = 30.0
+    budget_s = max(1.0, min(600.0, budget_s))
+    return max(1, int(budget_s * 1000))
+
+
+def _apply_local_statement_timeout(connection: Any, timeout_ms: int | None) -> None:
+    if not timeout_ms or timeout_ms <= 0:
+        return
+    connection.execute(
+        text("SET LOCAL statement_timeout = :mt").bindparams(mt=int(timeout_ms))
+    )
+
+
 def _fetch_vector_sample(
     connection: Any,
     schema: str,
     table: str,
     vector_column: str,
     limit: int,
+    *,
+    statement_timeout_ms: int | None = None,
 ) -> list[tuple[Any, Any]]:
+    _apply_local_statement_timeout(connection, statement_timeout_ms)
     sql = (
         f"SELECT id, {_safe_ident(vector_column)} "
         f"FROM {_safe_ident(schema)}.{_safe_ident(table)} "

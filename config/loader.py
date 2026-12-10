@@ -655,6 +655,16 @@ def _normalize_vector_probe(raw: Any) -> dict[str, Any]:
     out["enabled"] = bool(raw.get("enabled", False))
     url = raw.get("embedding_url")
     out["embedding_url"] = url.strip() if isinstance(url, str) else ""
+    if (
+        out["enabled"]
+        and out["embedding_url"]
+        and not out["embedding_url"].startswith("stub://")
+    ):
+        raise ValueError(
+            "vector_probe.embedding_url must use stub:// for the built-in probe "
+            "(HTTPS embedding endpoints are not implemented); "
+            "set embedding_url to stub://<dim> or leave empty for V1-only."
+        )
     try:
         mr = int(raw.get("max_sample_rows", defaults["max_sample_rows"]))
     except (TypeError, ValueError):
@@ -1253,6 +1263,9 @@ _PUSH_TEMPLATE_FINDING_SOURCES = frozenset(
         "sensitivity",
         "norm_tag",
         "is_new",
+        "derived_from_pii",
+        "v2_score",
+        "v2_rows_sampled",
     }
 )
 _PUSH_HEADER_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")

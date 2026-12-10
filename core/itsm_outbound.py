@@ -40,13 +40,15 @@ ITSM_FEATURE = "findings_siem_push"
 RESPONSE_READ_LIMIT = 64 * 1024
 _RETRY_STATUSES = frozenset({408, 425, 429})
 _TOKEN_RE = re.compile(r"^[\x21-\x7e]{1,4096}$")
+_JIRA_ISSUE_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]+-\d+$")
+_SNOW_SYS_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 _DEDUPE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS itsm_ticket_links (
     fingerprint TEXT NOT NULL,
-    provider TEXT NOT NULL,
+    scope_key TEXT NOT NULL,
     ticket_ref TEXT NOT NULL,
     updated_at REAL NOT NULL,
-    PRIMARY KEY (fingerprint, provider)
+    PRIMARY KEY (fingerprint, scope_key)
 );
 """
 
@@ -150,38 +152,66 @@ class ItsmDedupeStore:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(path)
         try:
+            row = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='itsm_ticket_links'"
+            ).fetchone()
+            ddl = (row[0] or "") if row else ""
+            if ddl and "scope_key" not in ddl:
+                conn.execute("DROP TABLE itsm_ticket_links")
             conn.executescript(_DEDUPE_SCHEMA)
             conn.commit()
         finally:
             conn.close()
 
-    def get(self, fingerprint: str, provider: str) -> str | None:
+    def get(self, fingerprint: str, scope_key: str) -> str | None:
         conn = sqlite3.connect(self._path)
         try:
             row = conn.execute(
                 "SELECT ticket_ref FROM itsm_ticket_links "
-                "WHERE fingerprint = ? AND provider = ?",
-                (fingerprint, provider),
+                "WHERE fingerprint = ? AND scope_key = ?",
+                (fingerprint, scope_key),
             ).fetchone()
         finally:
             conn.close()
         return str(row[0]) if row else None
 
-    def put(self, fingerprint: str, provider: str, ticket_ref: str) -> None:
+    def put(self, fingerprint: str, scope_key: str, ticket_ref: str) -> None:
         now = time.time()
         conn = sqlite3.connect(self._path)
         try:
             conn.execute(
                 "INSERT INTO itsm_ticket_links "
-                "(fingerprint, provider, ticket_ref, updated_at) "
+                "(fingerprint, scope_key, ticket_ref, updated_at) "
                 "VALUES (?, ?, ?, ?) "
-                "ON CONFLICT(fingerprint, provider) DO UPDATE SET "
+                "ON CONFLICT(fingerprint, scope_key) DO UPDATE SET "
                 "ticket_ref = excluded.ticket_ref, updated_at = excluded.updated_at",
-                (fingerprint, provider, ticket_ref, now),
+                (fingerprint, scope_key, ticket_ref, now),
             )
             conn.commit()
         finally:
             conn.close()
+
+    def delete(self, fingerprint: str, scope_key: str) -> None:
+        conn = sqlite3.connect(self._path)
+        try:
+            conn.execute(
+                "DELETE FROM itsm_ticket_links WHERE fingerprint = ? AND scope_key = ?",
+                (fingerprint, scope_key),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def _dedupe_scope(settings: dict[str, Any]) -> str:
+    parsed = urlparse(settings["base_url"])
+    host = (parsed.hostname or "").lower()
+    port = parsed.port
+    netloc = f"{host}:{port}" if port else host
+    provider = settings["provider"]
+    if provider == "jira":
+        return f"jira|{netloc}|{settings['project_key']}"
+    return f"servicenow|{netloc}"
 
 
 def _dedupe_path(config: dict[str, Any], settings: dict[str, Any]) -> str:
@@ -229,7 +259,8 @@ class _PinnedHTTPConnection(http.client.HTTPConnection):
         self._pin_ips = ips
 
     def connect(self) -> None:
-        self.sock = _connect_pinned(self._pin_ips, self.port, self.timeout)
+        sock_timeout = float(self.timeout) if self.timeout is not None else 30.0
+        self.sock = _connect_pinned(self._pin_ips, self.port, sock_timeout)
 
 
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
@@ -246,12 +277,23 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
         self._tls_context = context
 
     def connect(self) -> None:
-        raw = _connect_pinned(self._pin_ips, self.port, self.timeout)
+        sock_timeout = float(self.timeout) if self.timeout is not None else 30.0
+        raw = _connect_pinned(self._pin_ips, self.port, sock_timeout)
         try:
             self.sock = self._tls_context.wrap_socket(raw, server_hostname=self.host)
         except Exception:
             raw.close()
             raise
+
+
+def _parse_json_object(raw: bytes, *, context: str) -> dict[str, Any]:
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ItsmOutboundError(f"invalid response ({context})") from exc
+    if not isinstance(doc, dict):
+        raise ItsmOutboundError(f"invalid response ({context})")
+    return doc
 
 
 def _tls_context() -> ssl.SSLContext:
@@ -373,8 +415,62 @@ def _base_headers(settings: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def _fingerprint_label(fp: str) -> str:
+    return f"data-boar-{fp}"
+
+
+def _itsm_error_is_http_status(exc: ItsmOutboundError, status: int) -> bool:
+    if not exc.args:
+        return False
+    return str(exc.args[0]) == f"HTTP {status}"
+
+
+def _jira_jql_for_fingerprint(settings: dict[str, Any], fp: str) -> str:
+    label = _fingerprint_label(fp)
+    project = settings["project_key"]
+    return f'project = {project} AND labels = "{label}"'
+
+
 def _api_path(base_url: str, suffix: str) -> str:
-    return suffix if suffix.startswith("/") else f"/{suffix}"
+    """Join configured ``base_url`` path prefix with a REST suffix (Jira DC / SNOW)."""
+    parsed = urlparse(base_url)
+    prefix = (parsed.path or "").rstrip("/")
+    tail = suffix if suffix.startswith("/") else f"/{suffix}"
+    return f"{prefix}{tail}" if prefix else tail
+
+
+def _jira_find_by_fingerprint(
+    settings: dict[str, Any],
+    pinned: list[str],
+    fp: str,
+    sleep: Callable[[float], None],
+) -> str | None:
+    jql = _jira_jql_for_fingerprint(settings, fp)
+    body = json.dumps(
+        {"jql": jql, "maxResults": 1, "fields": ["key"]}, separators=(",", ":")
+    ).encode("utf-8")
+    base_url = settings["base_url"]
+    raw = _call_with_retry(
+        settings,
+        base_url,
+        pinned,
+        method="POST",
+        path=_api_path(base_url, "/rest/api/3/search"),
+        body=body,
+        headers=_base_headers(settings),
+        sleep=sleep,
+    )
+    doc = _parse_json_object(raw, context="jira search")
+    issues = doc.get("issues")
+    if not isinstance(issues, list) or not issues:
+        return None
+    first = issues[0]
+    if not isinstance(first, dict):
+        return None
+    key = first.get("key")
+    if key and _JIRA_ISSUE_KEY_RE.fullmatch(str(key)):
+        return str(key)
+    return None
 
 
 def _jira_create(
@@ -386,6 +482,7 @@ def _jira_create(
     rec: FindingRecord,
     sleep: Callable[[float], None],
 ) -> str:
+    fp = rec.fingerprint()
     body_obj = {
         "fields": {
             "project": {"key": settings["project_key"]},
@@ -393,6 +490,7 @@ def _jira_create(
             "summary": summary,
             "description": _adf_text(description),
             "priority": {"name": _jira_priority(rec)},
+            "labels": [_fingerprint_label(fp)],
         }
     }
     body = json.dumps(body_obj, separators=(",", ":")).encode("utf-8")
@@ -407,11 +505,14 @@ def _jira_create(
         headers=_base_headers(settings),
         sleep=sleep,
     )
-    doc = json.loads(raw.decode("utf-8"))
+    doc = _parse_json_object(raw, context="jira create")
     key = doc.get("key") or doc.get("id")
     if not key:
         raise ItsmOutboundError("jira response missing issue key")
-    return str(key)
+    key_s = str(key)
+    if not _JIRA_ISSUE_KEY_RE.fullmatch(key_s):
+        raise ItsmOutboundError("jira response issue key failed validation")
+    return key_s
 
 
 def _jira_comment(
@@ -422,6 +523,8 @@ def _jira_comment(
     description: str,
     sleep: Callable[[float], None],
 ) -> None:
+    if not _JIRA_ISSUE_KEY_RE.fullmatch(issue_key):
+        raise ItsmOutboundError("jira issue key failed validation")
     body = json.dumps({"body": _adf_text(description)}, separators=(",", ":")).encode(
         "utf-8"
     )
@@ -467,14 +570,19 @@ def _snow_create(
         headers=_base_headers(settings),
         sleep=sleep,
     )
-    doc = json.loads(raw.decode("utf-8"))
-    result = doc.get("result") if isinstance(doc, dict) else None
+    doc = _parse_json_object(raw, context="servicenow create")
+    result = doc.get("result")
     ref = None
     if isinstance(result, dict):
         ref = result.get("sys_id") or result.get("number")
     if not ref:
         raise ItsmOutboundError("servicenow response missing incident reference")
-    return str(ref)
+    ref_s = str(ref)
+    if _SNOW_SYS_ID_RE.fullmatch(ref_s):
+        return ref_s
+    if ref_s.startswith("INC") or ref_s.isdigit():
+        return ref_s
+    raise ItsmOutboundError("servicenow response incident reference failed validation")
 
 
 def _snow_comment(
@@ -485,6 +593,8 @@ def _snow_comment(
     description: str,
     sleep: Callable[[float], None],
 ) -> None:
+    if not _SNOW_SYS_ID_RE.fullmatch(sys_id):
+        raise ItsmOutboundError("servicenow sys_id failed validation")
     body = json.dumps({"work_notes": description[:4000]}, separators=(",", ":")).encode(
         "utf-8"
     )
@@ -539,6 +649,7 @@ def process_itsm_for_session(
         base_url, pinned = _resolved_transport(settings)
         dest = redacted_destination(base_url)
         store = ItsmDedupeStore(_dedupe_path(config, settings))
+        dedupe_scope = _dedupe_scope(settings)
         selected, _scope = _selected_findings(
             db_manager, session_id, settings["findings_scope"]
         )
@@ -546,8 +657,14 @@ def process_itsm_for_session(
         for rec in selected[:cap]:
             fp = rec.fingerprint()
             summary, description = build_finding_summary(rec, session_id=session_id)
-            existing = store.get(fp, channel)
-            if existing:
+            ticket_ref = store.get(fp, dedupe_scope)
+            if not ticket_ref and channel == "jira":
+                ticket_ref = _jira_find_by_fingerprint(
+                    settings, pinned, fp, sleep=sleep
+                )
+                if ticket_ref:
+                    store.put(fp, dedupe_scope, ticket_ref)
+            if ticket_ref:
                 if settings["on_duplicate"] == "skip":
                     skipped += 1
                     continue
@@ -556,7 +673,7 @@ def process_itsm_for_session(
                         _jira_comment(
                             settings,
                             pinned,
-                            issue_key=existing,
+                            issue_key=ticket_ref,
                             description=description,
                             sleep=sleep,
                         )
@@ -564,49 +681,59 @@ def process_itsm_for_session(
                         _snow_comment(
                             settings,
                             pinned,
-                            sys_id=existing,
+                            sys_id=ticket_ref,
                             description=description,
                             sleep=sleep,
                         )
                     commented += 1
+                    continue
+                except ItsmOutboundError as exc:
+                    if _itsm_error_is_http_status(exc, 404):
+                        store.delete(fp, dedupe_scope)
+                        ticket_ref = None
+                    else:
+                        failed += 1
+                        _LOGGER.warning(
+                            "ITSM comment failed: session=%s dest=%s reason=%s",
+                            session_id,
+                            dest,
+                            exc.args[0] if exc.args else "comment failed",
+                        )
+                        continue
+            if not ticket_ref:
+                try:
+                    if channel == "jira":
+                        ticket_ref = _jira_find_by_fingerprint(
+                            settings, pinned, fp, sleep=sleep
+                        )
+                        if not ticket_ref:
+                            ticket_ref = _jira_create(
+                                settings,
+                                pinned,
+                                summary=summary,
+                                description=description,
+                                rec=rec,
+                                sleep=sleep,
+                            )
+                    else:
+                        ticket_ref = _snow_create(
+                            settings,
+                            pinned,
+                            summary=summary,
+                            description=description,
+                            rec=rec,
+                            sleep=sleep,
+                        )
+                    store.put(fp, dedupe_scope, ticket_ref)
+                    created += 1
                 except ItsmOutboundError as exc:
                     failed += 1
                     _LOGGER.warning(
-                        "ITSM comment failed: session=%s dest=%s reason=%s",
+                        "ITSM create failed: session=%s dest=%s reason=%s",
                         session_id,
                         dest,
-                        exc.args[0] if exc.args else "comment failed",
+                        exc.args[0] if exc.args else "create failed",
                     )
-                continue
-            try:
-                if channel == "jira":
-                    ticket = _jira_create(
-                        settings,
-                        pinned,
-                        summary=summary,
-                        description=description,
-                        rec=rec,
-                        sleep=sleep,
-                    )
-                else:
-                    ticket = _snow_create(
-                        settings,
-                        pinned,
-                        summary=summary,
-                        description=description,
-                        rec=rec,
-                        sleep=sleep,
-                    )
-                store.put(fp, channel, ticket)
-                created += 1
-            except ItsmOutboundError as exc:
-                failed += 1
-                _LOGGER.warning(
-                    "ITSM create failed: session=%s dest=%s reason=%s",
-                    session_id,
-                    dest,
-                    exc.args[0] if exc.args else "create failed",
-                )
     except ItsmOutboundError as exc:
         detail = exc.args[0] if exc.args else "itsm sync failed"
         _LOGGER.warning(
@@ -643,8 +770,9 @@ def process_itsm_for_session(
         channel,
         detail,
     )
+    status = "sent" if failed == 0 else "partial"
     return ItsmResult(
-        "sent",
+        status,
         channel,
         detail,
         created=created,

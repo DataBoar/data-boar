@@ -233,7 +233,54 @@ def _consumer_session_field(
     raise FindingsPushError("payload_template session field is not allowlisted")
 
 
-def _consumer_finding_field(name: str, rec: FindingRecord, delta: SessionDelta) -> Any:
+def _rag_probe_rows_by_text_column(
+    db_manager: Any, session_id: str
+) -> dict[tuple[str, str, str], dict[str, Any]]:
+    """Map ``(schema, table, text_column)`` to enriched RAG rows in posture inventory."""
+    rows: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for inv in db_manager.get_data_source_inventory(session_id):
+        if inv.get("product") != "postgresql_posture":
+            continue
+        raw = inv.get("raw_details") or ""
+        if not raw:
+            continue
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        rag = (payload.get("postgres_posture") or {}).get("rag") or {}
+        for tbl in rag.get("tables") or []:
+            if not isinstance(tbl, dict):
+                continue
+            schema = str(tbl.get("schema") or "public")
+            table = str(tbl.get("table") or "")
+            text_col = str(tbl.get("text_column") or "")
+            if table and text_col:
+                rows[(schema, table, text_col)] = tbl
+    return rows
+
+
+def _rag_probe_row_for_finding(
+    rec: FindingRecord,
+    rag_rows: dict[tuple[str, str, str], dict[str, Any]],
+) -> dict[str, Any] | None:
+    if rec.kind != "database":
+        return None
+    schema = rec.schema or "public"
+    table = rec.table or ""
+    column = rec.column or ""
+    if not table or not column:
+        return None
+    return rag_rows.get((schema, table, column))
+
+
+def _consumer_finding_field(
+    name: str,
+    rec: FindingRecord,
+    delta: SessionDelta,
+    *,
+    rag_rows: dict[tuple[str, str, str], dict[str, Any]] | None = None,
+) -> Any:
     if name == "fingerprint":
         return rec.fingerprint()
     if name == "source_type":
@@ -250,6 +297,13 @@ def _consumer_finding_field(name: str, rec: FindingRecord, delta: SessionDelta) 
         return rec.norm_tag
     if name == "is_new":
         return delta.is_new(rec) if delta.available else None
+    probe = _rag_probe_row_for_finding(rec, rag_rows) if rag_rows is not None else None
+    if name == "derived_from_pii":
+        return bool(probe.get("derived_from_pii")) if probe else None
+    if name == "v2_score":
+        return probe.get("v2_score") if probe else None
+    if name == "v2_rows_sampled":
+        return probe.get("v2_rows_sampled") if probe else None
     raise FindingsPushError("payload_template finding field is not allowlisted")
 
 
@@ -263,6 +317,7 @@ def _consumer_template_envelope(
     selected: list[FindingRecord],
     included: int,
     total_in_scope: int,
+    rag_rows: dict[tuple[str, str, str], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     template = settings.get("payload_template") or {}
     body: dict[str, Any] = {}
@@ -278,7 +333,7 @@ def _consumer_template_envelope(
         )
     body["findings"] = [
         {
-            out_key: _consumer_finding_field(src, rec, delta)
+            out_key: _consumer_finding_field(src, rec, delta, rag_rows=rag_rows)
             for out_key, src in template["finding"].items()
         }
         for rec in selected[:included]
@@ -331,6 +386,10 @@ def build_push_body(
     stamp = time.time() if now is None else now
     limit = int(settings["max_payload_bytes"])
 
+    rag_rows: dict[tuple[str, str, str], dict[str, Any]] | None = None
+    if settings.get("payload_template"):
+        rag_rows = _rag_probe_rows_by_text_column(db_manager, sid)
+
     while True:
         template = settings.get("payload_template")
         if template:
@@ -343,6 +402,7 @@ def build_push_body(
                 selected=selected,
                 included=included,
                 total_in_scope=total,
+                rag_rows=rag_rows,
             )
         elif settings["format"] == "sarif":
             doc = build_sarif_document(
