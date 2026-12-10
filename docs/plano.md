@@ -125,6 +125,23 @@ A tabela de trilhas dá a T1 e a T2 o escopo que o épico #2410 e o `PLANS_TODO.
 
 **Decisões do operador em aberto:** tirar do v1.8.1 os itens de pesquisa, comerciais e de processo (#2321 a #2325, #2297 a #2299, #1731, #1732, #1734, #1446, #2140, #2303, #2276); destino de #2376, #2273 e #2183; repin do benchmark (#2186); subpacotes da #2185; alvo do delta do wheelhouse; branches e stashes antigos (backup antes de remover).
 
+## Épica da POC enterprise: integrações de saída e sonda de vetores (T19, ordem do operador, 09/dez/2026)
+
+Parceiro enterprise (WeAI, plataforma tipo Cortex: Postgres + pgvector, S3 compatível). **Uma PR épica** (`Closes #2487` e `Closes #2488`), sem draft, `check-all` 0 no SHA exato, revisão só pré-PR e pós-PR. Executor da implementação: **Cursor composer-2.5**, por ordem do operador de 09/dez (velocidade, como na #2436); justificativa por tarefa na issue. Signal e WhatsApp ficam fora. Demo: Postgres+pgvector sintético (`kb`, `memory`) varrido ponta a ponta, com tabela RAG achada, PII no texto, flag de derivada de PII, sonda V2 com score e push S1 a um endpoint de teste. Opt-in desligado por padrão e nenhum valor de PII em log.
+
+| ID | Tarefa | Issue | Demo | Área |
+| --- | --- | --- | --- | --- |
+| T19.1 | S1: push genérico HTTPS com payload templado, token por variável de ambiente, retry e redação (estende `core/findings_push.py`) | #2487 | sim | backend |
+| T19.2 | V1: flag de proveniência "derivada de PII" na tabela/coluna vector | #2488 | sim | backend |
+| T19.3 | V2: sonda canário por vizinho mais próximo com o mesmo modelo do cliente (stub de embedding no teste) | #2488 | sim | backend |
+| T19.4 | Fixture Postgres+pgvector sintético estilo Cortex e roteiro da demo ponta a ponta | #2487, #2488 | sim | qa |
+| T19.5 | `PLAN_OUTBOUND_INTEGRATIONS_SIEM_ITSM_CHAT.md` e `PLAN_VECTOR_EXPOSURE_PROBE.md` (+ `plans_hub_sync`, `PLANS_TODO`) | #2487, #2488 | sim | gestão |
+| T19.6 | S2: notificação Slack (contagens e identificadores, nunca PII) | #2487 | depois | backend |
+| T19.7 | S3: incidente Jira e ServiceNow, dedupe por id estável | #2487 | depois | backend |
+| T19.8 | V3: spike de inversão de embedding, só medido, sem promessa de produto | #2488 | depois | backend |
+
+Ordem: T19.5 → desenhos (S1, V1, V2) → testes do QA → T19.1 → T19.2 → T19.3 → T19.4; depois T19.6, T19.7, T19.8. Perguntas ao cliente: P18 e P19 (seção 8).
+
 ## 2. Épico em andamento: leitor Microsoft 365 via Graph (#2206, milestone v1.8.2)
 
 | ID | Entrega | Estado |
@@ -219,5 +236,7 @@ Itens P1 abertos [V]:
 | P16 | `object_storage` conta como família `cloud` na origem dos achados? | Não: `object_storage`, `api` e `rest` ficam sem família (DEC-T8.2-2, como implementado). | T8.2 |
 | P17 | Os rótulos de origem (ex.: "Microsoft 365") ficam em inglês no dashboard em português? | Nome do produto em inglês; o resto traduzido. | T8.2 |
 | P11 | Senha escrita no config (#2367, P-1 do desenho): recusar já ou avisar por uma versão antes? | Aviso de depreciação por uma versão, com modo estrito opcional; recusa vira padrão na versão seguinte. | #2367 |
+| P18 | Esquema real do `kb`/`memory` do parceiro: o texto do chunk fica ao lado da coluna vector? | Sim; a demo usa fixture sintética com texto ao lado. | T19.2, T19.3 |
+| P19 | Modelo e dimensão do embedding (classe bge-m3?) e endpoint TEI acessível à sonda V2 | A sonda usa um stub na demo; o modelo real depende do endpoint do parceiro. | T19.3 |
 
 — project-manager
