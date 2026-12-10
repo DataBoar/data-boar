@@ -60,6 +60,7 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, ConfigDict
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -1720,6 +1721,9 @@ async def scan_text(request: Request, body: ScanTextBody):
     _reject_non_json_or_cross_site_scan(request)
     _raise_if_license_blocks_scan()
 
+    # Rate limiting: same pattern as /scan
+    _check_rate_limit(source="scan_text")
+
     # Validate size
     if len(body.text) > MAX_TEXT_SIZE:
         raise HTTPException(
@@ -1733,7 +1737,8 @@ async def scan_text(request: Request, body: ScanTextBody):
 
     from core.log_self_scan import scan_text_for_pii
 
-    categories = scan_text_for_pii(body.text)
+    # Run PII scan in threadpool to avoid blocking the event loop
+    categories = await run_in_threadpool(scan_text_for_pii, body.text)
     result = {
         "findings": [{"category": k, "count": v} for k, v in sorted(categories.items())]
     }
