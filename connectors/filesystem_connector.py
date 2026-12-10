@@ -59,15 +59,19 @@ def _read_password_protected_office(
     except ImportError:
         return None
 
+    fh = path.open("rb")
     try:
-        ofile = OfficeFile(path.open("rb"))
+        ofile = OfficeFile(fh)
     except Exception:
+        fh.close()
         return None
 
     if not ofile.is_encrypted():
+        fh.close()
         return None
 
     if not password:
+        fh.close()
         if on_read_barrier is not None:
             on_read_barrier("encrypted_no_password", str(path))
         return None
@@ -76,12 +80,14 @@ def _read_password_protected_office(
 
     out_bio = BytesIO()
     try:
-        ofile.decrypt(out_bio, verify_integrity=False)
+        ofile.decrypt(out_bio, verify_integrity=True)
     except Exception:
+        fh.close()
         if on_read_barrier is not None:
             on_read_barrier("wrong_password", str(path))
         return None
 
+    fh.close()
     out_bio.seek(0)
 
     # Re-open the decrypted content with the appropriate library
@@ -101,6 +107,11 @@ def _read_password_protected_office(
                     if shape.has_text_frame:
                         for para in shape.text_frame.paragraphs:
                             parts.append(para.text)
+            # Explicitly release resources to avoid unclosed file handles (python-pptx issue)
+            try:
+                prs._element = None
+            except Exception:
+                pass
             return " ".join(parts)
         elif ext in (".xlsx", ".xls", ".xlsm"):
             import pandas as pd
@@ -592,6 +603,11 @@ def _read_text_sample(
                 ]
                 return finalize(" ".join(parts)[:max_chars])
             except Exception:
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        "encrypted_no_password",
+                        f"{path}: ODF password-protected (no password provided)",
+                    )
                 return finalize("")
         if ext == ".ods":
             try:
@@ -604,6 +620,11 @@ def _read_text_sample(
                 ]
                 return finalize(" ".join(parts)[:max_chars])
             except Exception:
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        "encrypted_no_password",
+                        f"{path}: ODF password-protected (no password provided)",
+                    )
                 return finalize("")
         if ext == ".odp":
             try:
@@ -616,6 +637,11 @@ def _read_text_sample(
                 ]
                 return finalize(" ".join(parts)[:max_chars])
             except Exception:
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        "encrypted_no_password",
+                        f"{path}: ODF password-protected (no password provided)",
+                    )
                 return finalize("")
         if ext in (".xlsx", ".xls", ".xlsm"):
             # Try password-protected Office file first
