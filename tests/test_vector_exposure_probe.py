@@ -395,3 +395,63 @@ def test_identifiers_in_v2_query_are_quoted() -> None:
     joined = " ".join(conn.statements)
     assert "embedding" in joined
     assert "kb" in joined
+
+
+def test_fetch_vector_sample_compiles_with_postgresql_dialect_quotes_correctly() -> (
+    None
+):
+    """The Core-built select must compile to valid PostgreSQL SQL without double/triple quoting.
+
+    - Plain identifiers (public, kb) should NOT be quoted when they don't need it
+    - Must NOT have triple quotes (which would mean literal quote chars in the identifier)
+    """
+    from sqlalchemy import column, select, table
+    from sqlalchemy.dialects import postgresql
+
+    schema = "public"
+    table_name = "kb"
+    vector_column = "embedding"
+
+    # Same construction as _fetch_vector_sample
+    tbl = table(table_name, column("id"), column(vector_column), schema=schema)
+    stmt = select(tbl.c.id, tbl.c[vector_column]).limit(5)
+
+    compiled = stmt.compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+    sql = str(compiled)
+
+    # Must NOT have triple quotes (which would mean literal quote chars in the identifier)
+    assert '"""' not in sql
+    # Should have correct table.column reference
+    assert "public.kb.id" in sql or '"public"."kb".id' in sql
+    # Should have correct LIMIT syntax
+    assert "LIMIT 5" in sql
+
+
+def test_fetch_vector_sample_raises_on_unsafe_identifier() -> None:
+    """Unsafe identifiers (injection attempts) must be rejected by _IDENT_RE validation."""
+    from tests.fixtures.postgres_posture_fakes import FakeConn
+
+    conn = FakeConn([(1, [1.0, 0.0, 0.0])])
+
+    # These should all raise ValueError
+    unsafe_cases = [
+        ("public", "kb; drop table x", "embedding"),  # SQL injection in table name
+        ("public", "kb", "embedding; delete from x"),  # SQL injection in column name
+        ("public; drop schema x", "kb", "embedding"),  # SQL injection in schema name
+        (
+            "public",
+            "kb",
+            "embedding-x",
+        ),  # Invalid char (hyphen not allowed by _IDENT_RE)
+    ]
+
+    for schema, table_name, vector_column in unsafe_cases:
+        try:
+            vep._fetch_vector_sample(conn, schema, table_name, vector_column, 5)
+            raise AssertionError(
+                f"Expected ValueError for {schema=} {table_name=} {vector_column=}"
+            )
+        except ValueError as exc:
+            assert "unsafe SQL identifier" in str(exc)

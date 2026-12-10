@@ -315,13 +315,13 @@ def _fetch_vector_sample(
     statement_timeout_ms: int | None = None,
 ) -> list[tuple[Any, Any]]:
     _apply_local_statement_timeout(connection, statement_timeout_ms)
-    safe_schema = _safe_ident(schema)
-    safe_table = _safe_ident(table_name)
-    safe_col = _safe_ident(vector_column)
-    # Build with SQLAlchemy Core: identifiers are validated by _safe_ident,
-    # quoting is handled by the dialect via table(..., schema=...).c[...]
-    tbl = table(safe_table, column("id"), column(safe_col), schema=safe_schema)
-    stmt = select(tbl.c.id, tbl.c[safe_col]).limit(int(limit))
+    # Validate identifiers (same rule as _safe_ident), but pass RAW names to
+    # SQLAlchemy Core table()/column(); let the dialect handle quoting.
+    for ident in (schema, table_name, vector_column):
+        if not _IDENT_RE.match(ident):
+            raise ValueError(f"unsafe SQL identifier: {ident!r}")
+    tbl = table(table_name, column("id"), column(vector_column), schema=schema)
+    stmt = select(tbl.c.id, tbl.c[vector_column]).limit(int(limit))
     result = connection.execute(stmt)
     fetch = getattr(result, "fetchall", None)
     if fetch is None:
