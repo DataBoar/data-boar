@@ -1851,14 +1851,19 @@ class SharePointOnlineConnector:
     ) -> bool:
         if not exclude_segments or not self._display_user_guid:
             return False
-        prefix = f"onedrive:users/{self._display_user_guid}/"
+        # Split by '/' to validate exact GUID match (avoid prefix collisions like user123 vs user1234)
+        parts = display_path.split("/")
+        if (
+            len(parts) < 3
+            or parts[0] != "onedrive:users"
+            or parts[1] != self._display_user_guid
+        ):
+            return False
         if display_path == f"onedrive:users/{self._display_user_guid}":
             rel_segments: tuple[str, ...] = ()
-        elif display_path.startswith(prefix):
-            rel = display_path[len(prefix) :].lstrip("/")
-            rel_segments = tuple(s for s in rel.split("/") if s)
         else:
-            return False
+            # Valid user GUID matched; take remaining segments
+            rel_segments = tuple(s for s in parts[2:] if s)
         return m365_app_only_auth.folder_path_excluded(rel_segments, exclude_segments)
 
     def _classify(self, value: Any) -> str | None:
@@ -1922,7 +1927,12 @@ class SharePointOnlineConnector:
         else:
             parent_display = "onedrive:"
         display = f"{parent_display}/{name}"
-        if not display.startswith(root_display):
+        # Use proper path segment matching to avoid prefix collisions
+        root_parts = root_display.split("/")
+        display_parts = display.split("/")
+        if len(display_parts) < len(root_parts):
+            return None
+        if display_parts[: len(root_parts)] != root_parts:
             return None
         return display
 

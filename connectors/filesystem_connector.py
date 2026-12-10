@@ -16,8 +16,15 @@ import zipfile
 from collections import deque
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
+from io import BytesIO
 from pathlib import Path
 from typing import Any, NamedTuple
+
+from core.content_type import (
+    choose_effective_pdf_extension,
+    choose_effective_rich_media_extension,
+)
+from utils.subtitle_text import SUBTITLE_EXTENSIONS, normalize_subtitle_sample
 
 from core.connector_registry import register
 from core.archives import (
@@ -33,11 +40,78 @@ from core.archives import (
     normalize_compressed_extensions,
     path_has_compressed_extension,
 )
-from core.content_type import (
-    choose_effective_pdf_extension,
-    choose_effective_rich_media_extension,
-)
-from utils.subtitle_text import SUBTITLE_EXTENSIONS, normalize_subtitle_sample
+
+
+def _read_password_protected_office(
+    path: Path,
+    ext: str,
+    password: str | None,
+    max_chars: int,
+    on_read_barrier: Callable[[str, str], None] | None,
+) -> str | None:
+    """
+    Read password-protected Office Open XML files (DOCX, PPTX, XLSX) using msoffcrypto.
+    Returns extracted text if successful, None if file is not encrypted or password is wrong/missing.
+    Calls on_read_barrier for wrong/missing password.
+    """
+    try:
+        from msoffcrypto import OfficeFile
+    except ImportError:
+        return None
+
+    try:
+        ofile = OfficeFile(path.open("rb"))
+    except Exception:
+        return None
+
+    if not ofile.is_encrypted():
+        return None
+
+    if not password:
+        if on_read_barrier is not None:
+            on_read_barrier("encrypted_no_password", str(path))
+        return None
+
+    ofile.load_key(password=password)
+
+    out_bio = BytesIO()
+    try:
+        ofile.decrypt(out_bio, verify_integrity=False)
+    except Exception:
+        if on_read_barrier is not None:
+            on_read_barrier("wrong_password", str(path))
+        return None
+
+    out_bio.seek(0)
+
+    # Re-open the decrypted content with the appropriate library
+    try:
+        if ext == ".docx":
+            from docx import Document
+
+            doc = Document(BytesIO(out_bio.getvalue()))
+            return " ".join(p.text for p in doc.paragraphs[:50])
+        elif ext == ".pptx":
+            from pptx import Presentation
+
+            prs = Presentation(BytesIO(out_bio.getvalue()))
+            parts = []
+            for slide in prs.slides:
+                for shape in slide.shapes:
+                    if shape.has_text_frame:
+                        for para in shape.text_frame.paragraphs:
+                            parts.append(para.text)
+            return " ".join(parts)
+        elif ext in (".xlsx", ".xls", ".xlsm"):
+            import pandas as pd
+
+            df = pd.read_excel(BytesIO(out_bio.getvalue()), nrows=20, header=None)
+            return " ".join(df.astype(str).stack().tolist())
+    except Exception:
+        return None
+
+    return None
+
 
 # Default cap for total uncompressed bytes per member when scanning inside archives.
 DEFAULT_MAX_INNER_SIZE = 10_000_000
@@ -482,6 +556,13 @@ def _read_text_sample(
                 " ".join(p.extract_text() or "" for p in reader.pages[:5])[:max_chars]
             )
         if ext == ".docx":
+            # Try password-protected Office file first
+            result = _read_password_protected_office(
+                path, ext, pw.get(ext) or pw.get("default"), max_chars, on_read_barrier
+            )
+            if result is not None:
+                return finalize(result)
+            # Fallback to plain docx
             from docx import Document
 
             doc = Document(path)
@@ -537,6 +618,13 @@ def _read_text_sample(
             except Exception:
                 return finalize("")
         if ext in (".xlsx", ".xls", ".xlsm"):
+            # Try password-protected Office file first
+            result = _read_password_protected_office(
+                path, ext, pw.get(ext) or pw.get("default"), max_chars, on_read_barrier
+            )
+            if result is not None:
+                return finalize(result)
+            # Fallback to plain xlsx
             import pandas as pd
 
             df = pd.read_excel(path, nrows=20, header=None)
@@ -550,6 +638,13 @@ def _read_text_sample(
             except Exception:
                 return finalize("")
         if ext == ".pptx":
+            # Try password-protected Office file first
+            result = _read_password_protected_office(
+                path, ext, pw.get(ext) or pw.get("default"), max_chars, on_read_barrier
+            )
+            if result is not None:
+                return finalize(result)
+            # Fallback to ZIP-based password (legacy)
             try:
                 with zipfile.ZipFile(path, "r") as z:
                     password = pw.get(ext) or pw.get("default")

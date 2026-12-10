@@ -30,12 +30,12 @@ Use these tags in headings to keep priorities explicit and machine-countable:
 
 Do not edit this block manually; refresh with `python scripts/plans-stats.py --write`.
 
-- **Status rows counted:** 329  (Done: 194 | Incomplete: 135)
-- **Incomplete breakdown:** Pending `⬜`=107, Tracked `🔄` / `Tracked (partially done)`=28, Under consideration=0, Backlog-marked rows=0
+- **Status rows counted:** 330  (Done: 194 | Incomplete: 136)
+- **Incomplete breakdown:** Pending `⬜`=107, Tracked `🔄` / `Tracked (partially done)`=29, Under consideration=0, Backlog-marked rows=0
 
 | Horizon | Total rows | Done | Incomplete |
 | ------- | ----------: | ----: | ----------: |
-| `H0` | 65 | 41 | 24 |
+| `H0` | 66 | 41 | 25 |
 | `H1` | 87 | 56 | 31 |
 | `H2` | 4 | 4 | 0 |
 | `H3` | 156 | 79 | 77 |
@@ -409,6 +409,7 @@ After **A1–A3** (minimum), you can **resume token-aware pace** on Tier 2 featu
 | 7c    | **Plugin SDK guide (Enterprise remediation L1) — [#611](https://github.com/DataBoar/data-boar/issues/611)** | Bilingual `docs/PLUGIN_SDK.md` grounded in `core/plugins/` (#606); [PLAN_PLUGIN_SDK.md](PLAN_PLUGIN_SDK.md). Findings JSONL host wiring **#1443**. L2/L3 → #865. ✅ L1 guide |
 | 7d    | **Plugin partner interface L1/L2/L3 (doc) — [#695](https://github.com/DataBoar/data-boar/issues/695)** | [PLAN_PLUGIN_PARTNER_INTERFACE.md](PLAN_PLUGIN_PARTNER_INTERFACE.md) — hierarchy, L3 payload/receipt schemas, driver skeleton, Enterprise + ADR prereq. Runtime → #865. 🔄 |
 | 7e    | **Plugin SDK language-neutral contract — [#865](https://github.com/DataBoar/data-boar/issues/865)** | [PLAN_PLUGIN_SDK_CONTRACT.md](PLAN_PLUGIN_SDK_CONTRACT.md) · `docs/SDK.md` · `docs/sdk/PLUGIN_CONTRACT.schema.json` · ADR-0086. Fatia B: schema + Safe-Hold conformance + L2 stub. Bidirectional → #1116. 🔄 |
+| 7e1   | **SDK pins 1.1.0 + metadata projection UUID — [#2458](https://github.com/DataBoar/data-boar/issues/2458) [#2456](https://github.com/DataBoar/data-boar/issues/2456)** | [PLAN_PROJECTION_SESSION_UUID.md](PLAN_PROJECTION_SESSION_UUID.md) · L1/L3 pin `ed5bb564…` · `core/sdk/metadata_projection.py` · L3 audit `scan_session_id` + `metadata_plane_projections`. 🔄 PR-ready (T16) |
 | 7f    | **Plugin SDK bidirectional zero-trust mesh — [#1116](https://github.com/DataBoar/data-boar/issues/1116)** | [PLAN_SDK_BIDIRECTIONAL.md](PLAN_SDK_BIDIRECTIONAL.md) · ADR-0087 · `core/sdk/mutual_attestation.py` · dogfood `boar_fast_filter`. Host-tinted → guest refuses; guest-violates → contained. 🔄 |
 | 7w    | **Windows CI enablement — [#1427](https://github.com/DataBoar/data-boar/issues/1427)** | [PLAN_WINDOWS_CI_ENABLEMENT.md](PLAN_WINDOWS_CI_ENABLEMENT.md) — `windows-latest` + pip/pipx + headless demo; unblocks [#1467](https://github.com/DataBoar/data-boar/issues/1467). 🔄 In progress |
 | 7g    | **check-all gitleaks + OSV parity — [#1933](https://github.com/DataBoar/data-boar/issues/1933)** | Strict gitleaks (pinned binary SHA256, no root allowlist bypass) + OSV-Scanner in CI; local bootstrap + `check-all` tier (OSV on `--enforced`). [PLAN_CHECKALL_GITLEAKS_OSV_PARITY.md](PLAN_CHECKALL_GITLEAKS_OSV_PARITY.md). 🔄 Active |
