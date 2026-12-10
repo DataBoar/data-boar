@@ -709,6 +709,7 @@ API_ADMIN_ONLY_KEYS = frozenset(
         "maturity_self_assessment_poc_enabled",
         "rbac",
         "require_api_key",
+        "scan_text",
         "trusted_hosts",
         "trusted_proxy_cidrs",
         "webauthn",
