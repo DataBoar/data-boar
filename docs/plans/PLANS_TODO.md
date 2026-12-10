@@ -30,15 +30,15 @@ Use these tags in headings to keep priorities explicit and machine-countable:
 
 Do not edit this block manually; refresh with `python scripts/plans-stats.py --write`.
 
-- **Status rows counted:** 322  (Done: 193 | Incomplete: 129)
-- **Incomplete breakdown:** Pending `⬜`=107, Tracked `🔄` / `Tracked (partially done)`=22, Under consideration=0, Backlog-marked rows=0
+- **Status rows counted:** 326  (Done: 193 | Incomplete: 133)
+- **Incomplete breakdown:** Pending `⬜`=109, Tracked `🔄` / `Tracked (partially done)`=24, Under consideration=0, Backlog-marked rows=0
 
 | Horizon | Total rows | Done | Incomplete |
 | ------- | ----------: | ----: | ----------: |
 | `H0` | 65 | 41 | 24 |
 | `H1` | 85 | 55 | 30 |
 | `H2` | 4 | 4 | 0 |
-| `H3` | 151 | 79 | 72 |
+| `H3` | 155 | 79 | 76 |
 | `H4` | 0 | 0 | 0 |
 | `H5` | 0 | 0 | 0 |
 | `UNSPECIFIED` | 17 | 14 | 3 |
@@ -1244,6 +1244,17 @@ Historical mentions (ADRs, some completed plans) may still cite the **original**
 | 5 | Protected `.7z` scenario: generator done in the repo; curated scan list on the demo host pending | 🔄 Tracked (partially done) |
 | 6 | SMB target, conditional on RAM measurement (NFS out of v0) | ⬜ Pending |
 | 7 | Per-prospect ephemeral pods (#2280): design done ([`docs/desenho/2280.1.md`](../desenho/2280.1.md), #2282); phase A (commands, unit, reaper, Ansible, acceptance) and phase B (upload) open | 🔄 Tracked (design done) |
+
+### Partner POC epic (T19, #2487 and #2488)
+
+**Plans:** [PLAN_OUTBOUND_INTEGRATIONS_SIEM_ITSM_CHAT.md](PLAN_OUTBOUND_INTEGRATIONS_SIEM_ITSM_CHAT.md), [PLAN_VECTOR_EXPOSURE_PROBE.md](PLAN_VECTOR_EXPOSURE_PROBE.md). One epic PR.
+
+| Slice | To-do | Status |
+| ----- | ----- | ------ |
+| S1 | Generic authenticated HTTPS push with templated JSON payload (#2487) | 🔄 Tracked |
+| V1 | Provenance flag "derived from PII" on vector columns (#2488) | 🔄 Tracked |
+| V2 | Canary nearest-neighbour probe with stub embedding and synthetic pgvector fixture (#2488) | ⬜ Pending |
+| S2, S3, V3 | Slack, Jira/ServiceNow, inversion spike | ⬜ Pending |
 
 ---
 
