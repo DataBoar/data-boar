@@ -1300,7 +1300,7 @@ Use `driver: s3_compatible` and `endpoint_url` (often `addressing_style: path`).
 Replace `<ACCOUNT_ID>` with your Cloudflare account id. **Not tested against the real Cloudflare R2 service** in published evidence.
 
 - **Credentials:** values live only in the environment via `auth.*_from_env` names (no inline keys, no AWS credential chain, no shared credentials file, no instance metadata, no anonymous access). Env var names follow the project prefix rules ([#1977](https://github.com/DataBoar/data-boar/issues/1977)). Optional `session_token_from_env` supports short-lived STS-style keys when you inject them at runtime.
-- **Transport:** `https` only; TLS certificate verification is always on. `allow_private_networks: true` applies **only** when you set a lab-style `endpoint_url` on `s3_compatible` (RFC1918, loopback, or other private targets your policy allows).
+- **Transport:** `https` by default; TLS certificate verification is always on. On **`s3_compatible` only**, set **`allow_insecure_http: true`** (same key and opt-in semantics as dashboard `api.allow_insecure_http`) together with **`allow_private_networks: true`** to use plaintext `http://` against a **private** endpoint (the resolver must return an RFC1918/ULA address; public IPs are refused). The scan emits a **warning** and inventory reports **`transport_security: none`**. `allow_private_networks: true` alone still applies when you set a lab-style `endpoint_url` on `s3_compatible` over HTTPS.
 - **Limits (defaults are suggestions):** `max_objects`, `max_download_bytes`, and `max_object_bytes` may each be a positive integer or `unlimited`. When a cap is hit, listing or download stops, the scan records **partial coverage** (counts and bytes not scanned), and the Excel **Target coverage** sheet explains why. Raising limits increases list traffic, temporary disk use, and runtime — tune per target. Per-scan limit override is **not** in this release ([#2313](https://github.com/DataBoar/data-boar/issues/2313)). Setting `unlimited` does not disable the built-in listing page ceiling (the connector still stops listing at its internal maximum of pages and records `limit_reached`).
 - **Object keys:** segments containing `.` or `..` are skipped and reported as `unsafe_key`. Object versions and anonymous buckets are **not** supported.
 - **Partial coverage vs “no findings”:** **Target coverage** can show `PARTIAL` even when the findings sheet is empty — that is not a clean bill of health. By default, **unscanned object names** appear only as **counts** in coverage output; set `report_object_names: true` on the target when you need names in the coverage sheet (findings always carry the object path for hits).
@@ -1830,6 +1830,35 @@ notifications:
 - **Size:** `max_findings` (default 5000) and `max_payload_bytes` (default 5 MiB) bound the event. Most sensitive findings are kept; the event says `findings_truncated: true`.
 - **Delta fields:** on the first scan (no comparable earlier finished session) `previous_session_id`, `new_findings_count` and `resolved_count` are `null` and `delta_available` is `false`, so a rule such as `new_findings_count > 0` does not fire on the baseline run. `scan_failures` in `summary` tells consumers when a partial scan may overstate `resolved_count`.
 - **Envelopes:** `json` is Data Boar's own event (`schema: data-boar.findings-push`). `sarif` is a SARIF 2.1.0 log whose run carries the same delta in `properties`. Both are **metadata only** (location, detector label, sensitivity, norm tag) — never samples.
+- **Consumer JSON (`payload_template`, optional):** when set, the POST body is a custom object instead of the default envelope. `session` maps your top-level field names to allowlisted session counters (`new_findings_count`, `resolved_count`, `previous_session_id`, `findings_scope`, summary counts, and similar). `finding` maps per-row field names to allowlisted metadata (`fingerprint`, `source_type`, `target`, `location`, `patterns`, `sensitivity`, `norm_tag`, `is_new`). The array is always under `findings`. Requires `format: json`; omit `payload_template` to keep the default envelope. Example:
+
+```yaml
+    payload_template:
+      session:
+        new_items: new_findings_count
+        prior_session: previous_session_id
+      finding:
+        stable_id: fingerprint
+        where: location
+        fresh: is_new
+```
+
+  Sample POST body (metadata only; one new finding in scope `new`):
+
+```json
+{
+  "new_items": 1,
+  "prior_session": "govsess-old-0001",
+  "findings": [
+    {
+      "stable_id": "a1b2c3d4e5f6789012345678abcdef01",
+      "where": "public.users.cpf",
+      "fresh": true
+    }
+  ]
+}
+```
+
 - **Logs:** logs and the audit table carry only `scheme://host:port` and fixed error classes — never the URL path or query, the token, or raw exception text.
 - **One-shot CLI:** the process waits (up to 120 s) for the notification thread before exiting.
 - Out of scope here: a Prometheus `/metrics` endpoint, a Signal channel and syslog (RFC 5424) output.

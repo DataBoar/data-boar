@@ -1404,7 +1404,7 @@ Use `driver: s3_compatible` e `endpoint_url` (muitas vezes `addressing_style: pa
 Substitua `<ACCOUNT_ID>` pelo id da conta Cloudflare. **Não testado contra o Cloudflare R2 real** na evidência publicada.
 
 - **Credenciais:** valores só no ambiente, via nomes `auth.*_from_env` (sem chaves inline, sem cadeia de credenciais da AWS, sem arquivo de perfil compartilhado, sem metadados de instância, sem acesso anônimo). Os nomes das variáveis seguem as regras de prefixo do projeto ([#1977](https://github.com/DataBoar/data-boar/issues/1977)). `session_token_from_env` opcional para chaves temporárias no estilo STS.
-- **Transporte:** só `https`; verificação de certificado TLS sempre ativa. `allow_private_networks: true` vale **somente** com `endpoint_url` de laboratório em `s3_compatible` (RFC1918, loopback ou outros destinos privados permitidos pela sua política).
+- **Transporte:** `https` por padrão; verificação de certificado TLS sempre ativa. Somente em **`s3_compatible`**, use **`allow_insecure_http: true`** (mesma chave e semântica de opt-in do dashboard `api.allow_insecure_http`) junto com **`allow_private_networks: true`** para `http://` em endpoint **privado** (o resolvedor precisa devolver endereço RFC1918/ULA; IP público é recusado). A varredura emite **aviso** e o inventário registra **`transport_security: none`**. `allow_private_networks: true` sozinho continua valendo para `endpoint_url` de laboratório em `s3_compatible` via HTTPS.
 - **Limites (padrões são sugestões):** `max_objects`, `max_download_bytes` e `max_object_bytes` podem ser inteiro positivo ou `unlimited`. Ao atingir um teto, a listagem ou o download para, a varredura registra **cobertura parcial** (contagens e bytes não varridos) e a planilha **Target coverage** no Excel explica o motivo. Subir limites aumenta tráfego de listagem, disco temporário e tempo de execução. Ajuste pontual de limite por varredura **não** entra nesta entrega ([#2313](https://github.com/DataBoar/data-boar/issues/2313)). Definir `unlimited` não desativa o teto interno de páginas de listagem (o conector ainda para de listar no seu máximo interno de páginas e registra `limit_reached`).
 - **Chaves de objeto:** segmentos com `.` ou `..` são ignorados e reportados como `unsafe_key`. Versões de objeto e buckets anônimos **não** são suportados.
 - **Cobertura parcial vs “sem achados”:** **Target coverage** pode mostrar `PARTIAL` com a planilha de achados vazia — isso **não** é atestado de higiene. Por padrão, **nomes de objetos não varridos** aparecem só como **contagens**; use `report_object_names: true` no alvo se precisar dos nomes na cobertura (achados sempre carregam o caminho do objeto quando há hit).
@@ -1639,6 +1639,35 @@ notifications:
 - **Tamanho:** `max_findings` (padrão 5000) e `max_payload_bytes` (padrão 5 MiB) limitam o evento. Os achados mais sensíveis são mantidos e o evento traz `findings_truncated: true`.
 - **Campos de delta:** na primeira varredura (sem sessão anterior concluída e comparável) `previous_session_id`, `new_findings_count` e `resolved_count` são `null` e `delta_available` é `false`; assim, uma regra como `new_findings_count > 0` não dispara na linha de base. `scan_failures` em `summary` avisa quando uma varredura parcial pode superestimar `resolved_count`.
 - **Envelopes:** `json` é o evento próprio do Data Boar (`schema: data-boar.findings-push`). `sarif` é um log SARIF 2.1.0 cujo run leva o mesmo delta em `properties`. Ambos são **somente metadados** (local, rótulo do detector, sensibilidade, norm tag) — nunca amostras.
+- **JSON do consumidor (`payload_template`, opcional):** quando definido, o corpo do POST é um objeto sob medida em vez do envelope padrão. `session` mapeia nomes de campos de topo para contadores de sessão permitidos (`new_findings_count`, `resolved_count`, `previous_session_id`, `findings_scope`, totais do resumo, etc.). `finding` mapeia nomes por linha para metadados permitidos (`fingerprint`, `source_type`, `target`, `location`, `patterns`, `sensitivity`, `norm_tag`, `is_new`). O array fica sempre em `findings`. Exige `format: json`; omita `payload_template` para manter o envelope padrão. Exemplo:
+
+```yaml
+    payload_template:
+      session:
+        novos: new_findings_count
+        sessao_anterior: previous_session_id
+      finding:
+        id_estavel: fingerprint
+        local: location
+        novo: is_new
+```
+
+  Exemplo de corpo POST (só metadados; um achado novo no escopo `new`):
+
+```json
+{
+  "novos": 1,
+  "sessao_anterior": "govsess-old-0001",
+  "findings": [
+    {
+      "id_estavel": "a1b2c3d4e5f6789012345678abcdef01",
+      "local": "public.users.cpf",
+      "novo": true
+    }
+  ]
+}
+```
+
 - **Logs:** logs e a tabela de auditoria guardam só `esquema://host:porta` e classes de erro fixas — nunca o caminho ou a query da URL, o token ou o texto bruto de exceções.
 - **CLI de varredura única:** o processo espera (até 120 s) a thread de notificação antes de encerrar.
 - Fora de escopo aqui: endpoint Prometheus `/metrics`, canal Signal e saída syslog (RFC 5424).

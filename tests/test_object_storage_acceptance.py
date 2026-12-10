@@ -341,6 +341,31 @@ def test_A2306_2_minio_por_caminho_com_rede_privada_autorizada(make_fake):
     assert all(r.path.startswith(f"/{BUCKET}") for r in fake.requests)
 
 
+def test_A2489_minio_http_com_opt_in_rede_privada(make_fake):
+    """A2489 (#2489): plaintext HTTP only with allow_insecure_http + private IP."""
+    from tests.object_storage_dev_harness import MINIO_HTTP_ENDPOINT
+    from tests.s3_fake import assert_plaintext_http_requests
+
+    fake = make_fake(
+        host=f"{MINIO_HOST}:9000",
+        addressing="path",
+        region="us-east-1",
+        ip=PRIVATE_IP,
+    )
+    with pytest.warns(UserWarning, match="allow_insecure_http"):
+        out = scan(
+            fake,
+            minio_target(
+                endpoint_url=MINIO_HTTP_ENDPOINT,
+                allow_insecure_http=True,
+            ),
+        )
+    assert paths(out.db) == EXPECTED_PATHS
+    assert out.db.failures == []
+    assert_plaintext_http_requests(fake)
+    assert out.db.inventories[0]["transport_security"] == "none"
+
+
 def test_A2306_3_inventario_e_achados_no_relatorio(make_fake, tmp_path):
     """A2306-3 (LocalDBManager + generate_report; tipo de origem e produto certos)."""
     fake = make_fake()

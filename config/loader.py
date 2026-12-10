@@ -1193,6 +1193,38 @@ _PUSH_KNOWN_KEYS = frozenset(
         "hec_index",
         "hec_source",
         "hec_sourcetype",
+        "payload_template",
+    }
+)
+_PUSH_TEMPLATE_SECTIONS = ("session", "finding")
+_PUSH_TEMPLATE_OUT_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
+_PUSH_TEMPLATE_SESSION_SOURCES = frozenset(
+    {
+        "session_id",
+        "previous_session_id",
+        "new_findings_count",
+        "resolved_count",
+        "delta_available",
+        "findings_scope",
+        "findings_included",
+        "findings_truncated",
+        "total_findings",
+        "high",
+        "medium",
+        "low",
+        "scan_failures",
+    }
+)
+_PUSH_TEMPLATE_FINDING_SOURCES = frozenset(
+    {
+        "fingerprint",
+        "source_type",
+        "target",
+        "location",
+        "patterns",
+        "sensitivity",
+        "norm_tag",
+        "is_new",
     }
 )
 _PUSH_HEADER_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
@@ -1212,6 +1244,56 @@ def _is_loopback_host_literal(host: str) -> bool:
         return ipaddress.ip_address(h).is_loopback
     except ValueError:
         return False
+
+
+def _normalize_payload_template(
+    raw: Any, *, label: str, fmt: str
+) -> dict[str, dict[str, str]] | None:
+    """Optional consumer field map for the generic webhook adapter (#2487)."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError(f"{label}.payload_template must be a mapping")
+    extra = sorted(set(raw) - set(_PUSH_TEMPLATE_SECTIONS))
+    if extra:
+        raise ValueError(
+            f"{label}.payload_template has unknown section(s) {extra}; "
+            f"allowed sections: {list(_PUSH_TEMPLATE_SECTIONS)}"
+        )
+    if fmt != "json":
+        raise ValueError(f"{label}.payload_template requires format json (not {fmt!r})")
+
+    def _section(
+        section_raw: Any, section: str, allow: frozenset[str]
+    ) -> dict[str, str]:
+        if section_raw is None:
+            return {}
+        if not isinstance(section_raw, dict):
+            raise ValueError(f"{label}.payload_template.{section} must be a mapping")
+        out: dict[str, str] = {}
+        for out_key, src in section_raw.items():
+            ok = str(out_key).strip()
+            if not _PUSH_TEMPLATE_OUT_KEY_RE.fullmatch(ok):
+                raise ValueError(
+                    f"{label}.payload_template.{section} has invalid output key "
+                    f"{out_key!r}"
+                )
+            source = str(src).strip()
+            if source not in allow:
+                raise ValueError(
+                    f"{label}.payload_template.{section}.{ok} source {source!r} "
+                    "is not allowlisted"
+                )
+            out[ok] = source
+        return out
+
+    finding = _section(raw.get("finding"), "finding", _PUSH_TEMPLATE_FINDING_SOURCES)
+    if not finding:
+        raise ValueError(
+            f"{label}.payload_template.finding is required and must be non-empty"
+        )
+    session = _section(raw.get("session"), "session", _PUSH_TEMPLATE_SESSION_SOURCES)
+    return {"session": session, "finding": finding}
 
 
 def validate_findings_push_url(url: str) -> None:
@@ -1335,6 +1417,10 @@ def normalize_findings_push(raw: Any) -> dict[str, Any]:
             raise ValueError(f"{label}.{key} contains unsupported characters")
         hec[key] = val
 
+    payload_template = _normalize_payload_template(
+        raw.get("payload_template"), label=label, fmt=fmt
+    )
+
     return {
         "enabled": enabled,
         "url": url,
@@ -1351,6 +1437,7 @@ def normalize_findings_push(raw: Any) -> dict[str, Any]:
         "timeout_seconds": _push_int(raw, "timeout_seconds", 15, 1, 120),
         "max_attempts": _push_int(raw, "max_attempts", 3, 1, 5),
         "allow_private_networks": bool(raw.get("allow_private_networks", False)),
+        "payload_template": payload_template,
         **hec,
     }
 

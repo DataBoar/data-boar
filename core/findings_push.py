@@ -7,7 +7,9 @@ turn "47 findings again" into "3 new since the last scan".
 
 Envelopes: ``json`` (Data Boar's own) or ``sarif`` (SARIF 2.1.0). Adapters:
 ``webhook`` (generic; Sentinel / Elastic / anything that takes an authenticated
-HTTPS POST) and ``splunk_hec`` (``Authorization: Splunk <token>``).
+HTTPS POST) and ``splunk_hec`` (``Authorization: Splunk <token>``). Optional
+``payload_template`` on the webhook path maps allowlisted session and finding
+fields into a consumer-specific JSON object (default envelope unchanged).
 
 Security posture (findings carry paths and host names, so the push is hardened):
 
@@ -169,6 +171,99 @@ def _envelope(
     }
 
 
+def _consumer_session_field(
+    name: str,
+    *,
+    session_id: str,
+    summary: dict[str, Any],
+    delta: SessionDelta,
+    scope: str,
+    included: int,
+    total_in_scope: int,
+) -> Any:
+    match name:
+        case "session_id":
+            return session_id
+        case "previous_session_id":
+            return delta.previous_session_id
+        case "new_findings_count":
+            return delta.new_findings_count
+        case "resolved_count":
+            return delta.resolved_count
+        case "delta_available":
+            return delta.available
+        case "findings_scope":
+            return scope
+        case "findings_included":
+            return included
+        case "findings_truncated":
+            return included < total_in_scope
+        case "total_findings":
+            return int(summary.get("total_findings") or 0)
+        case "high":
+            return int(summary.get("high") or 0)
+        case "medium":
+            return int(summary.get("medium") or 0)
+        case "low":
+            return int(summary.get("low") or 0)
+        case "scan_failures":
+            return int(summary.get("scan_failures") or 0)
+    raise FindingsPushError("payload_template session field is not allowlisted")
+
+
+def _consumer_finding_field(name: str, rec: FindingRecord, delta: SessionDelta) -> Any:
+    if name == "fingerprint":
+        return rec.fingerprint()
+    if name == "source_type":
+        return rec.kind
+    if name == "target":
+        return rec.target
+    if name == "location":
+        return rec.location
+    if name == "patterns":
+        return rec.patterns
+    if name == "sensitivity":
+        return rec.sensitivity or "UNSPECIFIED"
+    if name == "norm_tag":
+        return rec.norm_tag
+    if name == "is_new":
+        return delta.is_new(rec) if delta.available else None
+    raise FindingsPushError("payload_template finding field is not allowlisted")
+
+
+def _consumer_template_envelope(
+    settings: dict[str, Any],
+    *,
+    session_id: str,
+    summary: dict[str, Any],
+    delta: SessionDelta,
+    scope: str,
+    selected: list[FindingRecord],
+    included: int,
+    total_in_scope: int,
+) -> dict[str, Any]:
+    template = settings.get("payload_template") or {}
+    body: dict[str, Any] = {}
+    for out_key, src in (template.get("session") or {}).items():
+        body[out_key] = _consumer_session_field(
+            src,
+            session_id=session_id,
+            summary=summary,
+            delta=delta,
+            scope=scope,
+            included=included,
+            total_in_scope=total_in_scope,
+        )
+    body["findings"] = [
+        {
+            out_key: _consumer_finding_field(src, rec, delta)
+            for out_key, src in template["finding"].items()
+        }
+        for rec in selected[:included]
+    ]
+    return body
+
+
 def _wrap_hec(settings: dict[str, Any], body: dict[str, Any], now: float) -> dict:
     default_type = (
         "data_boar:sarif" if settings["format"] == "sarif" else "data_boar:findings"
@@ -215,8 +310,20 @@ def build_push_body(
     limit = int(settings["max_payload_bytes"])
 
     while True:
-        if settings["format"] == "sarif":
-            doc: dict[str, Any] = build_sarif_document(
+        template = settings.get("payload_template")
+        if template:
+            doc = _consumer_template_envelope(
+                settings,
+                session_id=sid,
+                summary=summary,
+                delta=delta,
+                scope=scope,
+                selected=selected,
+                included=included,
+                total_in_scope=total,
+            )
+        elif settings["format"] == "sarif":
+            doc = build_sarif_document(
                 selected[:included],
                 session_id=sid,
                 meta=meta,

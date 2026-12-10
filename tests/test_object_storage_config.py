@@ -358,6 +358,53 @@ def test_D2306_20_variavel_nao_definida_gera_aviso(
 
 
 # ----------------------------------------------------------------------------
+# #2489: allow_insecure_http on s3_compatible (loader pass-through; gate in addressing)
+# ----------------------------------------------------------------------------
+
+
+def test_D2489_http_endpoint_normaliza_com_opt_in_privado(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = _s3_target(
+        driver="s3_compatible",
+        endpoint_url="http://minio.lab.example:9000",
+        region="us-east-1",
+        allow_insecure_http=True,
+        allow_private_networks=True,
+        allowed_hosts=["minio.lab.example"],
+    )
+    monkeypatch.setenv(OPERATOR_HOSTS, "minio.lab.example")
+    monkeypatch.setenv(ENV_AK, "x")
+    monkeypatch.setenv(ENV_SK, "y")
+    monkeypatch.setenv(ENV_ST, "z")
+    out = _load(monkeypatch, target)
+    got = out["targets"][0]
+    assert got["endpoint_url"] == "http://minio.lab.example:9000"
+    assert got["allow_insecure_http"] is True
+
+
+def test_D2489_http_sem_allow_insecure_recusado_no_gate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Loader normalizes; addressing refuses ``http://`` without ``allow_insecure_http``."""
+    from connectors.s3_addressing import S3ConfigError, resolve_location
+
+    target = _s3_target(
+        driver="s3_compatible",
+        endpoint_url="http://minio.lab.example:9000",
+        region="us-east-1",
+        allow_private_networks=True,
+        allowed_hosts=["minio.lab.example"],
+    )
+    monkeypatch.setenv(OPERATOR_HOSTS, "minio.lab.example")
+    normalized = _load(monkeypatch, target)
+    got = normalized["targets"][0]
+    assert got["endpoint_url"] == "http://minio.lab.example:9000"
+    with pytest.raises(S3ConfigError, match="endpoint_url must be https"):
+        resolve_location(got)
+
+
+# ----------------------------------------------------------------------------
 # D2306-21: --validate-config warns and masks the three names
 # ----------------------------------------------------------------------------
 
