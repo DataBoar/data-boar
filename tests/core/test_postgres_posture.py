@@ -254,7 +254,8 @@ def test_dt1_6_9_storage_inventory_empty_with_buckets(monkeypatch: pytest.Monkey
 
 def test_vector_probe_wires_into_rag_payload(monkeypatch: pytest.MonkeyPatch) -> None:
     script = exposure_base_script()
-    script["select id,"] = [(1, [1.0, 0.0, 0.0])]
+    # SQLAlchemy Core with table(schema=...) produces triple-quoted identifiers: """public"""."""kb""".id
+    script['select """public"""."""kb""".id,'] = [(1, [1.0, 0.0, 0.0])]
     monkeypatch.setattr(
         "core.postgres_posture.rag_table_detector.detect_rag_tables",
         lambda _c: [
