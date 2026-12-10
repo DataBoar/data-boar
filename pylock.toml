@@ -3568,6 +3568,13 @@ sdist = { url = "https://files.pythonhosted.org/packages/9f/b7/15b905f6142a9a8a6
 wheels = [{ url = "https://files.pythonhosted.org/packages/dd/1b/6b1b4164ec734cac911460ab599bfbe46afedd42c5c9627fe4235942c314/python_multipart-0.0.33-py3-none-any.whl", upload-time = 2026-10-31T14:23:46Z, size = 32253, hashes = { sha256 = "8f16c07b36add9da6b2ee87d3efcaf0a45a6de9c3d0a5dd94e9ccf7675a7bc45" } }]
 
 [[packages]]
+name = "python-pptx"
+version = "1.0.2"
+index = "https://pypi.org/simple"
+sdist = { url = "https://files.pythonhosted.org/packages/52/a9/0c0db8d37b2b8a645666f7fd8accea4c6224e013c42b1d5c17c93590cd06/python_pptx-1.0.2.tar.gz", upload-time = 2024-08-07T17:33:37Z, size = 10109297, hashes = { sha256 = "479a8af0eaf0f0d76b6f00b0887732874ad2e3188230315290cd1f9dd9cc7095" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-1.0.2-py3-none-any.whl", upload-time = 2024-08-07T17:33:28Z, size = 472788, hashes = { sha256 = "160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba" } }]
+
+[[packages]]
 name = "pytz"
 version = "2026.6"
 index = "https://pypi.org/simple"
@@ -4804,3 +4811,10 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/5f/ea/56eddba6249fae5361b53eb62e2e25ad86cabec4632d943d356aba8dea1b/wrapt-2.5.2-cp315-cp315t-win_arm64.whl", upload-time = 2026-10-29T23:06:20Z, size = 106397, hashes = { sha256 = "fa642d3781c061579cb138773add4a55b16f99de9ebc41603e89a756cf9e62c6" } },
     { url = "https://files.pythonhosted.org/packages/77/8b/1ea57b936b70f98e8e7620a352578096d778dbee95b262f73c066d210ffb/wrapt-2.5.2-py3-none-any.whl", upload-time = 2026-10-29T23:06:38Z, size = 82025, hashes = { sha256 = "61eb54e9540ea522c2c4752a57549a83d3c67e6704ed708403d28e067aaf90f0" } },
 ]
+
+[[packages]]
+name = "xlsxwriter"
+version = "3.3.5"
+index = "https://pypi.org/simple"
+sdist = { url = "https://files.pythonhosted.org/packages/bf/48/7f8ca4313f31fd49cd2461eb7e73cf5d18689a5f723f2eba15a32eadeb95/xlsxwriter-3.3.5.tar.gz", upload-time = 2026-11-29T23:54:54Z, size = 240090, hashes = { sha256 = "428f41ab403564b0c4572112aa1f6ff92bbe2a4a75eb2f18e4e631b8d3645808" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/a8/30/c896baec721610b0c594ff3660387c21227c8fa0ed05610cae036c90447e/xlsxwriter-3.3.5-py3-none-any.whl", upload-time = 2026-11-29T23:54:53Z, size = 192819, hashes = { sha256 = "655bd84020f3edbff5b5b6bd188d0b9865064c999aafccdae63e44d3f9dadf7e" } }]

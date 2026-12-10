@@ -1302,6 +1302,7 @@ lxml==6.1.3 \
     # via
     #   cyclonedx-python-lib
     #   python-docx
+    #   python-pptx
 markdown==3.11.3 \
     --hash=sha256:81eb91631dc97ad1efbc76019ef0f80fe90ca49ddf81546752d79989c3bfff3e \
     --hash=sha256:e1a31a112232504d753e5c01bb8c2de90d3f0ba986b063e10770cf7695b09e73
@@ -1796,6 +1797,7 @@ pillow==13.0.0 \
     # via
     #   data-boar
     #   matplotlib
+    #   python-pptx
     #   reportlab
 pip-requirements-parser==32.0.1 \
     --hash=sha256:4659bc2a667783e7a15d190f6fccf8b2486685b6dba4c19c3876314769c57526 \
@@ -2001,6 +2003,10 @@ python-dotenv==1.2.4 \
 python-multipart==0.0.33 \
     --hash=sha256:8f16c07b36add9da6b2ee87d3efcaf0a45a6de9c3d0a5dd94e9ccf7675a7bc45 \
     --hash=sha256:b8112424a6abd162ec08d390565dd113ad699f2fe6fef3c987b8bbcbfe9e390d
+    # via data-boar
+python-pptx==1.0.2 \
+    --hash=sha256:160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba \
+    --hash=sha256:479a8af0eaf0f0d76b6f00b0887732874ad2e3188230315290cd1f9dd9cc7095
     # via data-boar
 pyyaml==6.0.3 \
     --hash=sha256:00c4bdeba853cc34e7dd471f16b4114f4162dc03e6b7afcc2128711f0eca823c \
@@ -2593,6 +2599,7 @@ typing-extensions==4.16.0 \
     #   pydantic-core
     #   pyopenssl
     #   python-docx
+    #   python-pptx
     #   referencing
     #   sqlalchemy
     #   starlette
@@ -2651,3 +2658,7 @@ werkzeug==3.1.9 \
 win-unicode-console==0.5 ; platform_python_implementation != 'PyPy' and sys_platform == 'win32' \
     --hash=sha256:d4142d4d56d46f449d6f00536a73625a871cba040f0bc1a2e305a04578f07d1e
     # via pcodedmp
+xlsxwriter==3.3.5 \
+    --hash=sha256:428f41ab403564b0c4572112aa1f6ff92bbe2a4a75eb2f18e4e631b8d3645808 \
+    --hash=sha256:655bd84020f3edbff5b5b6bd188d0b9865064c999aafccdae63e44d3f9dadf7e
+    # via python-pptx
