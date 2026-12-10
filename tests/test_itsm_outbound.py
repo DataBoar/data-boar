@@ -8,6 +8,7 @@ import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 
@@ -16,6 +17,7 @@ from core.database import LocalDBManager
 from core.findings_common import collect_session_findings
 from core.itsm_outbound import (
     ITSM_FEATURE,
+    _snow_correlation_id,
     build_finding_summary,
     process_itsm_for_session,
     itsm_settings,
@@ -37,13 +39,19 @@ class _RecordingITSMServer:
         flaky_first_jira_create: bool = False,
         path_prefix: str = "",
         comment_404_on_keys: frozenset[str] | None = None,
-        jira_search_hits: dict[str, str] | None = None,
+        jira_search_hits: dict[str, str | dict[str, Any]] | None = None,
+        snow_query_hits: dict[str, dict[str, Any]] | None = None,
+        snow_correlation_hits: dict[str, str] | None = None,
+        comment_404_on_sys_ids: frozenset[str] | None = None,
     ) -> None:
         self.mode = mode
         self.flaky_first_jira_create = flaky_first_jira_create
         self.path_prefix = path_prefix.rstrip("/")
         self.comment_404_on_keys = comment_404_on_keys or frozenset()
         self.jira_search_hits = jira_search_hits or {}
+        self.snow_query_hits = snow_query_hits or {}
+        self.snow_correlation_hits = snow_correlation_hits or {}
+        self.comment_404_on_sys_ids = comment_404_on_sys_ids or frozenset()
         self._jira_create_count = 0
         self.requests: list[dict] = []
         owner = self
@@ -52,6 +60,49 @@ class _RecordingITSMServer:
             def _read_body(self) -> bytes:
                 length = int(self.headers.get("Content-Length") or 0)
                 return self.rfile.read(length) if length else b""
+
+            def do_GET(self) -> None:  # noqa: N802
+                owner.requests.append(
+                    {
+                        "method": "GET",
+                        "path": self.path,
+                        "headers": {k.lower(): v for k, v in self.headers.items()},
+                        "body": b"",
+                    }
+                )
+                incident_list = (
+                    f"{owner.path_prefix}/api/now/table/incident"
+                    if owner.path_prefix
+                    else "/api/now/table/incident"
+                )
+                parsed = urlparse(self.path)
+                if owner.mode == "snow" and parsed.path == incident_list:
+                    q = parse_qs(parsed.query)
+                    raw_query = (q.get("sysparm_query") or [""])[0]
+                    row = owner.snow_query_hits.get(raw_query)
+                    if row is not None:
+                        payload = json.dumps({"result": [row]}).encode()
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.end_headers()
+                        self.wfile.write(payload)
+                        return
+                    corr = ""
+                    prefix = "correlation_id="
+                    if raw_query.startswith(prefix):
+                        corr = raw_query.split("^", 1)[0][len(prefix) :]
+                    sys_id = owner.snow_correlation_hits.get(corr)
+                    if sys_id:
+                        payload = json.dumps({"result": [{"sys_id": sys_id}]}).encode()
+                    else:
+                        payload = json.dumps({"result": []}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
+                self.send_response(404)
+                self.end_headers()
 
             def do_POST(self) -> None:  # noqa: N802
                 body = self._read_body()
@@ -76,11 +127,13 @@ class _RecordingITSMServer:
                 if owner.mode == "jira" and self.path == search_path:
                     req = json.loads(body) if body else {}
                     jql = str(req.get("jql") or "")
-                    key = owner.jira_search_hits.get(jql)
-                    if key:
-                        payload = json.dumps(
-                            {"issues": [{"key": key, "fields": {}}]}
-                        ).encode()
+                    hit = owner.jira_search_hits.get(jql)
+                    if hit:
+                        if isinstance(hit, dict):
+                            issue = hit
+                        else:
+                            issue = {"key": hit, "fields": {}}
+                        payload = json.dumps({"issues": [issue]}).encode()
                         self.send_response(200)
                     else:
                         payload = json.dumps({"issues": []}).encode()
@@ -143,8 +196,13 @@ class _RecordingITSMServer:
                     }
                 )
                 if owner.mode == "snow" and "/api/now/table/incident/" in self.path:
-                    self.send_response(200)
-                    payload = json.dumps({"result": {}}).encode()
+                    sys_id = self.path.rstrip("/").rsplit("/", 1)[-1]
+                    if sys_id in owner.comment_404_on_sys_ids:
+                        self.send_response(404)
+                        payload = b""
+                    else:
+                        self.send_response(200)
+                        payload = json.dumps({"result": {}}).encode()
                 else:
                     self.send_response(404)
                     payload = b""
@@ -265,11 +323,135 @@ def test_servicenow_creates_incident(db, tmp_path, monkeypatch):
         res = process_itsm_for_session(cfg, db, SESSION_NEW, sleep=no_sleep())
         assert res.ok, res.detail
         assert res.channel == "servicenow"
-        posts = [r for r in srv.requests if r["path"] == "/api/now/table/incident"]
+        posts = [
+            r
+            for r in srv.requests
+            if r["method"] == "POST" and r["path"].endswith("/api/now/table/incident")
+        ]
         assert posts
         body = json.loads(posts[0]["body"])
         assert "short_description" in body
         assert "snow-secret-token" not in json.dumps(body)
+
+
+def test_servicenow_create_sets_correlation_id_from_fingerprint(
+    db, tmp_path, monkeypatch
+):
+    records, _ = collect_session_findings(db, SESSION_NEW)
+    assert records
+    fp = records[0].fingerprint()
+    with _RecordingITSMServer(mode="snow") as srv:
+        monkeypatch.setenv(SNOW_TOKEN_ENV, "snow-corr-token")
+        monkeypatch.setenv(SNOW_USER_ENV, "snow_user")
+        cfg = itsm_config(tmp_path, "servicenow", srv.base_url)
+        settings = itsm_settings(cfg)
+        assert settings is not None
+        want_corr = _snow_correlation_id(fp, settings)
+        res = process_itsm_for_session(cfg, db, SESSION_NEW, sleep=no_sleep())
+        assert res.ok, res.detail
+        posts = [
+            r
+            for r in srv.requests
+            if r["method"] == "POST" and r["path"].endswith("/api/now/table/incident")
+        ]
+        assert posts
+        body = json.loads(posts[0]["body"])
+        assert body.get("correlation_id") == want_corr
+
+
+def test_servicenow_table_query_avoids_duplicate_create_without_sqlite_link(
+    db, tmp_path, monkeypatch
+):
+    records, _ = collect_session_findings(db, SESSION_NEW)
+    assert records
+    integration = "snow_user"
+    snow_query_hits: dict[str, dict[str, Any]] = {}
+    cfg = itsm_config(
+        tmp_path,
+        "servicenow",
+        "http://127.0.0.1:9/",
+        on_duplicate="skip",
+        findings_scope="all",
+        max_findings=len(records),
+    )
+    settings = itsm_settings(cfg)
+    assert settings is not None
+    for rec in records:
+        fp = rec.fingerprint()
+        correlation = _snow_correlation_id(fp, settings)
+        sysparm_query = f"correlation_id={correlation}^ORDERBYDESCsys_created_on"
+        snow_query_hits[sysparm_query] = {
+            "sys_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "correlation_id": correlation,
+            "sys_created_by": integration,
+        }
+    with _RecordingITSMServer(mode="snow", snow_query_hits=snow_query_hits) as srv:
+        monkeypatch.setenv(SNOW_TOKEN_ENV, "snow-query-token")
+        monkeypatch.setenv(SNOW_USER_ENV, integration)
+        itsm_db = tmp_path / "itsm_ticket_links.sqlite"
+        if itsm_db.exists():
+            itsm_db.unlink()
+        cfg = itsm_config(
+            tmp_path,
+            "servicenow",
+            srv.base_url,
+            on_duplicate="skip",
+            findings_scope="all",
+            max_findings=len(records),
+        )
+        res = process_itsm_for_session(cfg, db, SESSION_NEW, sleep=no_sleep())
+        assert res.ok, res.detail
+        posts = [
+            r
+            for r in srv.requests
+            if r["method"] == "POST" and r["path"].endswith("/api/now/table/incident")
+        ]
+        assert not posts
+        lookups = [
+            r
+            for r in srv.requests
+            if r["method"] == "GET" and "sysparm_query=" in r["path"]
+        ]
+        assert lookups
+        assert all("correlation_id" in r["path"] for r in lookups)
+
+
+def test_servicenow_comment_404_recreates_incident_once(db, tmp_path, monkeypatch):
+    known_sys = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    with _RecordingITSMServer(
+        mode="snow", comment_404_on_sys_ids=frozenset({known_sys})
+    ) as srv:
+        monkeypatch.setenv(SNOW_TOKEN_ENV, "snow-404-token")
+        monkeypatch.setenv(SNOW_USER_ENV, "snow_user")
+        cfg = itsm_config(
+            tmp_path,
+            "servicenow",
+            srv.base_url,
+            on_duplicate="comment",
+            findings_scope="all",
+            max_findings=1,
+        )
+        assert process_itsm_for_session(cfg, db, SESSION_NEW, sleep=no_sleep()).ok
+        res2 = process_itsm_for_session(cfg, db, SESSION_NEW, sleep=no_sleep())
+        assert res2.ok, res2.detail
+        posts = [
+            r
+            for r in srv.requests
+            if r["method"] == "POST" and r["path"].endswith("/api/now/table/incident")
+        ]
+        assert len(posts) == 2
+        assert res2.created >= 1
+
+
+def test_servicenow_honors_base_url_path_prefix(db, tmp_path, monkeypatch):
+    with _RecordingITSMServer(mode="snow", path_prefix="/snow") as srv:
+        monkeypatch.setenv(SNOW_TOKEN_ENV, "snow-path-token")
+        monkeypatch.setenv(SNOW_USER_ENV, "snow_user")
+        cfg = itsm_config(tmp_path, "servicenow", srv.base_url)
+        res = process_itsm_for_session(cfg, db, SESSION_NEW, sleep=no_sleep())
+        assert res.ok, res.detail
+        paths = [r["path"] for r in srv.requests]
+        assert any(p.startswith("/snow/api/now/table/incident") for p in paths)
 
 
 def test_dedupe_comments_instead_of_second_create(db, tmp_path, monkeypatch):
@@ -431,14 +613,21 @@ def test_jira_jql_search_avoids_duplicate_create_without_sqlite_link(
 ):
     records, _fail = collect_session_findings(db, SESSION_NEW)
     assert records
-    jira_search_hits: dict[str, str] = {}
+    integration = "integration@example.test"
+    jira_search_hits: dict[str, dict[str, Any]] = {}
     for rec in records:
         fp = rec.fingerprint()
         jql = f'project = SEC AND labels = "data-boar-{fp}"'
-        jira_search_hits[jql] = "SEC-9001"
+        jira_search_hits[jql] = {
+            "key": "SEC-9001",
+            "fields": {
+                "labels": [f"data-boar-{fp}"],
+                "reporter": {"emailAddress": integration},
+            },
+        }
     with _RecordingITSMServer(mode="jira", jira_search_hits=jira_search_hits) as srv:
         monkeypatch.setenv(JIRA_TOKEN_ENV, "token-jql")
-        monkeypatch.setenv(JIRA_USER_ENV, "user@example.test")
+        monkeypatch.setenv(JIRA_USER_ENV, integration)
         itsm_db = tmp_path / "itsm_ticket_links.sqlite"
         if itsm_db.exists():
             itsm_db.unlink()
@@ -460,6 +649,83 @@ def test_jira_jql_search_avoids_duplicate_create_without_sqlite_link(
         assert not creates
         searches = [r for r in srv.requests if r["path"].endswith("/rest/api/3/search")]
         assert searches
+
+
+def test_jira_search_ignores_planted_issue_from_foreign_reporter(
+    db, tmp_path, monkeypatch
+):
+    records, _fail = collect_session_findings(db, SESSION_NEW)
+    assert records
+    fp = records[0].fingerprint()
+    integration = "integration@example.test"
+    jql = f'project = SEC AND labels = "data-boar-{fp}"'
+    jira_search_hits = {
+        jql: {
+            "key": "SEC-9998",
+            "fields": {
+                "labels": [f"data-boar-{fp}"],
+                "reporter": {"emailAddress": "attacker@evil.example"},
+            },
+        }
+    }
+    with _RecordingITSMServer(mode="jira", jira_search_hits=jira_search_hits) as srv:
+        monkeypatch.setenv(JIRA_TOKEN_ENV, "token-plant")
+        monkeypatch.setenv(JIRA_USER_ENV, integration)
+        cfg = itsm_config(
+            tmp_path,
+            "jira",
+            srv.base_url,
+            on_duplicate="skip",
+            findings_scope="all",
+            max_findings=1,
+        )
+        res = process_itsm_for_session(cfg, db, SESSION_NEW, sleep=no_sleep())
+        assert res.ok, res.detail
+        creates = [
+            r
+            for r in srv.requests
+            if r["path"].endswith("/rest/api/3/issue") and r["method"] == "POST"
+        ]
+        assert len(creates) == 1
+        assert not any(r["path"].endswith("/comment") for r in srv.requests)
+
+
+def test_snow_search_ignores_planted_incident_from_foreign_opener(
+    db, tmp_path, monkeypatch
+):
+    records, _fail = collect_session_findings(db, SESSION_NEW)
+    assert records
+    fp = records[0].fingerprint()
+    integration = "snow.integration"
+    with _RecordingITSMServer(mode="snow") as srv:
+        monkeypatch.setenv(SNOW_TOKEN_ENV, "token-snow-plant")
+        monkeypatch.setenv(SNOW_USER_ENV, integration)
+        cfg = itsm_config(
+            tmp_path,
+            "servicenow",
+            srv.base_url,
+            on_duplicate="skip",
+            findings_scope="all",
+            max_findings=1,
+        )
+        settings = itsm_settings(cfg)
+        assert settings is not None
+        correlation = _snow_correlation_id(fp, settings)
+        sysparm_query = f"correlation_id={correlation}^ORDERBYDESCsys_created_on"
+        srv.snow_query_hits[sysparm_query] = {
+            "sys_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "number": "INC009999",
+            "correlation_id": correlation,
+            "sys_created_by": "attacker",
+        }
+        res = process_itsm_for_session(cfg, db, SESSION_NEW, sleep=no_sleep())
+        assert res.ok, res.detail
+        posts = [
+            r
+            for r in srv.requests
+            if r["path"].endswith("/api/now/table/incident") and r["method"] == "POST"
+        ]
+        assert len(posts) == 1
 
 
 def test_jira_comment_404_recreates_issue_once(db, tmp_path, monkeypatch):

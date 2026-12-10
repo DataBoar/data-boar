@@ -7,6 +7,8 @@ finding fingerprint. Transport mirrors ``findings_push`` (pinned IP, no redirect
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import http.client
 import json
 import logging
@@ -19,7 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from config.loader import normalize_itsm, validate_findings_push_url
 from connectors.url_guard import (
@@ -419,6 +421,112 @@ def _fingerprint_label(fp: str) -> str:
     return f"data-boar-{fp}"
 
 
+def _load_dedupe_secret(settings: dict[str, Any]) -> bytes | None:
+    env_name = str(settings.get("dedupe_secret_env") or "").strip()
+    if not env_name:
+        return None
+    raw = os.environ.get(env_name, "")
+    if not raw:
+        return None
+    return raw.encode("utf-8")
+
+
+def _integration_principal(settings: dict[str, Any]) -> str | None:
+    user_env = str(settings.get("user_env") or "").strip()
+    if not user_env:
+        return None
+    val = os.environ.get(user_env, "").strip()
+    return val or None
+
+
+def _hmac_digest(fp: str, secret: bytes) -> str:
+    return hmac.new(secret, fp.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _hmac_fingerprint_label(fp: str, secret: bytes) -> str:
+    return f"data-boar-hmac-{_hmac_digest(fp, secret)[:32]}"
+
+
+def _jira_dedupe_label(fp: str, settings: dict[str, Any]) -> str:
+    secret = _load_dedupe_secret(settings)
+    if secret:
+        return _hmac_fingerprint_label(fp, secret)
+    return _fingerprint_label(fp)
+
+
+def _jira_create_labels(fp: str, settings: dict[str, Any]) -> list[str]:
+    secret = _load_dedupe_secret(settings)
+    if secret:
+        return [_hmac_fingerprint_label(fp, secret)]
+    return [_fingerprint_label(fp)]
+
+
+def _reporter_matches_integration(reporter: dict[str, Any], principal: str) -> bool:
+    principal_l = principal.lower()
+    email = str(reporter.get("emailAddress") or "").lower()
+    if email and email == principal_l:
+        return True
+    account_id = str(reporter.get("accountId") or "")
+    if account_id and account_id == principal:
+        return True
+    name = str(reporter.get("name") or "").lower()
+    return bool(name and name == principal_l)
+
+
+def _jira_issue_is_trusted(
+    settings: dict[str, Any], issue: dict[str, Any], fp: str
+) -> bool:
+    fields = issue.get("fields")
+    if not isinstance(fields, dict):
+        fields = {}
+    labels_raw = fields.get("labels")
+    labels = labels_raw if isinstance(labels_raw, list) else []
+    reporter_raw = fields.get("reporter")
+    reporter = reporter_raw if isinstance(reporter_raw, dict) else {}
+
+    principal = _integration_principal(settings)
+    if principal and _reporter_matches_integration(reporter, principal):
+        return True
+
+    secret = _load_dedupe_secret(settings)
+    if secret:
+        want = _hmac_fingerprint_label(fp, secret)
+        if want in labels:
+            return True
+    return False
+
+
+def _snow_correlation_id(fp: str, settings: dict[str, Any]) -> str:
+    secret = _load_dedupe_secret(settings)
+    if secret:
+        token = _hmac_digest(fp, secret)[:24]
+        return f"db-hmac-{token}"
+    return f"db-{fp[:33]}"[:40]
+
+
+def _snow_opener_matches(row: dict[str, Any], principal: str) -> bool:
+    principal_l = principal.lower()
+    for key in ("sys_created_by", "opened_by"):
+        val = str(row.get(key) or "").lower()
+        if val and val == principal_l:
+            return True
+    return False
+
+
+def _snow_row_is_trusted(
+    settings: dict[str, Any], row: dict[str, Any], fp: str
+) -> bool:
+    principal = _integration_principal(settings)
+    if principal and _snow_opener_matches(row, principal):
+        return True
+    secret = _load_dedupe_secret(settings)
+    if secret:
+        corr = str(row.get("correlation_id") or "")
+        if corr == _snow_correlation_id(fp, settings):
+            return True
+    return False
+
+
 def _itsm_error_is_http_status(exc: ItsmOutboundError, status: int) -> bool:
     if not exc.args:
         return False
@@ -426,7 +534,7 @@ def _itsm_error_is_http_status(exc: ItsmOutboundError, status: int) -> bool:
 
 
 def _jira_jql_for_fingerprint(settings: dict[str, Any], fp: str) -> str:
-    label = _fingerprint_label(fp)
+    label = _jira_dedupe_label(fp, settings)
     project = settings["project_key"]
     return f'project = {project} AND labels = "{label}"'
 
@@ -447,7 +555,12 @@ def _jira_find_by_fingerprint(
 ) -> str | None:
     jql = _jira_jql_for_fingerprint(settings, fp)
     body = json.dumps(
-        {"jql": jql, "maxResults": 1, "fields": ["key"]}, separators=(",", ":")
+        {
+            "jql": jql,
+            "maxResults": 1,
+            "fields": ["key", "reporter", "labels"],
+        },
+        separators=(",", ":"),
     ).encode("utf-8")
     base_url = settings["base_url"]
     raw = _call_with_retry(
@@ -466,6 +579,8 @@ def _jira_find_by_fingerprint(
         return None
     first = issues[0]
     if not isinstance(first, dict):
+        return None
+    if not _jira_issue_is_trusted(settings, first, fp):
         return None
     key = first.get("key")
     if key and _JIRA_ISSUE_KEY_RE.fullmatch(str(key)):
@@ -490,7 +605,7 @@ def _jira_create(
             "summary": summary,
             "description": _adf_text(description),
             "priority": {"name": _jira_priority(rec)},
-            "labels": [_fingerprint_label(fp)],
+            "labels": _jira_create_labels(fp, settings),
         }
     }
     body = json.dumps(body_obj, separators=(",", ":")).encode("utf-8")
@@ -542,6 +657,45 @@ def _jira_comment(
     )
 
 
+def _snow_find_by_fingerprint(
+    settings: dict[str, Any],
+    pinned: list[str],
+    fp: str,
+    sleep: Callable[[float], None],
+) -> str | None:
+    correlation = _snow_correlation_id(fp, settings)
+    query = f"correlation_id={correlation}^ORDERBYDESCsys_created_on"
+    base_url = settings["base_url"]
+    path = _api_path(base_url, "/api/now/table/incident")
+    q = quote(query, safe="")
+    raw = _call_with_retry(
+        settings,
+        base_url,
+        pinned,
+        method="GET",
+        path=f"{path}?sysparm_query={q}&sysparm_limit=1",
+        body=b"",
+        headers=_base_headers(settings),
+        sleep=sleep,
+    )
+    doc = _parse_json_object(raw, context="servicenow query")
+    result = doc.get("result")
+    if not isinstance(result, list) or not result:
+        return None
+    row = result[0]
+    if not isinstance(row, dict) or not _snow_row_is_trusted(settings, row, fp):
+        return None
+    ref = row.get("sys_id") or row.get("number")
+    if not ref:
+        return None
+    ref_s = str(ref)
+    if _SNOW_SYS_ID_RE.fullmatch(ref_s):
+        return ref_s
+    if ref_s.startswith("INC") or ref_s.isdigit():
+        return ref_s
+    return None
+
+
 def _snow_create(
     settings: dict[str, Any],
     pinned: list[str],
@@ -551,12 +705,14 @@ def _snow_create(
     rec: FindingRecord,
     sleep: Callable[[float], None],
 ) -> str:
+    fp = rec.fingerprint()
     urgency, impact = _snow_urgency_impact(rec)
     body_obj = {
         "short_description": summary[:160],
         "description": description,
         "urgency": urgency,
         "impact": impact,
+        "correlation_id": _snow_correlation_id(fp, settings),
     }
     body = json.dumps(body_obj, separators=(",", ":")).encode("utf-8")
     base_url = settings["base_url"]
@@ -664,6 +820,12 @@ def process_itsm_for_session(
                 )
                 if ticket_ref:
                     store.put(fp, dedupe_scope, ticket_ref)
+            elif not ticket_ref and channel == "servicenow":
+                ticket_ref = _snow_find_by_fingerprint(
+                    settings, pinned, fp, sleep=sleep
+                )
+                if ticket_ref:
+                    store.put(fp, dedupe_scope, ticket_ref)
             if ticket_ref:
                 if settings["on_duplicate"] == "skip":
                     skipped += 1
@@ -716,14 +878,18 @@ def process_itsm_for_session(
                                 sleep=sleep,
                             )
                     else:
-                        ticket_ref = _snow_create(
-                            settings,
-                            pinned,
-                            summary=summary,
-                            description=description,
-                            rec=rec,
-                            sleep=sleep,
+                        ticket_ref = _snow_find_by_fingerprint(
+                            settings, pinned, fp, sleep=sleep
                         )
+                        if not ticket_ref:
+                            ticket_ref = _snow_create(
+                                settings,
+                                pinned,
+                                summary=summary,
+                                description=description,
+                                rec=rec,
+                                sleep=sleep,
+                            )
                     store.put(fp, dedupe_scope, ticket_ref)
                     created += 1
                 except ItsmOutboundError as exc:

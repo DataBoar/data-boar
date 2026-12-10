@@ -1537,6 +1537,7 @@ _ITSM_KNOWN_KEYS = frozenset(
         "max_findings",
         "allow_private_networks",
         "dedupe_db_path",
+        "dedupe_secret_env",
     }
 )
 
@@ -1640,6 +1641,9 @@ def normalize_itsm(raw: Any) -> dict[str, Any]:
         )
 
     dedupe_db_path = str(raw.get("dedupe_db_path") or "").strip()
+    dedupe_secret_env = str(raw.get("dedupe_secret_env") or "").strip()
+    if dedupe_secret_env:
+        assert_credential_env_name(dedupe_secret_env, f"{label}.dedupe_secret_env")
 
     return {
         "enabled": enabled,
@@ -1657,6 +1661,7 @@ def normalize_itsm(raw: Any) -> dict[str, Any]:
         "max_attempts": _itsm_int(raw, "max_attempts", 3, 1, 5),
         "allow_private_networks": bool(raw.get("allow_private_networks", False)),
         "dedupe_db_path": dedupe_db_path,
+        "dedupe_secret_env": dedupe_secret_env,
     }
 
 
