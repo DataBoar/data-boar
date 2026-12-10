@@ -30,15 +30,15 @@ Use these tags in headings to keep priorities explicit and machine-countable:
 
 Do not edit this block manually; refresh with `python scripts/plans-stats.py --write`.
 
-- **Status rows counted:** 330  (Done: 194 | Incomplete: 136)
-- **Incomplete breakdown:** Pending `⬜`=107, Tracked `🔄` / `Tracked (partially done)`=29, Under consideration=0, Backlog-marked rows=0
+- **Status rows counted:** 331  (Done: 199 | Incomplete: 132)
+- **Incomplete breakdown:** Pending `⬜`=106, Tracked `🔄` / `Tracked (partially done)`=26, Under consideration=0, Backlog-marked rows=0
 
 | Horizon | Total rows | Done | Incomplete |
 | ------- | ----------: | ----: | ----------: |
 | `H0` | 66 | 41 | 25 |
 | `H1` | 87 | 56 | 31 |
 | `H2` | 4 | 4 | 0 |
-| `H3` | 156 | 79 | 77 |
+| `H3` | 157 | 84 | 73 |
 | `H4` | 0 | 0 | 0 |
 | `H5` | 0 | 0 | 0 |
 | `UNSPECIFIED` | 17 | 14 | 3 |
@@ -1254,11 +1254,12 @@ Historical mentions (ADRs, some completed plans) may still cite the **original**
 
 | Slice | To-do | Status |
 | ----- | ----- | ------ |
-| S1 | Generic authenticated HTTPS push with templated JSON payload (#2487) | 🔄 Tracked |
-| V1 | Provenance flag "derived from PII" on vector columns (#2488) | 🔄 Tracked |
-| V2 | Canary nearest-neighbour probe with stub embedding and synthetic pgvector fixture (#2488) | ⬜ Pending |
-| S2, S3, V3 | Slack, Jira/ServiceNow, inversion spike | ⬜ Pending |
-| O1 | `s3_compatible` opt-in `allow_insecure_http` for private lab endpoints ([#2489](https://github.com/DataBoar/data-boar/issues/2489)) | 🔄 Tracked on epic `epica/2487-2488-saida-e-sonda` |
+| S1 | Generic authenticated HTTPS push with templated JSON payload (#2487) | ✅ Done on `epica/2487-2488-saida-e-sonda` |
+| V1 | Provenance flag "derived from PII" on vector columns (#2488) | ✅ Done on `epica/2487-2488-saida-e-sonda` |
+| V2 | Canary nearest-neighbour probe with stub embedding and synthetic pgvector fixture (#2488) | ✅ Done on `epica/2487-2488-saida-e-sonda` |
+| S2, S3 | Slack, Jira/ServiceNow incidents (#2487) | ✅ Done on `epica/2487-2488-saida-e-sonda` |
+| V3 | Inversion spike | ⬜ Out of this PR (plan T19.8, later) |
+| O1 | `s3_compatible` opt-in `allow_insecure_http` for private lab endpoints ([#2489](https://github.com/DataBoar/data-boar/issues/2489)) | ✅ Done on `epica/2487-2488-saida-e-sonda` |
 
 ---
 
