@@ -13,6 +13,14 @@ by that licence.
 This document supplements the software licence with usage guidance specific to the
 nature of this tool.
 
+### Trademarks and mascot artwork
+
+The **Data Boar** name, logos, and mascot files are **reserved** brand assets. They
+are **not** licensed for general reuse under the BSD 3-Clause grant in `LICENSE`.
+See [TRADEMARK.md](TRADEMARK.md), [NOTICE](NOTICE), and [docs/MASCOT.md](docs/MASCOT.md).
+Unmodified product distributions may include the artwork; modified forks must use
+their own branding unless the owner grants written permission.
+
 ## 2. What you may do (Community edition)
 
 With the Community (open-core) edition you may:

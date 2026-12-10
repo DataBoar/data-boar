@@ -1,15 +1,23 @@
 Data Boar
 
-Copyright (c) 2025-2026 Fabio Leitao. All rights reserved.
+Copyright (c) 2025-2026 Fabio Tavares Leitão. All rights reserved.
 
-This project (source code, documentation, and mascot/logo assets in
-api/static/mascot/) is licensed under the BSD 3-Clause License.
-See the file LICENSE in the root of this repository for the full text.
+Open-core software source code and documentation in this repository (everything
+outside the paths listed under **Exceptions** below) is licensed under the
+BSD 3-Clause License. See the file LICENSE in the root of this repository for the
+full text.
 
-The Data Boar mascot and logo assets are original artwork for this project
-and are covered by the same license. See docs/MASCOT.md for
-copyright and license details.
+**Brand assets (name, logos, mascot artwork)** in api/static/mascot/,
+api/static/favicon.ico, and related branding files are **not** licensed under
+BSD 3-Clause for general reuse. See TRADEMARK.md and docs/MASCOT.md.
 
-Exception: the directory rust/boar_fast_filter/ carries its own license
-file (rust/boar_fast_filter/LICENSE) and is NOT covered by the BSD 3-Clause
-License of the repository root. See that file for its terms.
+**Exceptions (not covered by the root BSD 3-Clause License):**
+
+- pro/ — proprietary; see pro/LICENSE and LICENSING.md.
+- api/static/mascot/ and api/static/favicon.ico — reserved brand assets; see
+  api/static/mascot/LICENSE and TRADEMARK.md.
+- rust/boar_fast_filter/ — see rust/boar_fast_filter/LICENSE.
+
+**Non-retroactivity:** These notices apply to copies obtained from this
+repository after this revision. They do not rewrite terms for older distributions
+that shipped under prior NOTICE text alone.
