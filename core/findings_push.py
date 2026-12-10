@@ -7,9 +7,12 @@ turn "47 findings again" into "3 new since the last scan".
 
 Envelopes: ``json`` (Data Boar's own) or ``sarif`` (SARIF 2.1.0). Adapters:
 ``webhook`` (generic; Sentinel / Elastic / anything that takes an authenticated
-HTTPS POST) and ``splunk_hec`` (``Authorization: Splunk <token>``). Optional
+HTTPS POST), ``splunk_hec`` (``Authorization: Splunk <token>``), and ``slack``
+(incoming webhook URL from ``webhook_env`` only — never inline). Optional
 ``payload_template`` on the webhook path maps allowlisted session and finding
 fields into a consumer-specific JSON object (default envelope unchanged).
+Slack posts compact ``text`` / ``blocks`` on scan complete and on each new
+high-sensitivity finding (metadata only).
 
 Security posture (findings carry paths and host names, so the push is hardened):
 
@@ -106,9 +109,28 @@ def push_settings(config: dict[str, Any] | None) -> dict[str, Any] | None:
     if not isinstance(n, dict) or not bool(n.get("enabled", False)):
         return None
     settings = normalize_findings_push(n.get("findings_push"))
-    if not settings["enabled"] or not settings["url"]:
+    if not settings["enabled"]:
+        return None
+    if settings["adapter"] == "slack":
+        if not settings.get("webhook_env"):
+            return None
+    elif not settings["url"]:
         return None
     return settings
+
+
+def _effective_push_url(settings: dict[str, Any]) -> str:
+    """Resolve the outbound URL (Slack: full URL from ``webhook_env`` at runtime)."""
+    if settings["adapter"] == "slack":
+        env_name = settings.get("webhook_env") or ""
+        url = (os.environ.get(env_name) or "").strip()
+        if not url:
+            raise FindingsPushError(
+                "slack webhook environment variable is not set or empty"
+            )
+        validate_findings_push_url(url)
+        return url
+    return settings["url"]
 
 
 # --- payload ----------------------------------------------------------------
@@ -369,6 +391,57 @@ def build_push_body(
         included //= 2
 
 
+def _slack_push_bodies(
+    settings: dict[str, Any],
+    db_manager: Any,
+    session_id: str,
+) -> tuple[list[bytes], int, bool]:
+    """Build one or more Slack webhook JSON bodies for a finished session."""
+    sid = (session_id or "").strip()
+    records, failures = collect_session_findings(db_manager, sid)
+    delta = compute_session_delta(db_manager, sid)
+    summary = dict(db_manager.get_session_scan_summary_for_notification(sid) or {})
+    summary["scan_failures"] = failures
+
+    scope = settings["findings_scope"]
+    if scope == "new" and delta.available:
+        selected = [r for r in records if delta.is_new(r)]
+    else:
+        scope = "all"
+        selected = records
+    total = len(selected)
+    included = min(total, int(settings["max_findings"]))
+    limit = int(settings["max_payload_bytes"])
+
+    bodies: list[bytes] = []
+    scan_doc = _slack_scan_complete_payload(
+        session_id=sid,
+        summary=summary,
+        delta=delta,
+        scope=scope,
+        included=included,
+        total_in_scope=total,
+    )
+    bodies.append(
+        json.dumps(scan_doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    )
+
+    high_new = [
+        r
+        for r in records
+        if (r.sensitivity or "").upper() == "HIGH"
+        and (not delta.available or delta.is_new(r))
+    ]
+    for rec in high_new[:included]:
+        hr = _slack_high_risk_payload(session_id=sid, rec=rec)
+        raw = json.dumps(hr, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        if len(raw) <= limit:
+            bodies.append(raw)
+
+    truncated = included < total
+    return bodies, included, truncated
+
+
 # --- transport --------------------------------------------------------------
 
 
@@ -423,7 +496,108 @@ def _tls_context() -> ssl.SSLContext:
     return ctx
 
 
+def _slack_escape_mrkdown(value: object) -> str:
+    """Escape scanner/session metadata before Slack mrkdwn (links, mentions, code)."""
+    text = "" if value is None else str(value)
+    text = text.replace("`", "'")
+    text = text.replace("&", "&amp;")
+    text = text.replace("<", "&lt;")
+    text = text.replace(">", "&gt;")
+    return text
+
+
+def _slack_scan_complete_payload(
+    *,
+    session_id: str,
+    summary: dict[str, Any],
+    delta: SessionDelta,
+    scope: str,
+    included: int,
+    total_in_scope: int,
+) -> dict[str, Any]:
+    sid = _slack_escape_mrkdown(session_id)
+    scope_label = _slack_escape_mrkdown(scope)
+    text = (
+        f"Data Boar scan complete — session {sid}: "
+        f"findings={summary.get('total_findings', 0)} "
+        f"(high={summary.get('high', 0)}, medium={summary.get('medium', 0)}, "
+        f"low={summary.get('low', 0)}); new={delta.new_findings_count}; "
+        f"resolved={delta.resolved_count}"
+    )
+    blocks: list[dict[str, Any]] = [
+        {
+            "type": "header",
+            "text": {"type": "plain_text", "text": "Data Boar — scan complete"},
+        },
+        {
+            "type": "section",
+            "fields": [
+                {"type": "mrkdwn", "text": f"*Session*\n`{sid}`"},
+                {
+                    "type": "mrkdwn",
+                    "text": (
+                        f"*Findings in push*\n{included}/{total_in_scope} ({scope_label})"
+                    ),
+                },
+                {
+                    "type": "mrkdwn",
+                    "text": (
+                        f"*Counts*\nhigh={summary.get('high', 0)} "
+                        f"medium={summary.get('medium', 0)} "
+                        f"low={summary.get('low', 0)}"
+                    ),
+                },
+                {
+                    "type": "mrkdwn",
+                    "text": (
+                        f"*Delta*\nnew={delta.new_findings_count} "
+                        f"resolved={delta.resolved_count}"
+                    ),
+                },
+            ],
+        },
+    ]
+    return {"text": text, "blocks": blocks}
+
+
+def _slack_high_risk_payload(
+    *,
+    session_id: str,
+    rec: FindingRecord,
+) -> dict[str, Any]:
+    loc = _slack_escape_mrkdown(rec.location or rec.target or "?")
+    sid = _slack_escape_mrkdown(session_id)
+    sens = _slack_escape_mrkdown((rec.sensitivity or "UNSPECIFIED").upper())
+    norm = _slack_escape_mrkdown(rec.norm_tag or "—")
+    patterns = _slack_escape_mrkdown(", ".join(rec.patterns) if rec.patterns else "—")
+    text = (
+        f"Data Boar new high-risk finding — session {sid}: "
+        f"{loc} ({sens}; {norm}; patterns: {patterns})"
+    )
+    return {
+        "text": text,
+        "blocks": [
+            {
+                "type": "header",
+                "text": {"type": "plain_text", "text": "Data Boar — high-risk finding"},
+            },
+            {
+                "type": "section",
+                "fields": [
+                    {"type": "mrkdwn", "text": f"*Session*\n`{sid}`"},
+                    {"type": "mrkdwn", "text": f"*Location*\n`{loc}`"},
+                    {"type": "mrkdwn", "text": f"*Sensitivity*\n{sens}"},
+                    {"type": "mrkdwn", "text": f"*Norm*\n{norm}"},
+                    {"type": "mrkdwn", "text": f"*Patterns*\n{patterns}"},
+                ],
+            },
+        ],
+    }
+
+
 def _auth_headers(settings: dict[str, Any]) -> dict[str, str]:
+    if settings["adapter"] == "slack":
+        return {}
     env_name = settings.get("auth_env") or ""
     if not env_name:
         return {}
@@ -517,7 +691,7 @@ def push_findings_for_session(
     if settings is None:
         return PushResult("skipped", "", "findings_push disabled")
     channel = settings["adapter"]
-    dest = redacted_destination(settings["url"])
+    dest = ""
 
     try:
         require_feature(config, FINDINGS_PUSH_FEATURE)
@@ -528,9 +702,11 @@ def push_findings_for_session(
         return PushResult("skipped", channel, "feature tier blocked")
 
     try:
-        validate_findings_push_url(settings["url"])
+        push_url = _effective_push_url(settings)
+        dest = redacted_destination(push_url)
+        validate_findings_push_url(push_url)
         err, pinned = resolve_and_validate_outbound_url(
-            settings["url"],
+            push_url,
             allow_private=target_allows_private(settings),
             label="notifications.findings_push.url",
         )
@@ -540,7 +716,7 @@ def push_findings_for_session(
                 "destination rejected by SSRF guard "
                 "(set allow_private_networks to opt in to a private host)"
             )
-        if urlparse(settings["url"]).scheme.lower() == "http" and not all(
+        if urlparse(push_url).scheme.lower() == "http" and not all(
             ip.is_loopback for ip in pinned
         ):
             # Config-time check is on the literal host; re-check what it resolved to.
@@ -552,17 +728,37 @@ def push_findings_for_session(
             "User-Agent": f"data-boar/{get_about_info()['version']}",
             **_auth_headers(settings),
         }
-        body, included, truncated = build_push_body(
-            settings, db_manager, session_id, now=now
-        )
-        attempts, failure = _post_with_retry(
-            settings,
-            urlparse(settings["url"]),
-            [str(ip) for ip in pinned],
-            body,
-            headers,
-            sleep,
-        )
+        parsed = urlparse(push_url)
+        if channel == "slack":
+            bodies, included, truncated = _slack_push_bodies(
+                settings, db_manager, session_id
+            )
+            attempts = 0
+            failure = None
+            for body in bodies:
+                attempts_part, failure = _post_with_retry(
+                    settings,
+                    parsed,
+                    [str(ip) for ip in pinned],
+                    body,
+                    headers,
+                    sleep,
+                )
+                attempts = max(attempts, attempts_part)
+                if failure:
+                    break
+        else:
+            body, included, truncated = build_push_body(
+                settings, db_manager, session_id, now=now
+            )
+            attempts, failure = _post_with_retry(
+                settings,
+                parsed,
+                [str(ip) for ip in pinned],
+                body,
+                headers,
+                sleep,
+            )
     except FindingsPushError as exc:
         detail = exc.args[0] if exc.args else "push failed"
         _LOGGER.warning(

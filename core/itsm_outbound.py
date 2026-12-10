@@ -1,0 +1,665 @@
+"""Post-scan ITSM incident sync (Jira REST / ServiceNow Table API, #2487).
+
+Creates or updates incidents from finding **metadata** only. Dedupes on a stable
+finding fingerprint. Transport mirrors ``findings_push`` (pinned IP, no redirects).
+"""
+
+from __future__ import annotations
+
+import base64
+import http.client
+import json
+import logging
+import os
+import re
+import sqlite3
+import ssl
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+from config.loader import normalize_itsm, validate_findings_push_url
+from connectors.url_guard import (
+    resolve_and_validate_outbound_url,
+    target_allows_private,
+)
+from core.about import get_about_info
+from core.findings_common import (
+    FindingRecord,
+    collect_session_findings,
+    compute_session_delta,
+)
+from core.findings_push import redacted_destination
+from core.licensing.errors import FeatureTierBlockedError
+from core.licensing.feature_gate import require_feature
+
+ITSM_FEATURE = "findings_siem_push"
+RESPONSE_READ_LIMIT = 64 * 1024
+_RETRY_STATUSES = frozenset({408, 425, 429})
+_TOKEN_RE = re.compile(r"^[\x21-\x7e]{1,4096}$")
+_DEDUPE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS itsm_ticket_links (
+    fingerprint TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    ticket_ref TEXT NOT NULL,
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (fingerprint, provider)
+);
+"""
+
+_SENSITIVITY_JIRA_PRIORITY = {
+    "CRITICAL": "Highest",
+    "HIGH": "High",
+    "MEDIUM": "Medium",
+    "LOW": "Low",
+    "UNSPECIFIED": "Low",
+}
+
+_LOGGER = logging.getLogger("LGPDAudit")
+
+
+class ItsmOutboundError(RuntimeError):
+    """Fixed, redaction-safe ITSM failure description."""
+
+
+@dataclass(frozen=True)
+class ItsmResult:
+    status: str  # sent | skipped | failed
+    channel: str  # jira | servicenow | ""
+    detail: str
+    created: int = 0
+    commented: int = 0
+    skipped: int = 0
+    failed: int = 0
+
+    @property
+    def ok(self) -> bool:
+        return self.status == "sent"
+
+
+def itsm_settings(config: dict[str, Any] | None) -> dict[str, Any] | None:
+    n = (config or {}).get("notifications")
+    if not isinstance(n, dict) or not bool(n.get("enabled", False)):
+        return None
+    settings = normalize_itsm(n.get("itsm"))
+    if not settings["enabled"] or not settings["base_url"]:
+        return None
+    if not settings.get("auth_env"):
+        return None
+    return settings
+
+
+def build_finding_summary(rec: FindingRecord, *, session_id: str) -> tuple[str, str]:
+    """Title and description lines — metadata only (no samples)."""
+    sens = (rec.sensitivity or "UNSPECIFIED").upper()
+    patterns = ", ".join(rec.patterns) if rec.patterns else "—"
+    loc = rec.location or rec.target or "unknown"
+    target = rec.target or "—"
+    norm = rec.norm_tag or "—"
+    fp = rec.fingerprint()
+    summary = (f"Data Boar finding ({sens}): {loc} — patterns: {patterns}")[:240]
+    description = (
+        f"Session: {session_id}\n"
+        f"Fingerprint: {fp}\n"
+        f"Source type: {rec.kind}\n"
+        f"Target: {target}\n"
+        f"Location: {loc}\n"
+        f"Sensitivity: {sens}\n"
+        f"Norm tag: {norm}\n"
+        f"Patterns: {patterns}\n"
+        f"metadata_only: true"
+    )
+    return summary, description
+
+
+def _jira_priority(rec: FindingRecord) -> str:
+    return _SENSITIVITY_JIRA_PRIORITY.get(
+        (rec.sensitivity or "UNSPECIFIED").upper(), "Low"
+    )
+
+
+def _snow_urgency_impact(rec: FindingRecord) -> tuple[str, str]:
+    sens = (rec.sensitivity or "UNSPECIFIED").upper()
+    if sens in ("CRITICAL", "HIGH"):
+        return "1", "1"
+    if sens == "MEDIUM":
+        return "2", "2"
+    return "3", "3"
+
+
+def _adf_text(text: str) -> dict[str, Any]:
+    safe = text[:32_000]
+    return {
+        "type": "doc",
+        "version": 1,
+        "content": [
+            {
+                "type": "paragraph",
+                "content": [{"type": "text", "text": safe}],
+            }
+        ],
+    }
+
+
+class ItsmDedupeStore:
+    def __init__(self, path: str) -> None:
+        self._path = path
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(path)
+        try:
+            conn.executescript(_DEDUPE_SCHEMA)
+            conn.commit()
+        finally:
+            conn.close()
+
+    def get(self, fingerprint: str, provider: str) -> str | None:
+        conn = sqlite3.connect(self._path)
+        try:
+            row = conn.execute(
+                "SELECT ticket_ref FROM itsm_ticket_links "
+                "WHERE fingerprint = ? AND provider = ?",
+                (fingerprint, provider),
+            ).fetchone()
+        finally:
+            conn.close()
+        return str(row[0]) if row else None
+
+    def put(self, fingerprint: str, provider: str, ticket_ref: str) -> None:
+        now = time.time()
+        conn = sqlite3.connect(self._path)
+        try:
+            conn.execute(
+                "INSERT INTO itsm_ticket_links "
+                "(fingerprint, provider, ticket_ref, updated_at) "
+                "VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(fingerprint, provider) DO UPDATE SET "
+                "ticket_ref = excluded.ticket_ref, updated_at = excluded.updated_at",
+                (fingerprint, provider, ticket_ref, now),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def _dedupe_path(config: dict[str, Any], settings: dict[str, Any]) -> str:
+    custom = (settings.get("dedupe_db_path") or "").strip()
+    if custom:
+        return custom
+    base = config.get("sqlite_path") or "data_boar_audit.db"
+    return str(Path(str(base)).parent / "itsm_ticket_links.sqlite")
+
+
+def _auth_header(settings: dict[str, Any]) -> dict[str, str]:
+    env_name = settings.get("auth_env") or ""
+    token = (os.environ.get(env_name) or "").strip()
+    if not token:
+        raise ItsmOutboundError("auth token environment variable is not set or empty")
+    if not _TOKEN_RE.fullmatch(token):
+        raise ItsmOutboundError("auth token contains illegal characters")
+    scheme = settings.get("auth_scheme") or "Bearer"
+    if scheme == "Basic":
+        user_env = settings.get("user_env") or ""
+        user = (os.environ.get(user_env) or "").strip()
+        if not user:
+            raise ItsmOutboundError("basic auth user environment variable is not set")
+        blob = base64.b64encode(f"{user}:{token}".encode()).decode("ascii")
+        return {"Authorization": f"Basic {blob}"}
+    value = f"{scheme} {token}" if scheme else token
+    return {"Authorization": value}
+
+
+def _connect_pinned(ips: list[str], port: int, timeout: float) -> Any:
+    import socket
+
+    last: OSError | None = None
+    for ip in ips:
+        try:
+            return socket.create_connection((ip, port), timeout)
+        except OSError as exc:
+            last = exc
+    raise last if last else OSError("no validated address to connect to")
+
+
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, host: str, port: int, ips: list[str], timeout: float) -> None:
+        super().__init__(host, port, timeout=timeout)
+        self._pin_ips = ips
+
+    def connect(self) -> None:
+        self.sock = _connect_pinned(self._pin_ips, self.port, self.timeout)
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        ips: list[str],
+        timeout: float,
+        context: ssl.SSLContext,
+    ) -> None:
+        super().__init__(host, port, timeout=timeout, context=context)
+        self._pin_ips = ips
+        self._tls_context = context
+
+    def connect(self) -> None:
+        raw = _connect_pinned(self._pin_ips, self.port, self.timeout)
+        try:
+            self.sock = self._tls_context.wrap_socket(raw, server_hostname=self.host)
+        except Exception:
+            raw.close()
+            raise
+
+
+def _tls_context() -> ssl.SSLContext:
+    ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    return ctx
+
+
+def _request_target(parsed: Any) -> str:
+    path = parsed.path or "/"
+    return f"{path}?{parsed.query}" if parsed.query else path
+
+
+def _attempt(
+    settings: dict[str, Any],
+    parsed: Any,
+    ips: list[str],
+    *,
+    method: str,
+    path: str,
+    body: bytes,
+    headers: dict[str, str],
+) -> tuple[int, bytes]:
+    scheme = parsed.scheme.lower()
+    port = parsed.port or (443 if scheme == "https" else 80)
+    timeout = float(settings["timeout_seconds"])
+    host = parsed.hostname or ""
+    conn: http.client.HTTPConnection
+    if scheme == "https":
+        conn = _PinnedHTTPSConnection(host, port, ips, timeout, _tls_context())
+    else:
+        conn = _PinnedHTTPConnection(host, port, ips, timeout)
+    try:
+        conn.request(method, path, body=body, headers=headers)
+        resp = conn.getresponse()
+        raw = resp.read(RESPONSE_READ_LIMIT)
+        return int(resp.status), raw
+    finally:
+        conn.close()
+
+
+def _call_with_retry(
+    settings: dict[str, Any],
+    base_url: str,
+    pinned: list[str],
+    *,
+    method: str,
+    path: str,
+    body: bytes,
+    headers: dict[str, str],
+    sleep: Callable[[float], None],
+) -> bytes:
+    parsed = urlparse(base_url)
+    max_attempts = int(settings["max_attempts"])
+    error = "unknown error"
+    for attempt in range(max_attempts):
+        retryable = True
+        try:
+            status, raw = _attempt(
+                settings,
+                parsed,
+                pinned,
+                method=method,
+                path=path,
+                body=body,
+                headers=headers,
+            )
+        except TimeoutError:
+            error = "timeout"
+        except ssl.SSLError:
+            error, retryable = "TLS error", False
+        except (OSError, http.client.HTTPException):
+            error = "connection error"
+        else:
+            if 200 <= status < 300:
+                return raw
+            if 300 <= status < 400:
+                raise ItsmOutboundError("HTTP redirect not followed")
+            error = f"HTTP {status}"
+            retryable = status >= 500 or status in _RETRY_STATUSES
+        if not retryable or attempt == max_attempts - 1:
+            raise ItsmOutboundError(error)
+        sleep(0.5 * (2**attempt))
+    raise ItsmOutboundError(error)
+
+
+def _resolved_transport(
+    settings: dict[str, Any],
+) -> tuple[str, list[str]]:
+    base_url = settings["base_url"]
+    validate_findings_push_url(base_url)
+    err, pinned = resolve_and_validate_outbound_url(
+        base_url,
+        allow_private=target_allows_private(settings),
+        label="notifications.itsm.base_url",
+    )
+    if err:
+        raise ItsmOutboundError(
+            "destination rejected by SSRF guard "
+            "(set allow_private_networks to opt in to a private host)"
+        )
+    import ipaddress
+
+    if urlparse(base_url).scheme.lower() == "http" and not all(
+        ipaddress.ip_address(str(ip)).is_loopback for ip in pinned
+    ):
+        raise ItsmOutboundError("plain http is allowed only to a loopback address")
+    return base_url, [str(ip) for ip in pinned]
+
+
+def _base_headers(settings: dict[str, Any]) -> dict[str, str]:
+    about = get_about_info()
+    return {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "Connection": "close",
+        "User-Agent": f"data-boar/{about['version']}",
+        **_auth_header(settings),
+    }
+
+
+def _api_path(base_url: str, suffix: str) -> str:
+    return suffix if suffix.startswith("/") else f"/{suffix}"
+
+
+def _jira_create(
+    settings: dict[str, Any],
+    pinned: list[str],
+    *,
+    summary: str,
+    description: str,
+    rec: FindingRecord,
+    sleep: Callable[[float], None],
+) -> str:
+    body_obj = {
+        "fields": {
+            "project": {"key": settings["project_key"]},
+            "issuetype": {"name": settings["issue_type"]},
+            "summary": summary,
+            "description": _adf_text(description),
+            "priority": {"name": _jira_priority(rec)},
+        }
+    }
+    body = json.dumps(body_obj, separators=(",", ":")).encode("utf-8")
+    base_url = settings["base_url"]
+    raw = _call_with_retry(
+        settings,
+        base_url,
+        pinned,
+        method="POST",
+        path=_api_path(base_url, "/rest/api/3/issue"),
+        body=body,
+        headers=_base_headers(settings),
+        sleep=sleep,
+    )
+    doc = json.loads(raw.decode("utf-8"))
+    key = doc.get("key") or doc.get("id")
+    if not key:
+        raise ItsmOutboundError("jira response missing issue key")
+    return str(key)
+
+
+def _jira_comment(
+    settings: dict[str, Any],
+    pinned: list[str],
+    *,
+    issue_key: str,
+    description: str,
+    sleep: Callable[[float], None],
+) -> None:
+    body = json.dumps({"body": _adf_text(description)}, separators=(",", ":")).encode(
+        "utf-8"
+    )
+    base_url = settings["base_url"]
+    path = _api_path(base_url, f"/rest/api/3/issue/{issue_key}/comment")
+    _call_with_retry(
+        settings,
+        base_url,
+        pinned,
+        method="POST",
+        path=path,
+        body=body,
+        headers=_base_headers(settings),
+        sleep=sleep,
+    )
+
+
+def _snow_create(
+    settings: dict[str, Any],
+    pinned: list[str],
+    *,
+    summary: str,
+    description: str,
+    rec: FindingRecord,
+    sleep: Callable[[float], None],
+) -> str:
+    urgency, impact = _snow_urgency_impact(rec)
+    body_obj = {
+        "short_description": summary[:160],
+        "description": description,
+        "urgency": urgency,
+        "impact": impact,
+    }
+    body = json.dumps(body_obj, separators=(",", ":")).encode("utf-8")
+    base_url = settings["base_url"]
+    raw = _call_with_retry(
+        settings,
+        base_url,
+        pinned,
+        method="POST",
+        path=_api_path(base_url, "/api/now/table/incident"),
+        body=body,
+        headers=_base_headers(settings),
+        sleep=sleep,
+    )
+    doc = json.loads(raw.decode("utf-8"))
+    result = doc.get("result") if isinstance(doc, dict) else None
+    ref = None
+    if isinstance(result, dict):
+        ref = result.get("sys_id") or result.get("number")
+    if not ref:
+        raise ItsmOutboundError("servicenow response missing incident reference")
+    return str(ref)
+
+
+def _snow_comment(
+    settings: dict[str, Any],
+    pinned: list[str],
+    *,
+    sys_id: str,
+    description: str,
+    sleep: Callable[[float], None],
+) -> None:
+    body = json.dumps({"work_notes": description[:4000]}, separators=(",", ":")).encode(
+        "utf-8"
+    )
+    base_url = settings["base_url"]
+    path = _api_path(base_url, f"/api/now/table/incident/{sys_id}")
+    _call_with_retry(
+        settings,
+        base_url,
+        pinned,
+        method="PATCH",
+        path=path,
+        body=body,
+        headers=_base_headers(settings),
+        sleep=sleep,
+    )
+
+
+def _selected_findings(
+    db_manager: Any, session_id: str, scope: str
+) -> tuple[list[FindingRecord], str]:
+    records, _failures = collect_session_findings(db_manager, session_id)
+    delta = compute_session_delta(db_manager, session_id)
+    if scope == "new" and delta.available:
+        return [r for r in records if delta.is_new(r)], scope
+    return records, "all"
+
+
+def process_itsm_for_session(
+    config: dict[str, Any],
+    db_manager: Any,
+    session_id: str,
+    *,
+    sleep: Callable[[float], None] = time.sleep,
+) -> ItsmResult:
+    """Sync ITSM tickets for one finished session. Never raises; no secrets in logs."""
+    settings = itsm_settings(config)
+    if settings is None:
+        return ItsmResult("skipped", "", "itsm disabled")
+    channel = settings["provider"]
+    dest = redacted_destination(settings["base_url"])
+
+    try:
+        require_feature(config, ITSM_FEATURE)
+    except FeatureTierBlockedError:
+        _LOGGER.warning(
+            "ITSM sync skipped: feature requires Pro+ (session=%s)", session_id
+        )
+        return ItsmResult("skipped", channel, "feature tier blocked")
+
+    created = commented = skipped = failed = 0
+    try:
+        base_url, pinned = _resolved_transport(settings)
+        dest = redacted_destination(base_url)
+        store = ItsmDedupeStore(_dedupe_path(config, settings))
+        selected, _scope = _selected_findings(
+            db_manager, session_id, settings["findings_scope"]
+        )
+        cap = int(settings["max_findings"])
+        for rec in selected[:cap]:
+            fp = rec.fingerprint()
+            summary, description = build_finding_summary(rec, session_id=session_id)
+            existing = store.get(fp, channel)
+            if existing:
+                if settings["on_duplicate"] == "skip":
+                    skipped += 1
+                    continue
+                try:
+                    if channel == "jira":
+                        _jira_comment(
+                            settings,
+                            pinned,
+                            issue_key=existing,
+                            description=description,
+                            sleep=sleep,
+                        )
+                    else:
+                        _snow_comment(
+                            settings,
+                            pinned,
+                            sys_id=existing,
+                            description=description,
+                            sleep=sleep,
+                        )
+                    commented += 1
+                except ItsmOutboundError as exc:
+                    failed += 1
+                    _LOGGER.warning(
+                        "ITSM comment failed: session=%s dest=%s reason=%s",
+                        session_id,
+                        dest,
+                        exc.args[0] if exc.args else "comment failed",
+                    )
+                continue
+            try:
+                if channel == "jira":
+                    ticket = _jira_create(
+                        settings,
+                        pinned,
+                        summary=summary,
+                        description=description,
+                        rec=rec,
+                        sleep=sleep,
+                    )
+                else:
+                    ticket = _snow_create(
+                        settings,
+                        pinned,
+                        summary=summary,
+                        description=description,
+                        rec=rec,
+                        sleep=sleep,
+                    )
+                store.put(fp, channel, ticket)
+                created += 1
+            except ItsmOutboundError as exc:
+                failed += 1
+                _LOGGER.warning(
+                    "ITSM create failed: session=%s dest=%s reason=%s",
+                    session_id,
+                    dest,
+                    exc.args[0] if exc.args else "create failed",
+                )
+    except ItsmOutboundError as exc:
+        detail = exc.args[0] if exc.args else "itsm sync failed"
+        _LOGGER.warning(
+            "ITSM sync failed: session=%s dest=%s reason=%s",
+            session_id,
+            dest,
+            detail,
+        )
+        return ItsmResult("failed", channel, str(detail), failed=failed or 1)
+    except Exception as exc:  # noqa: BLE001
+        cls = type(exc).__name__
+        _LOGGER.warning(
+            "ITSM sync failed: session=%s dest=%s reason=%s",
+            session_id,
+            dest,
+            cls,
+        )
+        return ItsmResult("failed", channel, f"unexpected error ({cls})")
+
+    if failed and not created and not commented:
+        return ItsmResult(
+            "failed",
+            channel,
+            "all operations failed",
+            failed=failed,
+        )
+    detail = (
+        f"created={created} commented={commented} skipped={skipped} failed={failed}"
+    )
+    _LOGGER.info(
+        "ITSM sync done: session=%s dest=%s provider=%s %s",
+        session_id,
+        dest,
+        channel,
+        detail,
+    )
+    return ItsmResult(
+        "sent",
+        channel,
+        detail,
+        created=created,
+        commented=commented,
+        skipped=skipped,
+        failed=failed,
+    )
+
+
+__all__ = [
+    "ITSM_FEATURE",
+    "ItsmDedupeStore",
+    "ItsmOutboundError",
+    "ItsmResult",
+    "build_finding_summary",
+    "itsm_settings",
+    "process_itsm_for_session",
+]

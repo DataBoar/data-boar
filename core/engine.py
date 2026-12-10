@@ -609,6 +609,7 @@ class AuditEngine:
             "_scan_progress": self._scan_progress,
             "_validate_crypto": validate_crypto_enabled(self.config),
             "_postgres_posture": postgres_posture_allowed(self.config),
+            "_vector_probe": dict(self.config.get("vector_probe") or {}),
         }
         if t in _INTRA_TARGET_POOL_TYPES:
             # #1820: local/NFS-mounted trees get a pool inside the tier budget.

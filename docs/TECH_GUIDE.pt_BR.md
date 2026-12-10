@@ -841,9 +841,12 @@ Três recursos Pro+ compartilham uma única visão só de metadados de uma sess�
 | Planilha de evidências RoPA + JSON | `--export-ropa SESSION_ID` | `core/ropa_export.py` | `ropa_export` |
 | Export SARIF 2.1.0 | `--export-sarif SESSION_ID` | `core/sarif_export.py` | `findings_siem_push` |
 | Push pós-varredura para SIEM / webhook | `notifications.findings_push` | `core/findings_push.py`, gancho em `utils/notify.py` | `findings_siem_push` |
+| Incidentes ITSM pós-varredura (Jira / ServiceNow) | `notifications.itsm` | `core/itsm_outbound.py`, gancho `_maybe_sync_itsm` em `utils/notify.py` | `findings_siem_push` |
 
 - **Gate de tier:** as duas chaves são entradas explícitas `Tier.PRO_PLUS` em `FEATURE_TIER_MAP`. Os exports de CLI chamam `require_feature` e saem com **2** em tier inferior; o push é fail-soft (ignorado com aviso, auditado em `notification_send_log`). `Tier.OPEN` contorna como no restante.
-- **Validação de config:** `config/loader.py` valida `ropa:` (chaves desconhecidas rejeitadas, tamanhos limitados) e `notifications.findings_push` (regra https/loopback, sem credenciais embutidas, segredos literais recusados, `auth_env` com os prefixos de credencial e o gate de hosts do operador no modo estrito). O `payload_template` opcional mapeia nomes de campos de sessão e de achado permitidos para JSON do consumidor (`format` deve permanecer `json`); quando ausente, `core/findings_push.build_push_body` emite o envelope padrão `data-boar.findings-push` sem mudança.
+- **Validação de config:** `config/loader.py` valida `ropa:` (chaves desconhecidas rejeitadas, tamanhos limitados), `notifications.findings_push` (regra https/loopback, sem credenciais embutidas, segredos literais recusados, `auth_env` com os prefixos de credencial e o gate de hosts do operador no modo estrito) e `notifications.itsm` (`normalize_itsm`: `provider` jira|servicenow, `project_key` obrigatório para Jira com `enabled`, mesmas regras de URL/auth de `base_url` que o push). O `payload_template` opcional mapeia nomes de campos de sessão e de achado permitidos para JSON do consumidor (`format` deve permanecer `json`); quando ausente, `core/findings_push.build_push_body` emite o envelope padrão `data-boar.findings-push` sem mudança. O adaptador `slack` exige só `webhook_env` (sem `url` no YAML); o loader recusa `url`, `auth_env`, `payload_template` e `format` diferente de `json` para esse adaptador.
+- **Saída ITSM:** `core/itsm_outbound.process_itsm_for_session` mapeia cada `FindingRecord` no escopo para Jira `POST /rest/api/3/issue` ou ServiceNow `POST /api/now/table/incident`; prioridade/urgência segue a sensibilidade. Dedupe por impressão digital em SQLite auxiliar (`itsm_ticket_links`); `on_duplicate: comment` envia comentário Jira ou `work_notes` no ServiceNow. Mesmo transporte HTTP pinado do push de achados; fail-soft (nunca bloqueia a varredura).
+- **Adaptador Slack (`adapter: slack`):** `core/findings_push._slack_push_bodies` monta um payload Block Kit de varredura concluída e um POST por achado **HIGH** novo no escopo (somente metadados de `FindingRecord`). A URL de saída vem em tempo de execução de `os.environ[webhook_env]`; `_auth_headers` fica vazio. Vários corpos reutilizam o mesmo transporte HTTP pinado e linhas de auditoria por tentativa que um POST único.
 - **Linha de base do delta:** a sessão anterior mais recente com status `completed` ou `completed_errors` e o mesmo `config_scope_hash` (quando ambos são conhecidos). Sem linha de base → campos de delta `null`.
 - **Transporte do push:** `http.client` com conexão fixada nos endereços validados pelo guarda SSRF (verificação TLS contra o nome de host configurado, TLS mínimo 1.2), sem redirecionamentos, leitura de resposta limitada, tentativas limitadas com backoff injetável (os testes não dormem).
 - **Testes:** todos offline (`http.server` em loopback, porta efêmera, certificado autoassinado para o caminho TLS); o SARIF é validado contra um subconjunto estrutural do schema 2.1.0.
@@ -1115,6 +1118,16 @@ O detetor RAG (`core/rag_table_detector.py`) sinaliza tabelas que têm tanto uma
 - **Injeção de dependência call‑scope:** o detetor aceita um parâmetro `exposure_lens` (ou um constructor / setter de nível de módulo) para que o teste QA possa injetar um stub; uma chamada sem o parâmetro sempre usa o módulo canonical default, nunca a lente deixada para trás por uma chamada anterior.
 
 As perguntas em aberto do detetor RAG seguem as **Q1–Q3** da **T1.3** (lente de exposição); opt‑in de postura e `partial_resume` usam as mesmas respostas adotadas salvo DT futuro só para RAG.
+
+### T1.5b — Wiring da sonda de exposição em vetores (issue #2488)
+
+Módulo: `core/vector_exposure_probe.py`. Config: `config/loader.py` → `normalize_config` → `vector_probe` (`enabled`, `embedding_url`, `max_sample_rows`, `time_budget_seconds`).
+
+**Caminho do scan:** `AuditEngine` injeta `_vector_probe` no config do target SQL (`core/engine.py`). Depois que o `SQLConnector` grava achados de coluna, `_save_postgres_posture` chama `collect_postgres_posture(..., vector_probe=..., database_findings=get_findings()[0], target_name=...)`. `_run_rag` roda o detetor RAG e, com `enabled`, `enrich_rag_tables_for_posture`.
+
+**Caminho do relatório:** `report/generator.py` → `_postgres_posture_rows` adiciona nas linhas `Kind: rag_table` as colunas *Derived from PII*, *V2 score*, *V2 rows sampled*, *V2 nearest row ids*.
+
+V2 só roda quando `embedding_url` resolve para um cliente (hoje: `stub://<dim>` em testes/demo). Falhas são por tabela (`vector_probe_v2_status`) e não abortam a coleta de postura.
 
 ## Licença e direitos autorais
 

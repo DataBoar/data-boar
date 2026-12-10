@@ -54,6 +54,10 @@ def _sample_payload(**overrides: object) -> dict:
                         "text_column": "content",
                         "access_exposure_flag": "public_readable",
                         "policy_risk": None,
+                        "derived_from_pii": True,
+                        "v2_score": 0.42,
+                        "v2_rows_sampled": 3,
+                        "v2_nearest_row_ids": ["7", "8"],
                     }
                 ],
             },
@@ -99,6 +103,10 @@ def test_dt1_6_23_posture_rows_filter_and_order():
     assert (
         kinds.index("table") < kinds.index("rag_table") < kinds.index("storage_bucket")
     )
+    rag_row = next(r for r in rows if r["Kind"] == "rag_table")
+    assert rag_row["Derived from PII"] == "yes"
+    assert rag_row["V2 score"] == 0.42
+    assert rag_row["V2 nearest row ids"] == "7,8"
 
 
 def test_dt1_6_24_lens_rows_unavailable_truncated_resume():

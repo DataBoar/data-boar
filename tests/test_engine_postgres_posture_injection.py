@@ -30,6 +30,7 @@ def test_dt1_6_22_engine_injects_postgres_posture(
     )
 
     cfg = {
+        "vector_probe": {"enabled": True, "embedding_url": "stub://8"},
         "targets": [
             {
                 "name": "pg-inject",
@@ -44,3 +45,4 @@ def test_dt1_6_22_engine_injects_postgres_posture(
     eng = AuditEngine(cfg, db_path=str(tmp_path / "inj.db"))
     eng._run_target(cfg["targets"][0])
     assert captured["config"].get("_postgres_posture") is sentinel
+    assert captured["config"].get("_vector_probe", {}).get("enabled") is True

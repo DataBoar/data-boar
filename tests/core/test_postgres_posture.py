@@ -252,6 +252,81 @@ def test_dt1_6_9_storage_inventory_empty_with_buckets(monkeypatch: pytest.Monkey
     assert storage["error"] == "inventory_empty_with_buckets"
 
 
+def test_vector_probe_wires_into_rag_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    script = exposure_base_script()
+    script["select id,"] = [(1, [1.0, 0.0, 0.0])]
+    monkeypatch.setattr(
+        "core.postgres_posture.rag_table_detector.detect_rag_tables",
+        lambda _c: [
+            {
+                "schema": "public",
+                "table": "kb",
+                "vector_column": "embedding",
+                "text_column": "body",
+            }
+        ],
+    )
+    conn = FakeConn(script)
+    eng = make_autocommit_engine(conn)
+    findings = [
+        {
+            "target_name": "pg-vp",
+            "schema_name": "public",
+            "table_name": "kb",
+            "column_name": "body",
+            "sensitivity_level": "HIGH",
+        },
+        {
+            "target_name": "other",
+            "schema_name": "public",
+            "table_name": "kb",
+            "column_name": "body",
+            "sensitivity_level": "HIGH",
+        },
+    ]
+    payload = collect_postgres_posture(
+        eng,
+        {},
+        partial_resume=False,
+        vector_probe={
+            "enabled": True,
+            "embedding_url": "stub://3",
+            "max_sample_rows": 5,
+            "time_budget_seconds": 5,
+        },
+        database_findings=findings,
+        target_name="pg-vp",
+    )
+    rag = payload["postgres_posture"]["rag"]
+    assert rag["tables"][0]["derived_from_pii"] is True
+    assert rag["tables"][0].get("v2_score") is not None
+    assert "vector_probe" in rag
+    assert rag["vector_probe"]["enabled"] is True
+
+
+def test_vector_probe_default_off_rag_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    script = exposure_base_script()
+    monkeypatch.setattr(
+        "core.postgres_posture.rag_table_detector.detect_rag_tables",
+        lambda _c: [
+            {
+                "schema": "public",
+                "table": "kb",
+                "vector_column": "embedding",
+                "text_column": "body",
+            }
+        ],
+    )
+    conn = FakeConn(script)
+    eng = make_autocommit_engine(conn)
+    payload = collect_postgres_posture(eng, {}, partial_resume=False)
+    row = payload["postgres_posture"]["rag"]["tables"][0]
+    assert "derived_from_pii" not in row
+    assert "vector_probe" not in payload["postgres_posture"]["rag"]
+
+
 def test_dt1_6_10_rag_failure_isolated(monkeypatch: pytest.MonkeyPatch):
     script = exposure_base_script()
     monkeypatch.setattr(

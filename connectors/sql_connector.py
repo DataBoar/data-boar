@@ -1460,11 +1460,22 @@ class SQLConnector:
         try:
             with self._high_lock:
                 high_snapshot = dict(self._high_tables)
+            vector_probe = self.config.get("_vector_probe") or {}
+            db_rows: list[dict[str, Any]] = []
+            if vector_probe.get("enabled") and hasattr(self.db_manager, "get_findings"):
+                try:
+                    raw = self.db_manager.get_findings()
+                    db_rows = list((raw[0] if raw else []) or [])
+                except (TypeError, ValueError, IndexError, AttributeError):
+                    db_rows = []
             payload = collect_postgres_posture(
                 self.engine,
                 high_snapshot,
                 partial_resume=partial_resume,
                 inter_query_delay_s=self._inter_query_delay_s,
+                vector_probe=vector_probe,
+                database_findings=db_rows,
+                target_name=target_name,
             )
             self.db_manager.save_data_source_inventory(
                 target_name=target_name,

@@ -116,6 +116,19 @@ The RAG detector (`core/rag_table_detector.py`) flags tables that have both a `v
 - **Negative cases:** a vector‑only table (no text sibling) is not flagged; a text‑only table (no vector column) is not flagged.
 - **Call‑scope dependency injection:** the detector accepts an `exposure_lens` parameter (or a constructor / module‑level setter) so the QA test can inject a stub; a call without the parameter always uses the canonical default module, never the lens left behind by a previous call.
 
+### T1.5b — Vector exposure probe (opt‑in, issue #2488)
+
+Root YAML block `vector_probe:` is **off by default** (`enabled: false`). When enabled, the postgres posture step (after column findings are stored for the same target) augments each **RAG** row in `postgres_posture.rag.tables` and the **PostgreSQL exposure** Excel sheet:
+
+| Signal | Meaning |
+| ------ | ------- |
+| **Derived from PII** (V1) | A MEDIUM/HIGH database finding existed on the **text** sibling column for that table in this scan target. |
+| **V2 score / row ids** | Read‑only canary embeddings compared against a bounded `SELECT` sample of the vector column (`max_sample_rows`, `time_budget_seconds`). Only numeric scores and row identifiers are emitted — never vector literals or text column values. |
+
+Set `embedding_url: stub://8` for lab/demo without HTTP. HTTPS embedding endpoints are operator‑side; the product does not ship vendor credentials.
+
+**Evidence, not conclusion:** a high similarity score does not prove sensitive data in embeddings; a low score does **not** certify a “clean” vector column. See `core/vector_exposure_probe.py` disclaimer. Demo: `scripts/demo_vector_probe.py` with `DATABASE_URL` after applying `tests/fixtures/pgvector_synthetic/schema.sql`.
+
 **Perguntas em aberto (para o PM; suposição adotada entre parênteses):**
 
 - **Q1** (cliente/produto) O marcador `public_readable` deve continuar com esse nome em Postgres não‑Supabase, ou o relatório deve mostrar o fato (“RLS off”, “PUBLIC grant”) em vez do rótulo? (Adotada: rótulo do T1.3 como está + nota fixa na aba. Se a resposta for “fato”, muda o módulo T1.3 e as colunas da aba: R2.)
@@ -1817,7 +1830,7 @@ notifications:
   findings_push:
     enabled: true
     url: "https://splunk.example.test:8088/services/collector/event"   # or ${API_SIEM_URL}
-    adapter: splunk_hec          # webhook (default) | splunk_hec
+    adapter: splunk_hec          # webhook (default) | splunk_hec | slack
     format: json                 # json (default) | sarif
     auth_env: API_SIEM_TOKEN     # NAME of an environment variable; the token is never in the file
     findings_scope: new          # new (default; first scan sends all) | all
@@ -1862,6 +1875,50 @@ notifications:
 - **Logs:** logs and the audit table carry only `scheme://host:port` and fixed error classes — never the URL path or query, the token, or raw exception text.
 - **One-shot CLI:** the process waits (up to 120 s) for the notification thread before exiting.
 - Out of scope here: a Prometheus `/metrics` endpoint, a Signal channel and syslog (RFC 5424) output.
+
+#### 5.2.1 Slack incoming webhook (findings push)
+
+Use `adapter: slack` to POST **Block Kit** JSON to a Slack **incoming webhook**. The full webhook URL lives **only** in an environment variable named by `webhook_env` (prefix rules match other credential env vars). Do **not** set `url`, `auth_env`, `format`, or `payload_template` for this adapter.
+
+When a scan finishes (same hook as other findings push), the app sends:
+
+1. One message — scan complete with session id, finding counts, delta (`new` / `resolved`), and how many rows were in scope for the push.
+2. One message per **new** finding in the current scope whose sensitivity is **HIGH** — location, patterns, sensitivity, and norm tag only (no matched text).
+
+```yaml
+notifications:
+  enabled: true
+  findings_push:
+    enabled: true
+    adapter: slack
+    webhook_env: API_SLACK_FINDINGS_WEBHOOK_URL
+    findings_scope: new
+    # allow_private_networks: true   # only for lab loopback mocks
+```
+
+Export `API_SLACK_FINDINGS_WEBHOOK_URL` on the operator host to the HTTPS URL Slack issued. Transport uses the same pinned SSRF guard, retry policy, Pro+ tier gate (`findings_siem_push`), and log redaction as §5.2. Default remains **off** until both `enabled` flags are true.
+
+#### 5.2.2 ITSM incident sync (Jira / ServiceNow, Pro+)
+
+`notifications.itsm` creates or updates **incidents from finding metadata only** (no samples). Data Boar is not a workflow tool: one ticket per stable finding fingerprint; repeats add a **comment** (or **skip**) instead of opening duplicates. Feature gate: `findings_siem_push` (Pro+), same as §5.2. Default **off** until `notifications.enabled` and `notifications.itsm.enabled` are both true.
+
+```yaml
+notifications:
+  enabled: true
+  itsm:
+    enabled: true
+    provider: jira              # jira | servicenow
+    base_url: "https://jira.example.test"   # or http://127.0.0.1 for lab mocks
+    auth_env: API_JIRA_TOKEN
+    user_env: API_JIRA_USER       # Basic auth (typical for Jira Cloud)
+    project_key: SEC
+    issue_type: Task
+    findings_scope: new           # new | all
+    on_duplicate: comment         # comment | skip
+    # allow_private_networks: true   # lab loopback only
+```
+
+ServiceNow example: `provider: servicenow`, `base_url` to the instance, `auth_env` / `user_env` for Basic auth, POST `/api/now/table/incident` and PATCH work notes on duplicates. Transport: HTTPS required (plain `http` only on loopback), SSRF guard + pinned IP, no redirects, bounded retries. Dedupe links live in a sidecar SQLite file next to `sqlite_path` unless `dedupe_db_path` is set. **Wiring:** after each finished scan, `notify_scan_complete_sync` runs ITSM sync via `utils/notify._maybe_sync_itsm` (same post-scan path as `findings_push`; fail-soft; off by default).
 
 ### 5.3 RoPA evidence export (Pro+)
 

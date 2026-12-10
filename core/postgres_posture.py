@@ -41,6 +41,9 @@ def collect_postgres_posture(
     *,
     partial_resume: bool,
     inter_query_delay_s: float = 0.0,
+    vector_probe: dict[str, Any] | None = None,
+    database_findings: list[dict[str, Any]] | None = None,
+    target_name: str | None = None,
 ) -> dict[str, Any]:
     """Build JSON-serializable posture payload; never raises on database errors."""
     exposure = _empty_lens_block("tables")
@@ -51,7 +54,13 @@ def collect_postgres_posture(
     try:
         with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
             exposure = _run_exposure(conn, high_tables, inter_query_delay_s)
-            rag = _run_rag(conn, inter_query_delay_s)
+            rag = _run_rag(
+                conn,
+                inter_query_delay_s,
+                vector_probe=vector_probe,
+                database_findings=database_findings,
+                target_name=target_name,
+            )
             storage, supabase_storage_schema = _run_storage(conn, inter_query_delay_s)
     except Exception as exc:
         err = type(exc).__name__
@@ -159,7 +168,14 @@ def _run_exposure(
     }
 
 
-def _run_rag(conn: Any, delay_s: float) -> dict[str, Any]:
+def _run_rag(
+    conn: Any,
+    delay_s: float,
+    *,
+    vector_probe: dict[str, Any] | None = None,
+    database_findings: list[dict[str, Any]] | None = None,
+    target_name: str | None = None,
+) -> dict[str, Any]:
     try:
         _maybe_sleep(delay_s)
         conn.execute(_RAG_PREFLIGHT)
@@ -181,12 +197,32 @@ def _run_rag(conn: Any, delay_s: float) -> dict[str, Any]:
             "tables": [],
         }
     truncated = len(rows) > MAX_POSTURE_ROWS
-    return {
+    rows = rows[:MAX_POSTURE_ROWS]
+    vector_probe_meta: dict[str, Any] | None = None
+    if vector_probe and vector_probe.get("enabled"):
+        from core.vector_exposure_probe import (
+            enrich_rag_tables_for_posture,
+            filter_database_findings_for_target,
+        )
+
+        scoped = filter_database_findings_for_target(
+            database_findings or [], target_name
+        )
+        rows, vector_probe_meta = enrich_rag_tables_for_posture(
+            rows,
+            vector_probe=vector_probe,
+            database_findings=scoped,
+            connection=conn,
+        )
+    block: dict[str, Any] = {
         "status": "ran",
         "error": None,
         "truncated": truncated,
-        "tables": rows[:MAX_POSTURE_ROWS],
+        "tables": rows,
     }
+    if vector_probe_meta is not None:
+        block["vector_probe"] = vector_probe_meta
+    return block
 
 
 def _run_storage(conn: Any, delay_s: float) -> tuple[dict[str, Any], bool]:
