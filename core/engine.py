@@ -94,6 +94,7 @@ try:
     import connectors.sharepoint_connector
 except ImportError:
     pass  # optional connector not installed
+import connectors.exchange_online_connector  # noqa: F401 - Graph mail (M365 epic)
 import connectors.sharepoint_online_connector  # noqa: F401 - httpx only (2206.1)
 import connectors.object_storage_connector  # httpx and defusedxml only (2306.2)
 
@@ -655,6 +656,7 @@ class AuditEngine:
             elif t in (
                 "sharepoint",
                 "sharepoint_online",
+                "exchange_online",
                 "webdav",
                 "smb",
                 "cifs",

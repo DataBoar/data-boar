@@ -43,7 +43,7 @@ from collections import deque
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import httpx
 
@@ -208,6 +208,10 @@ def install_download_log_filter(suffixes: Any) -> None:
 # ----------------------------------------------------------------------------
 
 
+_DELTA_STATE_MARKER = "databoar-m365-graph-delta"
+_DELTA_STATE_VERSION = "1"
+
+
 class _Settings(NamedTuple):
     tenant: str
     client_id: str
@@ -232,6 +236,91 @@ class _Settings(NamedTuple):
     assertion_lifetime: int
     cred_paths: m365_app_only_auth.AppOnlyCredentialPaths | None
     users: m365_app_only_auth.AppOnlyUserScope | None
+    sync_mode: str
+    delta_state_path: Path | None
+
+
+def _parse_sync_settings(cfg: dict[str, Any]) -> tuple[str, Path | None]:
+    """Optional ``sync`` block: ``full`` (default) or ``delta`` with a state file path."""
+    sync = cfg.get("sync")
+    if sync is None:
+        return "full", None
+    if not isinstance(sync, dict):
+        raise _config_error("sync must be a mapping")
+    mode = sync.get("mode", "full")
+    if mode == "full":
+        return "full", None
+    if mode != "delta":
+        raise _config_error("sync.mode must be 'full' or 'delta'")
+    raw = sync.get("delta_state_path")
+    if not isinstance(raw, str) or not raw or not os.path.isabs(raw):
+        raise _config_error("sync.delta_state_path must be an absolute file path")
+    return "delta", Path(raw).resolve()
+
+
+def _load_delta_state(
+    path: Path, *, graph_host: str, graph_prefix: bytes
+) -> dict[str, str]:
+    if not os.path.lexists(path):
+        return {}
+    from core.l3_transformed_rows import L3ContainmentError, verify_owner_containment
+
+    try:
+        verify_owner_containment(path)
+        raw = path.read_text(encoding="utf-8")
+        data = json.loads(raw)
+    except (OSError, ValueError, L3ContainmentError):
+        return {}
+    if (
+        not isinstance(data, dict)
+        or data.get("format") != _DELTA_STATE_MARKER
+        or data.get("version") != _DELTA_STATE_VERSION
+    ):
+        return {}
+    drives = data.get("drives")
+    if not isinstance(drives, dict):
+        return {}
+    out: dict[str, str] = {}
+    for key, link in drives.items():
+        if not isinstance(key, str) or not isinstance(link, str):
+            continue
+        safe = _safe_next_link(link, graph_host, graph_prefix)
+        if safe is not None:
+            out[key] = str(safe)
+    return out
+
+
+def _save_delta_state(
+    path: Path,
+    drives: dict[str, str],
+    *,
+    graph_host: str,
+    graph_prefix: bytes,
+) -> None:
+    from core.l3_transformed_rows import L3ContainmentError, persist_l3_body
+
+    safe: dict[str, str] = {}
+    for key, link in drives.items():
+        if not isinstance(key, str) or not isinstance(link, str):
+            continue
+        url = _safe_next_link(link, graph_host, graph_prefix)
+        if url is not None:
+            safe[key] = str(url)
+    parent = path.parent
+    try:
+        if not os.path.lexists(parent):
+            os.mkdir(parent, stat.S_IRWXU)
+            os.chmod(parent, stat.S_IRWXU)
+        body = json.dumps(
+            {
+                "format": _DELTA_STATE_MARKER,
+                "version": _DELTA_STATE_VERSION,
+                "drives": safe,
+            }
+        )
+        persist_l3_body(path, body)
+    except (OSError, L3ContainmentError):
+        return
 
 
 def _config_error(message: str) -> SharePointOnlineError:
@@ -503,6 +592,7 @@ def _validate(cfg: dict[str, Any]) -> _Settings:
                 "with a dot and have at least two labels"
             )
         _operator_approves_hosts(cfg)
+        sync_mode, delta_state_path = _parse_sync_settings(cfg)
         return _Settings(
             tenant=str(auth.get("tenant")),
             client_id=str(auth.get("client_id")),
@@ -527,6 +617,8 @@ def _validate(cfg: dict[str, Any]) -> _Settings:
             assertion_lifetime=cred_paths.assertion_lifetime_seconds,
             cred_paths=cred_paths,
             users=users,
+            sync_mode=sync_mode,
+            delta_state_path=delta_state_path,
         )
 
     missing = missing_required_keys(cfg, REQUIRED_KEYS)
@@ -589,6 +681,7 @@ def _validate(cfg: dict[str, Any]) -> _Settings:
             raise _config_error("root_folder_id has an invalid format")
         root_folder_id = raw_id
 
+    sync_mode, delta_state_path = _parse_sync_settings(cfg)
     return _Settings(
         tenant=tenant,
         client_id=client_id,
@@ -613,6 +706,8 @@ def _validate(cfg: dict[str, Any]) -> _Settings:
         assertion_lifetime=0,
         cred_paths=None,
         users=None,
+        sync_mode=sync_mode,
+        delta_state_path=delta_state_path,
     )
 
 
@@ -858,6 +953,9 @@ class SharePointOnlineConnector:
                 _restrict_temp_dir(self._tmpdir)
                 if self._settings is not None and self._settings.mode == "app_only":
                     self._run_app_only_scan(client, counts, stats)
+                elif self._settings is not None and self._settings.sync_mode == "delta":
+                    for item in self._walk_delta(client, stats):
+                        self._handle_item(client, item, counts, stats)
                 else:
                     for item in self._walk(client, stats):
                         self._handle_item(client, item, counts, stats)
@@ -1163,6 +1261,7 @@ class SharePointOnlineConnector:
                 graph_host=settings.graph_host,
                 graph_prefix=settings.graph_prefix,
                 download_suffixes=settings.download_suffixes,
+                allow_delta=settings.sync_mode == "delta",
             )
             if problem:
                 raise SharePointOnlineError("scope_violation", problem)
@@ -1799,6 +1898,172 @@ class SharePointOnlineConnector:
         if isinstance(value.get("folder"), dict) or isinstance(value.get("file"), dict):
             return None
         return "no_facet"
+
+    def _delta_drive_key(self) -> str:
+        return f"me:drive:{self._drive_id or 'unknown'}"
+
+    def _display_path_for_delta_row(
+        self, value: dict[str, Any], root_display: str
+    ) -> str | None:
+        parent = value.get("parentReference")
+        if not isinstance(parent, dict):
+            return None
+        raw_path = parent.get("path")
+        name = value.get("name")
+        if not isinstance(raw_path, str) or not isinstance(name, str) or not name:
+            return None
+        marker = "/drive/root:"
+        if marker not in raw_path:
+            return None
+        tail = unquote(raw_path.split(marker, 1)[1])
+        folder_path = "/" + tail.strip("/") if tail.strip("/") else ""
+        if folder_path:
+            parent_display = f"onedrive:{folder_path}"
+        else:
+            parent_display = "onedrive:"
+        display = f"{parent_display}/{name}"
+        if not display.startswith(root_display):
+            return None
+        return display
+
+    def _walk_delta(
+        self, client: httpx.Client, stats: dict[str, int]
+    ) -> Iterator[_Item]:
+        """Incremental enumeration via Graph ``/drive/root/delta`` (delegated ``me`` drive)."""
+        settings = self._settings
+        if settings is None or settings.delta_state_path is None:
+            raise SharePointOnlineError(
+                "config_error", "delta scan needs sync.delta_state_path"
+            )
+        root_display = self._resolve_root(client)[1]
+        state_path = settings.delta_state_path
+        stored = _load_delta_state(
+            state_path,
+            graph_host=settings.graph_host,
+            graph_prefix=settings.graph_prefix,
+        )
+        drive_key = self._delta_drive_key()
+        if drive_key in stored:
+            url: httpx.URL | str = stored[drive_key]
+        else:
+            url = httpx.URL(
+                f"{settings.graph_root}/me/drive/root/delta?$top={settings.page_size}"
+            )
+        try:
+            yield from self._yield_delta_pages(
+                client, stats, root_display, url, drive_key, stored, state_path
+            )
+        except SharePointOnlineError as failure:
+            if failure.reason == "not_found" and "HTTP 410" in failure.detail:
+                yield from self._walk(client, stats)
+                return
+            raise
+
+    def _yield_delta_pages(
+        self,
+        client: httpx.Client,
+        stats: dict[str, int],
+        root_display: str,
+        url: httpx.URL | str,
+        drive_key: str,
+        stored: dict[str, str],
+        state_path: Path,
+    ) -> Iterator[_Item]:
+        settings = self._settings
+        assert settings is not None
+        current = httpx.URL(url) if isinstance(url, str) else url
+        seen_links = {str(current)}
+        pages = 0
+        latest_link: str | None = None
+        while True:
+            resp = self._graph_get(client, current, where="drive.delta")
+            try:
+                status = resp.status_code
+                if status == 410:
+                    raise _status_failure(status, "drive.delta")
+                if status != 200:
+                    raise _status_failure(status, "drive.delta")
+                try:
+                    body = resp.json()
+                except ValueError:
+                    body = None
+            finally:
+                resp.close()
+            if not isinstance(body, dict):
+                raise SharePointOnlineError(
+                    "unreachable",
+                    "drive.delta: malformed response from Microsoft Graph",
+                )
+            pages += 1
+            values = body.get("value")
+            if isinstance(values, list):
+                for value in values:
+                    if not isinstance(value, dict):
+                        continue
+                    display = self._display_path_for_delta_row(value, root_display)
+                    if display is None:
+                        continue
+                    stats["listed"] += 1
+                    parent_display = display.rsplit("/", 1)[0]
+                    item = self._to_item(value, parent_display)
+                    item = _Item(
+                        item.kind,
+                        display,
+                        item.name,
+                        item.item_id,
+                        item.size,
+                        item.skipped_reason,
+                        item.failure,
+                    )
+                    names = settings.include_names
+                    if (
+                        names
+                        and item.kind == "file"
+                        and item.skipped_reason is None
+                        and item.name not in names
+                    ):
+                        continue
+                    rel_depth = max(
+                        0, len(display[len(root_display) :].strip("/").split("/"))
+                    )
+                    if rel_depth > settings.max_depth:
+                        stats["depth_limited"] += 1
+                        continue
+                    yield item
+            next_link = body.get("@odata.nextLink")
+            delta_link = body.get("@odata.deltaLink")
+            if isinstance(delta_link, str):
+                safe = _safe_next_link(
+                    delta_link, settings.graph_host, settings.graph_prefix
+                )
+                if safe is not None:
+                    latest_link = str(safe)
+            if next_link is None:
+                break
+            next_url = _safe_next_link(
+                next_link, settings.graph_host, settings.graph_prefix
+            )
+            if next_url is None or str(next_url) in seen_links:
+                raise SharePointOnlineError(
+                    "scope_violation",
+                    "drive.delta: unexpected @odata.nextLink rejected",
+                )
+            if pages >= settings.max_pages:
+                raise SharePointOnlineError(
+                    "scope_violation",
+                    "drive.delta: too many pages in one delta query",
+                )
+            seen_links.add(str(next_url))
+            current = next_url
+        if latest_link is not None:
+            merged = dict(stored)
+            merged[drive_key] = latest_link
+            _save_delta_state(
+                state_path,
+                merged,
+                graph_host=settings.graph_host,
+                graph_prefix=settings.graph_prefix,
+            )
 
     def _walk(self, client: httpx.Client, stats: dict[str, int]) -> Iterator[_Item]:
         """Breadth-first walk by item id from the resolved root folder."""

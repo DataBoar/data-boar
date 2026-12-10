@@ -26,10 +26,22 @@ from core.connector_registry import missing_required_keys
 
 _GUID = re.compile(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}")
 _FORBIDDEN_SEGMENT_CHARS = frozenset("\\*<>?:|")
+_FORBIDDEN_MAIL_SELECT = frozenset(
+    {
+        "subject",
+        "from",
+        "sender",
+        "torecipients",
+        "ccrecipients",
+        "bccrecipients",
+    }
+)
 _RESERVED_TENANTS = frozenset({"common", "consumers", "organizations"})
 _LOGIN_HOST = "login.microsoftonline.com"
 ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 GRAPH_USER_TYPE = "#microsoft.graph.user"
+# Exchange Online mail listing (``exchange_online``): minimal body scan fields only.
+GRAPH_MAIL_MESSAGES_SELECT = "id,hasAttachments,body"
 _MAX_CREDENTIAL_FILE_BYTES = 1_048_576  # certificate and private key files
 
 APP_ONLY_REQUIRED_KEYS = [
@@ -557,23 +569,42 @@ def build_client_assertion(
     return f"{signing_input}.{_b64url(signature)}"
 
 
-def _graph_path_allowed(rest: str) -> bool:
+def _mail_select_ok(query: str | bytes) -> bool:
+    raw = query.decode("ascii") if isinstance(query, bytes) else query
+    params = parse_qs(raw)
+    if set(params) - {"$select", "$top", "$skiptoken"}:
+        return False
+    sel = params.get("$select", [""])[0]
+    fields = {f.strip().lower() for f in sel.split(",") if f.strip()}
+    if not fields or "id" not in fields:
+        return False
+    return not (fields & _FORBIDDEN_MAIL_SELECT)
+
+
+def _graph_path_allowed(rest: str, *, allow_delta: bool = False) -> bool:
     # The client folder name after root:/ is request data, not route structure:
     # the deny fragments and the /sites/ rule apply to the structural part only,
     # so a folder legitimately named /search or /Docs/permissions stays readable
     # (T8.4 section 5). No fragment is removed.
+    if allow_delta and re.fullmatch(r"/users/[^/]+/drive/root/delta", rest):
+        return True
+    if re.fullmatch(r"/users/[^/]+/messages", rest):
+        return True
+    if re.fullmatch(r"/users/[^/]+/messages/[^/]+/attachments", rest):
+        return True
+    if re.fullmatch(r"/users/[^/]+/messages/[^/]+/attachments/[^/]+/\$value", rest):
+        return True
     root_marker = rest.find("root:")
     structural = rest if root_marker < 0 else rest[: root_marker + len("root:")]
     if structural.startswith("/me") or "/sites/" in structural:
         return False
-    for fragment in (
+    deny_fragments = (
         "$batch",
         "/permissions",
         "/createLink",
         "/invite",
         "/sendMail",
         "/subscriptions",
-        "/delta",
         "/search",
         "/workbook",
         "/preview",
@@ -583,7 +614,10 @@ def _graph_path_allowed(rest: str) -> bool:
         "/assignSensitivityLabel",
         "/restore",
         "/copy",
-    ):
+    )
+    if not allow_delta:
+        deny_fragments = ("/delta", *deny_fragments)
+    for fragment in deny_fragments:
         if fragment in structural:
             return False
     if re.fullmatch(r"/groups/[^/]+/members", rest):
@@ -601,7 +635,26 @@ def _graph_path_allowed(rest: str) -> bool:
     m = re.fullmatch(r"/users/[^/]+/drive/items/[^/]+/content", rest)
     if m:
         return True
+    if re.fullmatch(r"/users/[^/]+/messages", rest):
+        return True
+    if re.fullmatch(r"/users/[^/]+/messages/[^/]+/attachments", rest):
+        return True
+    if re.fullmatch(r"/users/[^/]+/messages/[^/]+/attachments/[^/]+/\$value", rest):
+        return True
     return False
+
+
+def _mail_messages_query_allowed(q: dict[str, list[str]]) -> bool:
+    allowed_keys = {"$select", "$top", "$skiptoken"}
+    if set(q) - allowed_keys:
+        return False
+    if "$select" in q and q.get("$select") != [GRAPH_MAIL_MESSAGES_SELECT]:
+        return False
+    if "$top" in q:
+        top_raw = q["$top"][0] if q["$top"] else ""
+        if not top_raw.isdigit() or not 1 <= int(top_raw) <= 1000:
+            return False
+    return True
 
 
 def _download_host_allowed(host: str, suffixes: tuple[str, ...]) -> bool:
@@ -625,6 +678,7 @@ def check_request_allowed(
     graph_host: str,
     graph_prefix: bytes,
     download_suffixes: tuple[str, ...],
+    allow_delta: bool = False,
 ) -> str | None:
     if mode != "app_only":
         return None
@@ -652,11 +706,17 @@ def check_request_allowed(
     if not path.startswith(prefix):
         return "request not in the read-only allowlist"
     rest = path[len(prefix) :] or "/"
-    if not _graph_path_allowed(rest):
+    if not _graph_path_allowed(rest, allow_delta=allow_delta):
+        return "request not in the read-only allowlist"
+    if re.fullmatch(r"/users/[^/]+/messages", rest) and not _mail_select_ok(url.query):
         return "request not in the read-only allowlist"
     if re.fullmatch(r"/users/[^/]+", rest):
         q = parse_qs(url.query.decode())
         if set(q) != {"$select"} or q.get("$select") != ["id,accountEnabled"]:
+            return "request not in the read-only allowlist"
+    if re.fullmatch(r"/users/[^/]+/messages", rest):
+        q = parse_qs(url.query.decode())
+        if not _mail_messages_query_allowed(q):
             return "request not in the read-only allowlist"
     return None
 
