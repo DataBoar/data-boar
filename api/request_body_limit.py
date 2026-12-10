@@ -6,8 +6,13 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 # JSON/config and scan-start bodies: bound memory before the framework parses them.
-MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024
-REQUEST_BODY_TOO_LARGE_DETAIL = "Request body too large. Maximum size is 10 MB."
+MAX_REQUEST_BODY_BYTES = 1 * 1024 * 1024  # 1 MB global limit
+REQUEST_BODY_TOO_LARGE_DETAIL = "Request body too large. Maximum size is 1 MB."
+
+# Per-path overrides: path -> max bytes (e.g. /scan-text allows 10 MB)
+MAX_BYTES_BY_PATH = {
+    "/scan-text": 10 * 1024 * 1024,  # 10 MB for pre-LLM text scan
+}
 
 _SCOPE = dict[str, Any]
 _Receive = Callable[[], Awaitable[dict[str, Any]]]
@@ -47,6 +52,8 @@ class RequestBodySizeLimitMiddleware:
     ``Content-Length`` over the cap returns 413 without calling the app.
     Chunked (or missing length) requests accumulate real ``http.request``
     bytes and abort at the same cap so Starlette never buffers an unbounded body.
+
+    Supports per-path overrides via ``MAX_BYTES_BY_PATH`` (e.g. /scan-text 10 MB).
     """
 
     def __init__(
@@ -57,13 +64,20 @@ class RequestBodySizeLimitMiddleware:
         self.app = app
         self.max_bytes = max_bytes
 
+    def _get_limit_for_path(self, path: str) -> int:
+        """Return the body limit for the given path, falling back to global default."""
+        return MAX_BYTES_BY_PATH.get(path, self.max_bytes)
+
     async def __call__(self, scope: _SCOPE, receive: _Receive, send: _Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
+        path = scope.get("path", "")
+        limit = self._get_limit_for_path(path)
+
         declared = _content_length(scope)
-        if declared is not None and declared > self.max_bytes:
+        if declared is not None and declared > limit:
             await send_413(send)
             return
 
@@ -78,7 +92,7 @@ class RequestBodySizeLimitMiddleware:
             message = await receive()
             if message.get("type") == "http.request":
                 received += len(message.get("body") or b"")
-                if received > self.max_bytes:
+                if received > limit:
                     oversized = True
                     # Do not raise: Starlette maps receive errors to HTTP 400.
                     return {"type": "http.disconnect"}
