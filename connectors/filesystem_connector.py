@@ -127,7 +127,8 @@ def _is_odf_encrypted(path: Path) -> bool:
     containing manifest:encryption-data.
     """
     import zipfile
-    import xml.etree.ElementTree as ET
+    from defusedxml import ElementTree as ET
+    from defusedxml import DefusedXmlException
 
     try:
         with zipfile.ZipFile(path, "r") as z:
@@ -136,7 +137,12 @@ def _is_odf_encrypted(path: Path) -> bool:
                 return False
             with z.open("META-INF/manifest.xml") as f:
                 manifest_xml = f.read()
-            root = ET.fromstring(manifest_xml)
+            root = ET.fromstring(
+                manifest_xml,
+                forbid_dtd=True,
+                forbid_entities=True,
+                forbid_external=True,
+            )
             # Namespace for OpenDocument manifest
             ns = {"manifest": "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"}
             # Look for encryption-data elements
@@ -153,7 +159,7 @@ def _is_odf_encrypted(path: Path) -> bool:
                     if enc_data is not None:
                         return True
             return False
-    except Exception:
+    except (DefusedXmlException, zipfile.BadZipFile, OSError):
         # If we can't read the manifest, assume not encrypted
         return False
 

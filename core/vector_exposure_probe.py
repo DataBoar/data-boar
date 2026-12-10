@@ -13,7 +13,7 @@ import re
 import time
 from typing import Any, Protocol
 
-from sqlalchemy import text
+from sqlalchemy import column, select, table, text
 
 EVIDENCE_DISCLAIMER = (
     "Evidence only — similarity scores and row identifiers do not prove absence "
@@ -308,19 +308,21 @@ def _apply_local_statement_timeout(connection: Any, timeout_ms: int | None) -> N
 def _fetch_vector_sample(
     connection: Any,
     schema: str,
-    table: str,
+    table_name: str,
     vector_column: str,
     limit: int,
     *,
     statement_timeout_ms: int | None = None,
 ) -> list[tuple[Any, Any]]:
     _apply_local_statement_timeout(connection, statement_timeout_ms)
-    sql = (
-        f"SELECT id, {_safe_ident(vector_column)} "
-        f"FROM {_safe_ident(schema)}.{_safe_ident(table)} "
-        "LIMIT :lim"
-    )
-    result = connection.execute(text(sql).bindparams(lim=int(limit)))
+    safe_schema = _safe_ident(schema)
+    safe_table = _safe_ident(table_name)
+    safe_col = _safe_ident(vector_column)
+    # Build with SQLAlchemy Core: identifiers are validated by _safe_ident,
+    # quoting is handled by the dialect via table(..., schema=...).c[...]
+    tbl = table(safe_table, column("id"), column(safe_col), schema=safe_schema)
+    stmt = select(tbl.c.id, tbl.c[safe_col]).limit(int(limit))
+    result = connection.execute(stmt)
     fetch = getattr(result, "fetchall", None)
     if fetch is None:
         return []

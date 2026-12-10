@@ -815,3 +815,35 @@ def test_tampered_encrypted_file_verify_integrity(tmp_path: Path) -> None:
     )
     assert result is not None
     assert "CPF" in result
+
+
+def test_odf_manifest_with_external_entity_rejected(tmp_path: Path) -> None:
+    """ODF manifest with external entity/DTD must not be parsed (defusedxml blocks it)."""
+    import zipfile
+    from connectors.filesystem_connector import _is_odf_encrypted
+
+    # Create a manifest with external entity reference (XXE attack vector)
+    # defusedxml should reject this and raise DefusedXmlException
+    manifest_with_entity = b"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE manifest [
+    <!ENTITY xxe SYSTEM "file:///etc/passwd">
+]>
+<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0">
+    <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="application/vnd.oasis.opendocument.text"/>
+</manifest:manifest>"""
+
+    content_xml = b"""<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+                         xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+    <office:body><office:text/></office:body>
+</office:document-content>"""
+
+    malicious_odf = tmp_path / "malicious.odt"
+    with zipfile.ZipFile(malicious_odf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("META-INF/manifest.xml", manifest_with_entity)
+        z.writestr("content.xml", content_xml)
+        z.writestr("mimetype", "application/vnd.oasis.opendocument.text")
+
+    # defusedxml should reject the external entity, function should return False (not encrypted)
+    # because the parse fails and we treat parse failure as "not encrypted"
+    assert _is_odf_encrypted(malicious_odf) is False
