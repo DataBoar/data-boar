@@ -129,6 +129,7 @@ def _is_odf_encrypted(path: Path) -> bool:
     import zipfile
     from defusedxml import ElementTree as ET
     from defusedxml import DefusedXmlException
+    from xml.etree.ElementTree import ParseError
 
     try:
         with zipfile.ZipFile(path, "r") as z:
@@ -159,7 +160,7 @@ def _is_odf_encrypted(path: Path) -> bool:
                     if enc_data is not None:
                         return True
             return False
-    except (DefusedXmlException, zipfile.BadZipFile, OSError):
+    except (DefusedXmlException, ParseError, zipfile.BadZipFile, OSError):
         # If we can't read the manifest, assume not encrypted
         return False
 

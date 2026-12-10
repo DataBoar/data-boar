@@ -847,3 +847,27 @@ def test_odf_manifest_with_external_entity_rejected(tmp_path: Path) -> None:
     # defusedxml should reject the external entity, function should return False (not encrypted)
     # because the parse fails and we treat parse failure as "not encrypted"
     assert _is_odf_encrypted(malicious_odf) is False
+
+
+def test_odf_manifest_malformed_returns_not_encrypted(tmp_path: Path) -> None:
+    """Malformed (not well-formed) manifest.xml must not raise; function returns False."""
+    import zipfile
+    from connectors.filesystem_connector import _is_odf_encrypted
+
+    # Create a manifest with invalid XML (not well-formed)
+    malformed_manifest = b"<not xml"
+
+    content_xml = b"""<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+                         xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+    <office:body><office:text/></office:body>
+</office:document-content>"""
+
+    malformed_odf = tmp_path / "malformed.odt"
+    with zipfile.ZipFile(malformed_odf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("META-INF/manifest.xml", malformed_manifest)
+        z.writestr("content.xml", content_xml)
+        z.writestr("mimetype", "application/vnd.oasis.opendocument.text")
+
+    # ParseError should be caught; function returns False (not encrypted)
+    assert _is_odf_encrypted(malformed_odf) is False
