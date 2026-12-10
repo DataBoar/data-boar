@@ -107,11 +107,6 @@ def _read_password_protected_office(
                     if shape.has_text_frame:
                         for para in shape.text_frame.paragraphs:
                             parts.append(para.text)
-            # Explicitly release resources to avoid unclosed file handles (python-pptx issue)
-            try:
-                prs._element = None
-            except Exception:
-                pass
             return " ".join(parts)
         elif ext in (".xlsx", ".xls", ".xlsm"):
             import pandas as pd
@@ -122,6 +117,45 @@ def _read_password_protected_office(
         return None
 
     return None
+
+
+def _is_odf_encrypted(path: Path) -> bool:
+    """
+    Check if an ODF file is encrypted by examining its manifest.
+
+    ODF encrypted files carry a META-INF/manifest.xml with entries
+    containing manifest:encryption-data.
+    """
+    import zipfile
+    import xml.etree.ElementTree as ET
+
+    try:
+        with zipfile.ZipFile(path, "r") as z:
+            # Check if manifest exists
+            if "META-INF/manifest.xml" not in z.namelist():
+                return False
+            with z.open("META-INF/manifest.xml") as f:
+                manifest_xml = f.read()
+            root = ET.fromstring(manifest_xml)
+            # Namespace for OpenDocument manifest
+            ns = {"manifest": "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"}
+            # Look for encryption-data elements
+            for file_entry in root.findall(".//manifest:file-entry", ns):
+                if file_entry.get(
+                    "{urn:oasis:names:tc:opendocument:xmlns:manifest:1.0}media-type"
+                ) in (
+                    "application/vnd.oasis.opendocument.text",
+                    "application/vnd.oasis.opendocument.spreadsheet",
+                    "application/vnd.oasis.opendocument.presentation",
+                ):
+                    # Check if this entry has encryption-data child
+                    enc_data = file_entry.find("manifest:encryption-data", ns)
+                    if enc_data is not None:
+                        return True
+            return False
+    except Exception:
+        # If we can't read the manifest, assume not encrypted
+        return False
 
 
 # Default cap for total uncompressed bytes per member when scanning inside archives.
@@ -603,11 +637,13 @@ def _read_text_sample(
                 ]
                 return finalize(" ".join(parts)[:max_chars])
             except Exception:
-                if on_read_barrier is not None:
-                    on_read_barrier(
-                        "encrypted_no_password",
-                        f"{path}: ODF password-protected (no password provided)",
-                    )
+                # Only report as encrypted if the file is actually encrypted
+                if _is_odf_encrypted(path):
+                    if on_read_barrier is not None:
+                        on_read_barrier(
+                            "encrypted_no_password",
+                            f"{path}: ODF password-protected (no password provided)",
+                        )
                 return finalize("")
         if ext == ".ods":
             try:
@@ -620,11 +656,13 @@ def _read_text_sample(
                 ]
                 return finalize(" ".join(parts)[:max_chars])
             except Exception:
-                if on_read_barrier is not None:
-                    on_read_barrier(
-                        "encrypted_no_password",
-                        f"{path}: ODF password-protected (no password provided)",
-                    )
+                # Only report as encrypted if the file is actually encrypted
+                if _is_odf_encrypted(path):
+                    if on_read_barrier is not None:
+                        on_read_barrier(
+                            "encrypted_no_password",
+                            f"{path}: ODF password-protected (no password provided)",
+                        )
                 return finalize("")
         if ext == ".odp":
             try:
@@ -637,11 +675,13 @@ def _read_text_sample(
                 ]
                 return finalize(" ".join(parts)[:max_chars])
             except Exception:
-                if on_read_barrier is not None:
-                    on_read_barrier(
-                        "encrypted_no_password",
-                        f"{path}: ODF password-protected (no password provided)",
-                    )
+                # Only report as encrypted if the file is actually encrypted
+                if _is_odf_encrypted(path):
+                    if on_read_barrier is not None:
+                        on_read_barrier(
+                            "encrypted_no_password",
+                            f"{path}: ODF password-protected (no password provided)",
+                        )
                 return finalize("")
         if ext in (".xlsx", ".xls", ".xlsm"):
             # Try password-protected Office file first

@@ -648,3 +648,170 @@ def test_scan_archive_password_protected_office_inner(
     assert len(db.findings) >= 1
     assert any("CPF" in str(f) for f in db.findings)
     assert len(db.failures) == 0
+
+
+# --- Test: ODF encryption detection ---
+
+
+def _create_encrypted_odf_manifest_fixture(path: Path) -> None:
+    """Create a synthetic ODF-like fixture with encryption-data in manifest (not actually encrypted)."""
+    import zipfile
+    from xml.etree.ElementTree import Element, SubElement, tostring
+
+    # Create a minimal ODF structure with encryption-data in manifest
+    manifest_ns = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
+    manifest_root = Element(f"{{{manifest_ns}}}manifest")
+
+    # Add file entry for content.xml with encryption-data
+    file_entry = SubElement(manifest_root, f"{{{manifest_ns}}}file-entry")
+    file_entry.set(f"{{{manifest_ns}}}full-path", "content.xml")
+    file_entry.set(
+        f"{{{manifest_ns}}}media-type", "application/vnd.oasis.opendocument.text"
+    )
+    enc_data = SubElement(file_entry, f"{{{manifest_ns}}}encryption-data")
+    enc_data.set(
+        f"{{{manifest_ns}}}checksum-type",
+        "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0#sha256",
+    )
+    enc_data.set(f"{{{manifest_ns}}}checksum", "dummy-checksum")
+
+    manifest_xml = tostring(manifest_root, encoding="utf-8", xml_declaration=True)
+
+    # Create a minimal content.xml (empty but valid)
+    content_xml = b"""<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+                         xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+    <office:body><office:text/></office:body>
+</office:document-content>"""
+
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("META-INF/manifest.xml", manifest_xml)
+        z.writestr("content.xml", content_xml)
+        # Add a dummy mimetype
+        z.writestr("mimetype", "application/vnd.oasis.opendocument.text")
+
+
+def _create_normal_odf_fixture(path: Path) -> None:
+    """Create a normal (non-encrypted) ODF fixture."""
+    import zipfile
+
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("mimetype", "application/vnd.oasis.opendocument.text")
+        z.writestr(
+            "content.xml",
+            b"""<?xml version="1.0"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0">
+    <office:body><office:text><text:p>Hello</text:p></office:text></office:body>
+</office:document-content>""",
+        )
+
+
+def _create_corrupt_odf_fixture(path: Path) -> None:
+    """Create a corrupt ODF file (not encrypted, just invalid)."""
+    import zipfile
+
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("META-INF/manifest.xml", b"not valid xml")
+        z.writestr("content.xml", b"not valid xml")
+        z.writestr("mimetype", "application/vnd.oasis.opendocument.text")
+
+
+def test_odf_encrypted_detected(tmp_path: Path) -> None:
+    """Encrypted ODF-like fixture should be detected as encrypted by manifest check."""
+    from connectors.filesystem_connector import _is_odf_encrypted
+
+    encrypted_odf = tmp_path / "encrypted.odt"
+    _create_encrypted_odf_manifest_fixture(encrypted_odf)
+
+    # Should be detected as encrypted (has encryption-data in manifest)
+    assert _is_odf_encrypted(encrypted_odf) is True
+
+
+def test_odf_not_encrypted_detected(tmp_path: Path) -> None:
+    """Normal (non-encrypted) ODF-like fixture should NOT be detected as encrypted."""
+    from connectors.filesystem_connector import _is_odf_encrypted
+
+    normal_odf = tmp_path / "normal.odt"
+    _create_normal_odf_fixture(normal_odf)
+
+    # Should NOT be detected as encrypted (no encryption-data in manifest)
+    assert _is_odf_encrypted(normal_odf) is False
+
+
+def test_odf_corrupt_not_marked_encrypted(tmp_path: Path) -> None:
+    """Corrupt ODF should not be marked as encrypted; should return empty text."""
+    from connectors.filesystem_connector import _read_text_sample
+
+    corrupt_odf = tmp_path / "corrupt.odt"
+    _create_corrupt_odf_fixture(corrupt_odf)
+
+    # Should return empty string, not call on_read_barrier for encryption
+    barrier_called = []
+
+    def dummy_barrier(reason, details):
+        barrier_called.append((reason, details))
+
+    text = _read_text_sample(
+        corrupt_odf, ".odt", 500, {}, on_read_barrier=dummy_barrier
+    )
+    assert text == ""
+    # Barrier should NOT be called with encrypted_no_password for corrupt file
+    encrypted_calls = [c for c in barrier_called if c[0] == "encrypted_no_password"]
+    assert len(encrypted_calls) == 0, (
+        f"Expected no encrypted_no_password calls, got: {encrypted_calls}"
+    )
+
+
+def test_odf_encrypted_manifest_detected(tmp_path: Path) -> None:
+    """ODF with encryption-data in manifest should be detected by _is_odf_encrypted."""
+    from connectors.filesystem_connector import _is_odf_encrypted
+
+    encrypted_odf = tmp_path / "encrypted.odt"
+    _create_encrypted_odf_manifest_fixture(encrypted_odf)
+
+    # The detection function should identify it as encrypted
+    assert _is_odf_encrypted(encrypted_odf) is True
+
+
+def test_tampered_encrypted_file_verify_integrity(tmp_path: Path) -> None:
+    """Wrong password should fail with verify_integrity=True and reach wrong_password barrier."""
+    from connectors.filesystem_connector import _read_password_protected_office
+
+    # Create encrypted DOCX
+    from msoffcrypto import OfficeFile
+    from docx import Document
+    from io import BytesIO
+
+    doc = Document()
+    doc.add_paragraph("CPF 123.456.789-00 secret data")
+    bio = BytesIO()
+    doc.save(bio)
+    bio.seek(0)
+    ofile = OfficeFile(BytesIO(bio.read()))
+    out_bio = BytesIO()
+    ofile.encrypt("test123", out_bio)
+    out_bio.seek(0)
+    test_file = tmp_path / "protected.docx"
+    test_file.write_bytes(out_bio.read())
+
+    barrier_called = []
+
+    def dummy_barrier(reason, details):
+        barrier_called.append((reason, details))
+
+    # With verify_integrity=True, wrong password should fail with wrong_password barrier
+    result = _read_password_protected_office(
+        test_file, ".docx", "wrong_password", 500, dummy_barrier
+    )
+    assert result is None
+    # Should have called wrong_password barrier
+    wrong_calls = [c for c in barrier_called if c[0] == "wrong_password"]
+    assert len(wrong_calls) == 1, f"Expected wrong_password call, got: {barrier_called}"
+
+    # Correct password should still work
+    barrier_called.clear()
+    result = _read_password_protected_office(
+        test_file, ".docx", "test123", 500, dummy_barrier
+    )
+    assert result is not None
+    assert "CPF" in result
