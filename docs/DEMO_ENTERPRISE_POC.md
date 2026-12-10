@@ -51,12 +51,15 @@ Pick a free loopback port (example `55434`). Replace user/password with your own
 
 ```bash
 podman run --rm -d --name demo-pgvector \
+  --user 999:999 --userns keep-id:uid=999,gid=999 \
   -e POSTGRES_USER=demo -e POSTGRES_PASSWORD=demo -e POSTGRES_DB=demo \
   -p "127.0.0.1:55434:5432" \
   "$PGVECTOR_IMAGE"
 ```
 
 **Docker:** same flags with `docker run`.
+
+> **Note for rootless Podman:** the `--user 999:999 --userns keep-id:uid=999,gid=999` flags are required so the container can write to `/var/lib/postgresql/data` with the correct UID/GID mapping. Docker does not need these flags.
 
 ```bash
 export DATABASE_URL="postgresql+psycopg2://demo:demo@127.0.0.1:55434/demo"
