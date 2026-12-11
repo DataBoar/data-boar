@@ -347,7 +347,11 @@ sqlite_path: {tmpdir}/audit_results.db
 
 
 def test_scan_text_rate_limit_returns_429_when_exceeded() -> None:
-    """POST /scan-text returns 429 when rate limit for 'scan_text' source is exceeded."""
+    """POST /scan-text returns 429 when rate limit for 'scan_text' source is exceeded.
+
+    Uses the dedicated in-memory limiter (scan_text_per_minute), independent of
+    scan sessions and DB-backed rate limiting.
+    """
     import tempfile
     import os
 
@@ -363,13 +367,12 @@ api:
   scan_text: true
   require_api_key: true
   api_key: test-key-123
-  rate_limit:
-    enabled: true
-    max_concurrent_scans: 5
-    min_interval_seconds: 0
 sqlite_path: {tmpdir}/audit_results.db
 scan:
   max_workers: 1
+rate_limit:
+  enabled: true
+  scan_text_per_minute: 5
 """
         )
 
@@ -379,18 +382,18 @@ scan:
     routes._config_path = config_path
     routes._config = None
     routes._audit_engine = None
+    # Reset the rate limiter for this test
+    routes._reset_scan_text_rate_limiter_for_test()
     client = TestClient(routes.app)
     headers = {"X-API-Key": "test-key-123"}
 
     try:
-        # Create running sessions directly in the DB to hit concurrent limit
-        engine = routes._get_engine()
-        mgr = engine.db_manager
-        # Create 5 running sessions to reach max_concurrent_scans=5
+        # Make 5 requests (limit is 5 per minute)
         for i in range(5):
-            session_id = f"running-session-{i}"
-            mgr.set_current_session_id(session_id)
-            mgr.create_session_record(session_id)
+            r = client.post("/scan-text", json={"text": "test"}, headers=headers)
+            assert r.status_code == 200, (
+                f"Request {i + 1} should succeed, got {r.status_code}: {r.text}"
+            )
 
         # The 6th request should be rate limited
         r = client.post("/scan-text", json={"text": "test"}, headers=headers)
@@ -399,6 +402,7 @@ scan:
         detail = data.get("detail")
         if isinstance(detail, dict):
             assert detail.get("error") == "rate_limited"
+            assert detail.get("source") == "scan_text"
     finally:
         routes._config_path = original_config_path
         routes._config = original_config
