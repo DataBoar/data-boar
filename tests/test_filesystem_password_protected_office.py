@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gc
 import sys
+from collections.abc import Generator
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -15,7 +16,7 @@ SCAN_FAILURE_REASON_WRONG_PASSWORD = "wrong_password"
 
 
 @pytest.fixture(autouse=True)
-def _force_gc_after_test() -> None:
+def _force_gc_after_test() -> Generator[None, None, None]:
     """Force garbage collection after each test to catch unclosed file handles (ResourceWarning)."""
     yield
     # Force multiple GC cycles to catch unclosed file handles in docx/pptx/openpyxl
@@ -29,7 +30,7 @@ def _cleanup_open_files() -> None:
 
 
 @pytest.fixture(autouse=True)
-def _clear_msoffcrypto_module() -> object:
+def _clear_msoffcrypto_module() -> Generator[None, None, None]:
     """Clear msoffcrypto module cache between tests."""
     sys.modules.pop("msoffcrypto", None)
     sys.modules.pop("msoffcrypto.tool", None)
@@ -85,7 +86,7 @@ def _create_encrypted_docx(path: Path, content: str, password: str) -> None:
     # Encrypt with msoffcrypto - use separate buffers for input and output
     ofile = OfficeFile(BytesIO(bio.read()))
     out_bio = BytesIO()
-    ofile.encrypt(password, out_bio)
+    ofile.encrypt(password, out_bio)  # type: ignore[attr-defined]
     out_bio.seek(0)
     path.write_bytes(out_bio.read())
 
@@ -98,8 +99,9 @@ def _create_encrypted_pptx(path: Path, password: str) -> None:
 
     prs = Presentation()
     slide = prs.slides.add_slide(prs.slide_layouts[0])
-    slide.shapes.title.text = "Test Slide"
-    slide.placeholders[1].text = "Password protected content"
+    # type narrowing for pyright - these exist at runtime
+    slide.shapes.title.text = "Test Slide"  # type: ignore[attr-defined]
+    slide.placeholders[1].text = "Password protected content"  # type: ignore[attr-defined]
 
     bio = BytesIO()
     prs.save(bio)
@@ -107,7 +109,7 @@ def _create_encrypted_pptx(path: Path, password: str) -> None:
 
     ofile = OfficeFile(BytesIO(bio.read()))
     out_bio = BytesIO()
-    ofile.encrypt(password, out_bio)
+    ofile.encrypt(password, out_bio)  # type: ignore[attr-defined]
     out_bio.seek(0)
     path.write_bytes(out_bio.read())
 
@@ -120,6 +122,8 @@ def _create_encrypted_xlsx(path: Path, password: str) -> None:
 
     wb = Workbook()
     ws = wb.active
+    # wb.active is never None for a new Workbook, but pyright doesn't know that
+    assert ws is not None
     ws["A1"] = "Test"
     ws["B1"] = "Password protected data"
 
@@ -129,7 +133,7 @@ def _create_encrypted_xlsx(path: Path, password: str) -> None:
 
     ofile = OfficeFile(BytesIO(bio.read()))
     out_bio = BytesIO()
-    ofile.encrypt(password, out_bio)
+    ofile.encrypt(password, out_bio)  # type: ignore[attr-defined]
     out_bio.seek(0)
     path.write_bytes(out_bio.read())
 
@@ -616,7 +620,7 @@ def test_scan_archive_password_protected_office_inner(
 
     ofile = OfficeFile(BytesIO(bio.getvalue()))
     out_bio = BytesIO()
-    ofile.encrypt("test123", out_bio)
+    ofile.encrypt("test123", out_bio)  # type: ignore[attr-defined]
     out_bio.seek(0)
 
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
@@ -789,7 +793,7 @@ def test_tampered_encrypted_file_verify_integrity(tmp_path: Path) -> None:
     bio.seek(0)
     ofile = OfficeFile(BytesIO(bio.read()))
     out_bio = BytesIO()
-    ofile.encrypt("test123", out_bio)
+    ofile.encrypt("test123", out_bio)  # type: ignore[attr-defined]
     out_bio.seek(0)
     test_file = tmp_path / "protected.docx"
     test_file.write_bytes(out_bio.read())
