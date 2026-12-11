@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -86,6 +87,10 @@ def test_poisoned_state_falls_back_to_initial_delta_scan(
     assert any("/root/delta" in r.url for r in fake.requests)
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX file modes are not enforceable on NTFS: os.chmod only toggles the read-only flag",
+)
 def test_delta_state_file_created_with_mode_0600(make_fake, tmp_path: Path) -> None:
     state_file = tmp_path / "delta-state.json"
     fake = make_fake()
