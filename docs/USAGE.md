@@ -1514,7 +1514,7 @@ sql_sampling:
 **Password-protected files (`file_passwords`):** Some PDFs and Office files can be encrypted with a password. If you need to scan such files, set **`file_scan.file_passwords`** to a dict mapping extension keys (e.g. `".pdf"`, `".docx"`, `".pptx"`, `".xlsx"`, `".xlsm"`, `".xls"`) or `"default"` to the password string. Keys are normalized to lowercase with a leading dot. Without a matching password, encrypted files are skipped (no content is extracted) and a `scan_failures` entry is recorded with reason **`encrypted_no_password`**.
 
 Supported formats (via `msoffcrypto`):
-- **PDF** (password-based decryption; standard library `pypdf`)
+- **PDF** (password-based decryption)
 - **Office Open XML**: `.docx`, `.pptx`, `.xlsx`, `.xlsm` (workbook-level encryption)
 - **Legacy Excel 97-2003**: `.xls` (BIFF8 encryption)
 
