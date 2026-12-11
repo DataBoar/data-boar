@@ -407,3 +407,124 @@ rate_limit:
         routes._config_path = original_config_path
         routes._config = original_config
         routes._audit_engine = original_engine
+
+
+def test_scan_text_not_blocked_by_audit_in_progress() -> None:
+    """POST /scan-text is not blocked when an audit is in progress.
+
+    The in-memory rate limiter for /scan-text is independent of the
+    DB-backed scan session rate limiter. An ongoing audit should not
+    cause /scan-text to return 429.
+    """
+    import tempfile
+    import os
+
+    tmpdir = tempfile.mkdtemp()
+    config_path = os.path.join(tmpdir, "config.yaml")
+    with open(config_path, "w") as f:
+        f.write(
+            f"""targets: []
+report:
+  output_dir: {tmpdir}
+api:
+  port: 8088
+  scan_text: true
+  require_api_key: true
+  api_key: test-key-123
+sqlite_path: {tmpdir}/audit_results.db
+scan:
+  max_workers: 1
+"""
+        )
+
+    original_config_path = routes._config_path
+    original_config = routes._config
+    original_engine = routes._audit_engine
+    routes._config_path = config_path
+    routes._config = None
+    routes._audit_engine = None
+    # Reset the rate limiter for this test
+    routes._reset_scan_text_rate_limiter_for_test()
+    client = TestClient(routes.app)
+    headers = {"X-API-Key": "test-key-123"}
+
+    try:
+        # Create a running scan session (simulate audit in progress)
+        engine = routes._get_engine()
+        mgr = engine.db_manager
+        mgr.set_current_session_id("running-scan-session")
+        mgr.create_session_record("running-scan-session")
+
+        # /scan-text should still work (not blocked by the running scan)
+        r = client.post("/scan-text", json={"text": "test"}, headers=headers)
+        assert r.status_code == 200, f"Expected 200, got {r.status_code}: {r.text}"
+        result = r.json()
+        assert "findings" in result
+    finally:
+        routes._config_path = original_config_path
+        routes._config = original_config
+        routes._audit_engine = original_engine
+
+
+def test_scan_text_30_requests_rate_limited_no_sessions() -> None:
+    """POST /scan-text rate limited after 30 requests with NO scan sessions.
+
+    The in-memory limiter for /scan-text defaults to 30 RPM and is
+    independent of DB-backed scan session rate limiting. With no
+    scan sessions in the DB, 30 requests succeed and the 31st gets 429.
+    """
+    import tempfile
+    import os
+
+    tmpdir = tempfile.mkdtemp()
+    config_path = os.path.join(tmpdir, "config.yaml")
+    with open(config_path, "w") as f:
+        f.write(
+            f"""targets: []
+report:
+  output_dir: {tmpdir}
+api:
+  port: 8088
+  scan_text: true
+  require_api_key: true
+  api_key: test-key-123
+  rate_limit:
+    enabled: true
+    scan_text_per_minute: 30
+sqlite_path: {tmpdir}/audit_results.db
+scan:
+  max_workers: 1
+"""
+        )
+
+    original_config_path = routes._config_path
+    original_config = routes._config
+    original_engine = routes._audit_engine
+    routes._config_path = config_path
+    routes._config = None
+    routes._audit_engine = None
+    # Reset the rate limiter for this test
+    routes._reset_scan_text_rate_limiter_for_test()
+    client = TestClient(routes.app)
+    headers = {"X-API-Key": "test-key-123"}
+
+    try:
+        # Make 30 requests (limit is 30 per minute)
+        for i in range(30):
+            r = client.post("/scan-text", json={"text": "test"}, headers=headers)
+            assert r.status_code == 200, (
+                f"Request {i + 1} should succeed, got {r.status_code}: {r.text}"
+            )
+
+        # The 31st request should be rate limited
+        r = client.post("/scan-text", json={"text": "test"}, headers=headers)
+        assert r.status_code == 429, f"Expected 429, got {r.status_code}: {r.text}"
+        data = r.json()
+        detail = data.get("detail")
+        if isinstance(detail, dict):
+            assert detail.get("error") == "rate_limited"
+            assert detail.get("source") == "scan_text"
+    finally:
+        routes._config_path = original_config_path
+        routes._config = original_config
+        routes._audit_engine = original_engine
