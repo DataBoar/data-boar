@@ -849,14 +849,13 @@ Para evitar DoS acidental ou abuso (muitas varreduras em sequência ou sessões 
 
 ```yaml
 rate_limit:
-  enabled: true                     # quando presente, o padrão é true
-  max_concurrent_scans: 1           # máximo de varreduras em execução ao mesmo tempo (API)
-  min_interval_seconds: 0           # intervalo mínimo em segundos entre inícios de varredura
-  grace_for_running_status: 0       # opcional; tolerância extra quando o status ainda mostra running
-  scan_text_per_minute: 30          # máximo de requisições POST /scan-text por minuto (padrão 30)
+  enabled: true               # quando presente, o padrão é true
+  max_concurrent_scans: 1     # máximo de varreduras em execução ao mesmo tempo (API)
+  min_interval_seconds: 0     # intervalo mínimo em segundos entre inícios de varredura
+  grace_for_running_status: 0 # opcional; tolerância extra quando o status ainda mostra running
 ```
 
-- Quando `rate_limit.enabled` for true, os endpoints de início de varredura (`POST /scan`, `POST /start`, `POST /scan_database`) **e** o endpoint de varredura de texto pré-LLM (`POST /scan-text`) podem responder **HTTP 429** com JSON:
+- Quando `rate_limit.enabled` for true, os endpoints de início de varredura (`POST /scan`, `POST /start`, `POST /scan_database`) podem responder **HTTP 429** com JSON:
 
   ```json
   {
@@ -871,7 +870,7 @@ rate_limit:
   ```
 
 - A CLI usa a mesma lógica apenas para imprimir **avisos** (não muda o código de saída), de forma a manter scripts existentes funcionando enquanto você enxerga quando sua política bloquearia chamadas via API/dashboard.
-- É possível sobrescrever os valores via variáveis de ambiente: `RATE_LIMIT_ENABLED`, `RATE_LIMIT_MAX_CONCURRENT_SCANS`, `RATE_LIMIT_MIN_INTERVAL_SECONDS`, `RATE_LIMIT_GRACE_FOR_RUNNING_STATUS`, `RATE_LIMIT_SCAN_TEXT_PER_MINUTE`.
+- É possível sobrescrever os valores via variáveis de ambiente: `RATE_LIMIT_ENABLED`, `RATE_LIMIT_MAX_CONCURRENT_SCANS`, `RATE_LIMIT_MIN_INTERVAL_SECONDS`, `RATE_LIMIT_GRACE_FOR_RUNNING_STATUS`.
 - **Produção:** O rate limiting é a primeira linha de defesa contra abuso e sobrecarga de varreduras. Desabilitar ou relaxar os limites (ex.: `max_concurrent_scans` alto ou `min_interval_seconds` zero) aumenta o risco de abuso e esgotamento de recursos; mantenha os limites ativos com valores conservadores em produção.
 
 ### Timeouts para conexões com fontes de dados

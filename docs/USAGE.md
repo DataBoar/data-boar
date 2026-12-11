@@ -782,14 +782,13 @@ To avoid accidental DoS or overload when the tool is misused (for example, many 
 
 ```yaml
 rate_limit:
-  enabled: true                     # default true when block is present
-  max_concurrent_scans: 1           # maximum running scans at the same time (API)
-  min_interval_seconds: 0           # minimum seconds between scan starts
-  grace_for_running_status: 0       # optional extra grace when status still reports running
-  scan_text_per_minute: 30          # max POST /scan-text requests per minute (default 30)
+  enabled: true               # default true when block is present
+  max_concurrent_scans: 1     # maximum running scans at the same time (API)
+  min_interval_seconds: 0     # minimum seconds between scan starts
+  grace_for_running_status: 0 # optional extra grace when status still reports running
 ```
 
-- When `rate_limit.enabled` is true, the API endpoints that start scans (`POST /scan`, `POST /start`, `POST /scan_database`) **and** the pre-LLM text scan endpoint (`POST /scan-text`) may return **HTTP 429** with a JSON body like:
+- When `rate_limit.enabled` is true, the API endpoints that start scans (`POST /scan`, `POST /start`, `POST /scan_database`) may return **HTTP 429** with a JSON body like:
 
   ```json
   {
@@ -804,7 +803,7 @@ rate_limit:
   ```
 
 - The CLI uses the same logic only to print **warnings** (it never exits with 429). This lets you keep existing scripts working while seeing when your policies would reject extra scans if called via API or dashboard.
-- Settings can also be overridden with environment variables: `RATE_LIMIT_ENABLED`, `RATE_LIMIT_MAX_CONCURRENT_SCANS`, `RATE_LIMIT_MIN_INTERVAL_SECONDS`, `RATE_LIMIT_GRACE_FOR_RUNNING_STATUS`, `RATE_LIMIT_SCAN_TEXT_PER_MINUTE`.
+- Settings can also be overridden with environment variables: `RATE_LIMIT_ENABLED`, `RATE_LIMIT_MAX_CONCURRENT_SCANS`, `RATE_LIMIT_MIN_INTERVAL_SECONDS`, `RATE_LIMIT_GRACE_FOR_RUNNING_STATUS`.
 - **Production:** Rate limiting is the first line of defense against scan abuse and overload. Disabling or relaxing rate limits (e.g. high `max_concurrent_scans` or zero `min_interval_seconds`) increases the risk of abuse and resource exhaustion; keep limits enabled with conservative values in production.
 
 ### Timeouts for data source connections
