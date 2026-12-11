@@ -16,6 +16,7 @@ CLOUD_FAMILY = "cloud"
 # object_storage, api, rest are NOT cloud: the same type can be internal.
 _ORIGINS: dict[str, tuple[str | None, str]] = {
     "sharepoint_online": (CLOUD_FAMILY, "Microsoft 365"),
+    "exchange_online": (CLOUD_FAMILY, "Microsoft 365"),
     "powerbi": (CLOUD_FAMILY, "Power BI"),
     "dataverse": (CLOUD_FAMILY, "Dataverse"),
     "powerapps": (CLOUD_FAMILY, "Power Apps"),

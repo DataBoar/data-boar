@@ -641,6 +641,43 @@ def _notification_env_value(
     return t
 
 
+def _normalize_vector_probe(raw: Any) -> dict[str, Any]:
+    """Opt-in pgvector exposure probe (#2488). Default off."""
+    defaults: dict[str, Any] = {
+        "enabled": False,
+        "embedding_url": "",
+        "max_sample_rows": 200,
+        "time_budget_seconds": 30,
+    }
+    if not isinstance(raw, dict):
+        return dict(defaults)
+    out = dict(defaults)
+    out["enabled"] = bool(raw.get("enabled", False))
+    url = raw.get("embedding_url")
+    out["embedding_url"] = url.strip() if isinstance(url, str) else ""
+    if (
+        out["enabled"]
+        and out["embedding_url"]
+        and not out["embedding_url"].startswith("stub://")
+    ):
+        raise ValueError(
+            "vector_probe.embedding_url must use stub:// for the built-in probe "
+            "(HTTPS embedding endpoints are not implemented); "
+            "set embedding_url to stub://<dim> or leave empty for V1-only."
+        )
+    try:
+        mr = int(raw.get("max_sample_rows", defaults["max_sample_rows"]))
+    except (TypeError, ValueError):
+        mr = int(defaults["max_sample_rows"])
+    out["max_sample_rows"] = max(1, min(10_000, mr))
+    try:
+        tb = float(raw.get("time_budget_seconds", defaults["time_budget_seconds"]))
+    except (TypeError, ValueError):
+        tb = float(defaults["time_budget_seconds"])
+    out["time_budget_seconds"] = max(1.0, min(600.0, tb))
+    return out
+
+
 def _normalize_sql_sampling(raw: Any) -> dict[str, Any]:
     """
     Optional ``sql_sampling`` block: hierarchical ``sample_limit`` overrides for SQL targets.
@@ -1158,7 +1195,7 @@ def normalize_ropa_block(raw: Any) -> dict[str, Any]:
 
 
 _PUSH_FORMATS = ("json", "sarif")
-_PUSH_ADAPTERS = ("webhook", "splunk_hec")
+_PUSH_ADAPTERS = ("webhook", "splunk_hec", "slack")
 _PUSH_SCOPES = ("new", "all")
 # A token written in the file is refused outright: auth is by env var NAME only.
 _PUSH_LITERAL_SECRET_KEYS = frozenset(
@@ -1193,6 +1230,42 @@ _PUSH_KNOWN_KEYS = frozenset(
         "hec_index",
         "hec_source",
         "hec_sourcetype",
+        "payload_template",
+        "webhook_env",
+    }
+)
+_PUSH_TEMPLATE_SECTIONS = ("session", "finding")
+_PUSH_TEMPLATE_OUT_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
+_PUSH_TEMPLATE_SESSION_SOURCES = frozenset(
+    {
+        "session_id",
+        "previous_session_id",
+        "new_findings_count",
+        "resolved_count",
+        "delta_available",
+        "findings_scope",
+        "findings_included",
+        "findings_truncated",
+        "total_findings",
+        "high",
+        "medium",
+        "low",
+        "scan_failures",
+    }
+)
+_PUSH_TEMPLATE_FINDING_SOURCES = frozenset(
+    {
+        "fingerprint",
+        "source_type",
+        "target",
+        "location",
+        "patterns",
+        "sensitivity",
+        "norm_tag",
+        "is_new",
+        "derived_from_pii",
+        "v2_score",
+        "v2_rows_sampled",
     }
 )
 _PUSH_HEADER_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
@@ -1212,6 +1285,56 @@ def _is_loopback_host_literal(host: str) -> bool:
         return ipaddress.ip_address(h).is_loopback
     except ValueError:
         return False
+
+
+def _normalize_payload_template(
+    raw: Any, *, label: str, fmt: str
+) -> dict[str, dict[str, str]] | None:
+    """Optional consumer field map for the generic webhook adapter (#2487)."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError(f"{label}.payload_template must be a mapping")
+    extra = sorted(set(raw) - set(_PUSH_TEMPLATE_SECTIONS))
+    if extra:
+        raise ValueError(
+            f"{label}.payload_template has unknown section(s) {extra}; "
+            f"allowed sections: {list(_PUSH_TEMPLATE_SECTIONS)}"
+        )
+    if fmt != "json":
+        raise ValueError(f"{label}.payload_template requires format json (not {fmt!r})")
+
+    def _section(
+        section_raw: Any, section: str, allow: frozenset[str]
+    ) -> dict[str, str]:
+        if section_raw is None:
+            return {}
+        if not isinstance(section_raw, dict):
+            raise ValueError(f"{label}.payload_template.{section} must be a mapping")
+        out: dict[str, str] = {}
+        for out_key, src in section_raw.items():
+            ok = str(out_key).strip()
+            if not _PUSH_TEMPLATE_OUT_KEY_RE.fullmatch(ok):
+                raise ValueError(
+                    f"{label}.payload_template.{section} has invalid output key "
+                    f"{out_key!r}"
+                )
+            source = str(src).strip()
+            if source not in allow:
+                raise ValueError(
+                    f"{label}.payload_template.{section}.{ok} source {source!r} "
+                    "is not allowlisted"
+                )
+            out[ok] = source
+        return out
+
+    finding = _section(raw.get("finding"), "finding", _PUSH_TEMPLATE_FINDING_SOURCES)
+    if not finding:
+        raise ValueError(
+            f"{label}.payload_template.finding is required and must be non-empty"
+        )
+    session = _section(raw.get("session"), "session", _PUSH_TEMPLATE_SESSION_SOURCES)
+    return {"session": session, "finding": finding}
 
 
 def validate_findings_push_url(url: str) -> None:
@@ -1293,12 +1416,30 @@ def normalize_findings_push(raw: Any) -> dict[str, Any]:
     if scope not in _PUSH_SCOPES:
         raise ValueError(f"{label}.findings_scope must be one of {list(_PUSH_SCOPES)}")
 
+    webhook_env = str(raw.get("webhook_env") or "").strip()
+    if webhook_env and adapter != "slack":
+        raise ValueError(f"{label}.webhook_env is only valid when adapter is slack")
+    if adapter == "slack" and webhook_env:
+        assert_credential_env_name(webhook_env, f"{label}.webhook_env")
+
     auth_env = str(raw.get("auth_env") or "").strip()
     if auth_env:
         assert_credential_env_name(auth_env, f"{label}.auth_env")
+    if adapter == "slack" and auth_env:
+        raise ValueError(f"{label}.auth_env is not used when adapter is slack")
 
     header = str(raw.get("auth_header") or "").strip()
     scheme_raw = raw.get("auth_scheme")
+    if adapter == "slack":
+        if fmt != "json":
+            raise ValueError(f"{label}.format must be json when adapter is slack")
+        if raw.get("payload_template"):
+            raise ValueError(
+                f"{label}.payload_template is not supported when adapter is slack"
+            )
+        for hec_key in ("hec_index", "hec_source", "hec_sourcetype"):
+            if str(raw.get(hec_key) or "").strip():
+                raise ValueError(f"{label}.{hec_key} is not used when adapter is slack")
     if adapter == "splunk_hec":
         # Fixed by the adapter; the normalized form carries the fixed values, so
         # re-normalizing an already-normalized block stays valid (idempotent).
@@ -1318,15 +1459,27 @@ def normalize_findings_push(raw: Any) -> dict[str, Any]:
     if not _PUSH_SCHEME_RE.fullmatch(scheme):
         raise ValueError(f"{label}.auth_scheme is not a valid scheme token")
 
-    url = _notification_env_value(raw.get("url"), label=f"{label}.url") or ""
-    if url:
-        validate_findings_push_url(url)
-        if auth_env:
-            enforce_operator_credential_host_gate(
-                [{_operator_host_key(url)}], f"{label}.auth_env"
+    url = ""
+    if adapter == "slack":
+        if _notification_env_value(raw.get("url"), label=f"{label}.url"):
+            raise ValueError(
+                f"{label}.url must not be set when adapter is slack "
+                f"(use {label}.webhook_env for the environment variable name)"
             )
-    elif enabled:
-        raise ValueError(f"{label}.url is required when {label}.enabled is true")
+        if enabled and not webhook_env:
+            raise ValueError(
+                f"{label}.webhook_env is required when adapter is slack and enabled"
+            )
+    else:
+        url = _notification_env_value(raw.get("url"), label=f"{label}.url") or ""
+        if url:
+            validate_findings_push_url(url)
+            if auth_env:
+                enforce_operator_credential_host_gate(
+                    [{_operator_host_key(url)}], f"{label}.auth_env"
+                )
+        elif enabled:
+            raise ValueError(f"{label}.url is required when {label}.enabled is true")
 
     hec: dict[str, str] = {}
     for key in ("hec_index", "hec_source", "hec_sourcetype"):
@@ -1335,9 +1488,16 @@ def normalize_findings_push(raw: Any) -> dict[str, Any]:
             raise ValueError(f"{label}.{key} contains unsupported characters")
         hec[key] = val
 
+    payload_template = None
+    if adapter != "slack":
+        payload_template = _normalize_payload_template(
+            raw.get("payload_template"), label=label, fmt=fmt
+        )
+
     return {
         "enabled": enabled,
         "url": url,
+        "webhook_env": webhook_env,
         "format": fmt,
         "adapter": adapter,
         "auth_env": auth_env,
@@ -1351,7 +1511,157 @@ def normalize_findings_push(raw: Any) -> dict[str, Any]:
         "timeout_seconds": _push_int(raw, "timeout_seconds", 15, 1, 120),
         "max_attempts": _push_int(raw, "max_attempts", 3, 1, 5),
         "allow_private_networks": bool(raw.get("allow_private_networks", False)),
+        "payload_template": payload_template,
         **hec,
+    }
+
+
+_ITSM_PROVIDERS = ("jira", "servicenow")
+_ITSM_SCOPES = ("new", "all")
+_ITSM_ON_DUPLICATE = ("comment", "skip")
+_ITSM_LITERAL_SECRET_KEYS = _PUSH_LITERAL_SECRET_KEYS
+_ITSM_KNOWN_KEYS = frozenset(
+    {
+        "enabled",
+        "provider",
+        "base_url",
+        "auth_env",
+        "user_env",
+        "auth_scheme",
+        "project_key",
+        "issue_type",
+        "findings_scope",
+        "on_duplicate",
+        "timeout_seconds",
+        "max_attempts",
+        "max_findings",
+        "allow_private_networks",
+        "dedupe_db_path",
+        "dedupe_secret_env",
+    }
+)
+
+
+def _itsm_int(raw: dict[str, Any], key: str, default: int, lo: int, hi: int) -> int:
+    label = "notifications.itsm"
+    val = raw.get(key)
+    if val in (None, ""):
+        return default
+    if isinstance(val, bool):
+        raise ValueError(f"{label}.{key} must be an integer")
+    try:
+        n = int(val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label}.{key} must be an integer") from exc
+    return max(lo, min(n, hi))
+
+
+def normalize_itsm(raw: Any) -> dict[str, Any]:
+    """Validate ``notifications.itsm`` (Jira / ServiceNow incidents, #2487)."""
+    label = "notifications.itsm"
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"{label} must be a mapping")
+    literal = sorted(k for k in raw if str(k).lower() in _ITSM_LITERAL_SECRET_KEYS)
+    if literal:
+        raise ValueError(
+            f"{label} must not contain a literal secret ({literal}); "
+            "set auth_env to the NAME of an environment variable instead"
+        )
+    unknown = sorted(set(raw) - _ITSM_KNOWN_KEYS)
+    if unknown:
+        raise ValueError(
+            f"{label} has unknown key(s) {unknown}; allowed: {sorted(_ITSM_KNOWN_KEYS)}"
+        )
+
+    enabled = bool(raw.get("enabled", False))
+    provider = str(raw.get("provider") or "jira").strip().lower()
+    if provider not in _ITSM_PROVIDERS:
+        raise ValueError(f"{label}.provider must be one of {list(_ITSM_PROVIDERS)}")
+
+    scope = str(raw.get("findings_scope") or "new").strip().lower()
+    if scope not in _ITSM_SCOPES:
+        raise ValueError(f"{label}.findings_scope must be one of {list(_ITSM_SCOPES)}")
+
+    on_dup = str(raw.get("on_duplicate") or "comment").strip().lower()
+    if on_dup not in _ITSM_ON_DUPLICATE:
+        raise ValueError(
+            f"{label}.on_duplicate must be one of {list(_ITSM_ON_DUPLICATE)}"
+        )
+
+    auth_env = str(raw.get("auth_env") or "").strip()
+    if auth_env:
+        assert_credential_env_name(auth_env, f"{label}.auth_env")
+
+    user_env = str(raw.get("user_env") or "").strip()
+    if user_env:
+        assert_credential_env_name(user_env, f"{label}.user_env")
+
+    scheme_raw = raw.get("auth_scheme")
+    scheme = "Bearer" if scheme_raw is None else str(scheme_raw).strip()
+    if scheme and not _PUSH_SCHEME_RE.fullmatch(scheme):
+        raise ValueError(f"{label}.auth_scheme is not a valid scheme token")
+    if scheme.lower() == "basic":
+        scheme = "Basic"
+    if user_env and scheme == "Bearer":
+        scheme = "Basic"
+
+    base_url = (
+        _notification_env_value(raw.get("base_url"), label=f"{label}.base_url") or ""
+    )
+    if base_url:
+        validate_findings_push_url(base_url)
+        if auth_env:
+            enforce_operator_credential_host_gate(
+                [{_operator_host_key(base_url)}], f"{label}.auth_env"
+            )
+    elif enabled:
+        raise ValueError(f"{label}.base_url is required when {label}.enabled is true")
+
+    project_key = str(raw.get("project_key") or "").strip()
+    issue_type = str(raw.get("issue_type") or "Task").strip()
+    if enabled and provider == "jira":
+        if not project_key:
+            raise ValueError(
+                f"{label}.project_key is required when provider is jira and enabled"
+            )
+        if not issue_type:
+            raise ValueError(f"{label}.issue_type must be non-empty for jira")
+
+    if enabled and not auth_env:
+        raise ValueError(f"{label}.auth_env is required when {label}.enabled is true")
+    if enabled and provider == "servicenow" and scheme == "Basic" and not user_env:
+        raise ValueError(
+            f"{label}.user_env is required for servicenow Basic auth when enabled"
+        )
+    if enabled and provider == "jira" and scheme == "Basic" and not user_env:
+        raise ValueError(
+            f"{label}.user_env is required for jira Basic auth when enabled"
+        )
+
+    dedupe_db_path = str(raw.get("dedupe_db_path") or "").strip()
+    dedupe_secret_env = str(raw.get("dedupe_secret_env") or "").strip()
+    if dedupe_secret_env:
+        assert_credential_env_name(dedupe_secret_env, f"{label}.dedupe_secret_env")
+
+    return {
+        "enabled": enabled,
+        "provider": provider,
+        "base_url": base_url,
+        "auth_env": auth_env,
+        "user_env": user_env,
+        "auth_scheme": scheme,
+        "project_key": project_key,
+        "issue_type": issue_type,
+        "findings_scope": scope,
+        "on_duplicate": on_dup,
+        "max_findings": _itsm_int(raw, "max_findings", 100, 1, 10_000),
+        "timeout_seconds": _itsm_int(raw, "timeout_seconds", 15, 1, 120),
+        "max_attempts": _itsm_int(raw, "max_attempts", 3, 1, 5),
+        "allow_private_networks": bool(raw.get("allow_private_networks", False)),
+        "dedupe_db_path": dedupe_db_path,
+        "dedupe_secret_env": dedupe_secret_env,
     }
 
 
@@ -1663,6 +1973,7 @@ def _normalize_config_body(
     ]
 
     out["sql_sampling"] = _normalize_sql_sampling(data.get("sql_sampling"))
+    out["vector_probe"] = _normalize_vector_probe(data.get("vector_probe"))
 
     # Resolve credential-from-env for targets (Phase A: secrets in env, not in config)
     for t in out.get("targets") or []:
@@ -2314,6 +2625,7 @@ def _normalize_config_body(
             "by_tenant": by_tenant,
         },
         "findings_push": normalize_findings_push(n_raw.get("findings_push")),
+        "itsm": normalize_itsm(n_raw.get("itsm")),
     }
 
     # Optional RoPA evidence-export inputs (#837): controller/purposes/etc. that a

@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from core.database import LocalDBManager
+from core.sdk.metadata_projection import is_session_token
 from core.l3_transformed_rows import (
     CONTAINMENT_NOT_ENFORCED,
     CONTAINMENT_OWNER_ONLY,
@@ -199,6 +200,14 @@ def test_projection_skips_out_of_grant_column(tmp_path: Path) -> None:
     assert audit["grant_id"] == "grn-lab-001"
     assert audit["columns"] == ["email", "cpf"]
     assert audit["row_count"] == 2
+    assert audit["scan_session_id"] == sid
+    assert "session_id" not in audit
+    proj_by_col = {p["column"]: p for p in audit["metadata_plane_projections"]}
+    assert proj_by_col["email"]["norm_tag"] == "lgpd_art_5_i"
+    assert proj_by_col["cpf"]["norm_tag"] == "grant_scoped"
+    for projection in audit["metadata_plane_projections"]:
+        assert is_session_token(projection["session_id"])
+        assert projection["session_id"] != sid
     assert "value" not in audit
     audit_line = dumps_l3_audit(audit)
     assert CELL_A not in audit_line

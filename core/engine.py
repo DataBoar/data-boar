@@ -94,6 +94,7 @@ try:
     import connectors.sharepoint_connector
 except ImportError:
     pass  # optional connector not installed
+import connectors.exchange_online_connector  # noqa: F401 - Graph mail (M365 epic)
 import connectors.sharepoint_online_connector  # noqa: F401 - httpx only (2206.1)
 import connectors.object_storage_connector  # httpx and defusedxml only (2306.2)
 
@@ -609,6 +610,7 @@ class AuditEngine:
             "_scan_progress": self._scan_progress,
             "_validate_crypto": validate_crypto_enabled(self.config),
             "_postgres_posture": postgres_posture_allowed(self.config),
+            "_vector_probe": dict(self.config.get("vector_probe") or {}),
         }
         if t in _INTRA_TARGET_POOL_TYPES:
             # #1820: local/NFS-mounted trees get a pool inside the tier budget.
@@ -654,6 +656,7 @@ class AuditEngine:
             elif t in (
                 "sharepoint",
                 "sharepoint_online",
+                "exchange_online",
                 "webdav",
                 "smb",
                 "cifs",

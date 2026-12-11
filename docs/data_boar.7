@@ -311,6 +311,21 @@ Service name reported to the OTLP collector, following the OpenTelemetry convent
 There is no configuration key for it.
 Class: fallback.
 .
+.SS Demonstration scripts
+.TP
+.B DATABASE_URL
+SQLAlchemy database URL for
+.BR scripts/demo_vector_probe.py ,
+the read-only vector-exposure posture demo.
+Apply the synthetic pgvector fixture under
+.IR tests/fixtures/pgvector_synthetic/schema.sql
+before pointing this URL at a database; use a laboratory or fixture instance only, not production data.
+The same value may be passed as
+.B \-\-database-url
+on the command line.
+When unset, the script prints setup instructions and exits without connecting.
+Class: fallback.
+.
 .SS Variables set by the program (do not set)
 .B data\-boar
 writes these variables before it starts the web server so that worker processes see the same transport state.

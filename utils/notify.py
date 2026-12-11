@@ -31,6 +31,8 @@ _MAX_DEDUPE_SESSIONS = 10_000
 
 # Same idea for the findings push (#838): one successful SIEM POST per session.
 _FINDINGS_PUSH_OK_SESSIONS: set[str] = set()
+# ITSM sync (#2487): skip repeat post-scan sync when the prior round fully succeeded.
+_ITSM_OK_SESSIONS: set[str] = set()
 
 
 class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
@@ -423,6 +425,49 @@ def _maybe_push_findings(
             _FINDINGS_PUSH_OK_SESSIONS.add(session_id)
 
 
+def _maybe_sync_itsm(
+    config: dict[str, Any],
+    db_manager: Any,
+    session_id: str,
+) -> None:
+    """Post-scan ITSM incident sync (#2487). Never raises.
+
+    Gated by ``notifications.enabled`` + ``notifications.itsm.enabled`` (default off).
+    Independent of ``findings_push`` and operator brief filters.
+    """
+    n = config.get("notifications") if isinstance(config, dict) else None
+    if not isinstance(n, dict) or not bool(n.get("enabled", False)):
+        return
+    from core.itsm_outbound import itsm_settings, process_itsm_for_session
+
+    if itsm_settings(config) is None:
+        return
+    if bool(n.get("dedupe_scan_complete_per_session", True)):
+        with _SCAN_COMPLETE_OK_LOCK:
+            if session_id in _ITSM_OK_SESSIONS:
+                _LOGGER.info(
+                    "ITSM sync skipped (dedupe): session=%s",
+                    session_id,
+                )
+                return
+    result = process_itsm_for_session(config, db_manager, session_id)
+    _maybe_record_notification_audit(
+        db_manager,
+        config,
+        session_id=session_id,
+        trigger="itsm",
+        recipient="itsm",
+        channel=result.channel or None,
+        success=result.ok,
+        err=None if result.ok else result.detail,
+    )
+    if result.ok:
+        with _SCAN_COMPLETE_OK_LOCK:
+            if len(_ITSM_OK_SESSIONS) >= _MAX_DEDUPE_SESSIONS:
+                _ITSM_OK_SESSIONS.clear()
+            _ITSM_OK_SESSIONS.add(session_id)
+
+
 def notify_scan_complete_sync(
     config: dict[str, Any],
     db_manager: Any,
@@ -431,7 +476,8 @@ def notify_scan_complete_sync(
     """
     If configured, send operator notification(s) and optional tenant copy with session summary.
 
-    Also runs the optional findings push (``notifications.findings_push``, #838).
+    Also runs optional findings push (``notifications.findings_push``, #838) and optional
+    ITSM sync (``notifications.itsm``, #2487).
 
     Call after the session is finished and (for CLI) after report generation if desired.
     Does not raise on webhook errors; logs warnings.
@@ -442,6 +488,14 @@ def notify_scan_complete_sync(
         # Fail-soft: the push must never block the human brief below.
         _LOGGER.warning(
             "findings push hook failed: session=%s class=%s",
+            session_id,
+            type(e).__name__,
+        )
+    try:
+        _maybe_sync_itsm(config, db_manager, session_id)
+    except Exception as e:
+        _LOGGER.warning(
+            "itsm sync hook failed: session=%s class=%s",
             session_id,
             type(e).__name__,
         )

@@ -13,13 +13,14 @@ O arquivo **LICENSING.md** na raiz do repositório contém o texto **oficial em 
 ## Community (open-core)
 
 - **Licença:** BSD 3-Clause — ver [LICENSE](LICENSE) (texto em inglês é autoritativo). Tradução de conveniência: [LICENSE.pt_BR.md](LICENSE.pt_BR.md).
-- **Escopo:** Tudo neste repositório **fora** do diretório `pro/`, salvo caminho com aviso explícito próprio.
+- **Escopo:** Código-fonte e documentação open-core **fora** de `pro/`, `api/static/mascot/`, `api/static/favicon.ico` e caminhos com arquivo de licença próprio (por exemplo `rust/boar_fast_filter/`).
+- **Ativos de marca:** Não cobertos pela BSD-3 — veja [TRADEMARK.pt_BR.md](TRADEMARK.pt_BR.md) e [docs/MASCOT.md](docs/MASCOT.md).
 
 ## Tier Pro (`pro/`)
 
 - **Licença:** Proprietário / todos os direitos reservados — ver [`pro/LICENSE`](pro/LICENSE).
 - **Escopo:** Todo o código-fonte sob `pro/` (incluindo cabeçalhos de copyright por arquivo que apontam de volta para `pro/LICENSE`).
-- **Modelo comercial:** Os termos comerciais finais para `pro/` seguem em definição ativa (acompanhados na issue [#1576](https://github.com/DataBoar/data-boar/issues/1576) e docs de planejamento relacionados). Até a ratificação, vale o padrão em `pro/LICENSE`.
+- **Modelo comercial:** Os termos comerciais finais para `pro/` seguem em definição ativa (acompanhados na issue [#2457](https://github.com/DataBoar/data-boar/issues/2457) e docs de planejamento relacionados). Até a ratificação, vale o padrão em `pro/LICENSE`.
 
 ## Gate de license-key em runtime vs fronteira de copyright
 

@@ -8,7 +8,7 @@ O arquivo **LICENSE** na raiz do repositório contém o texto **oficial em ingl�
 
 Licença BSD de 3 cláusulas
 
-Copyright (c) 2025, FabioLeitao
+Copyright (c) 2025-2026, Fabio Tavares Leitão
 
 A redistribuição e o uso em forma de código-fonte e binária, com ou sem
 modificações, são permitidos desde que as seguintes condições sejam atendidas:

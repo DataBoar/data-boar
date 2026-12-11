@@ -55,6 +55,7 @@ REGION = "sa-east-1"
 AWS_HOST = f"{BUCKET}.s3.{REGION}.amazonaws.com"
 MINIO_HOST = "minio.lab.example"
 MINIO_ENDPOINT = f"https://{MINIO_HOST}:9000"
+MINIO_HTTP_ENDPOINT = f"http://{MINIO_HOST}:9000"
 TARGET_NAME = "bucket-sintetico"
 TOY_CONTAINER = "caixa-sintetica"
 

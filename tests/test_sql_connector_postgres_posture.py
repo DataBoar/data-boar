@@ -48,7 +48,9 @@ def test_dt1_6_14_posture_after_findings(monkeypatch: pytest.MonkeyPatch) -> Non
     captured: dict[str, Any] = {}
     inventory_calls: list[dict[str, Any]] = []
 
-    def fake_collect(engine, high_tables, *, partial_resume, inter_query_delay_s=0.0):
+    def fake_collect(
+        engine, high_tables, *, partial_resume, inter_query_delay_s=0.0, **_extra
+    ):
         captured["high_tables"] = dict(high_tables)
         captured["partial_resume"] = partial_resume
         events.append("collect")
@@ -203,7 +205,9 @@ def test_dt1_6_18_pool_high_tables_match_serial(
 ) -> None:
     collected: list[dict[tuple[str, str], int]] = []
 
-    def fake_collect(_eng, high_tables, *, partial_resume, inter_query_delay_s=0.0):
+    def fake_collect(
+        _eng, high_tables, *, partial_resume, inter_query_delay_s=0.0, **_extra
+    ):
         collected.append(dict(high_tables))
 
     monkeypatch.setattr("core.postgres_posture.collect_postgres_posture", fake_collect)
@@ -261,7 +265,9 @@ def test_dt1_6_19_partial_resume_flag(
     db = LocalDBManager(str(tmp_path / "resume.db"))
     captured: dict[str, Any] = {}
 
-    def fake_collect(_eng, high_tables, *, partial_resume, inter_query_delay_s=0.0):
+    def fake_collect(
+        _eng, high_tables, *, partial_resume, inter_query_delay_s=0.0, **_extra
+    ):
         captured["partial_resume"] = partial_resume
         captured["high_tables"] = dict(high_tables)
 
@@ -349,7 +355,9 @@ def test_dt1_6_21_second_run_resets_high_tables(
 ) -> None:
     snapshots: list[dict[tuple[str, str], int]] = []
 
-    def fake_collect(_eng, high_tables, *, partial_resume, inter_query_delay_s=0.0):
+    def fake_collect(
+        _eng, high_tables, *, partial_resume, inter_query_delay_s=0.0, **_extra
+    ):
         snapshots.append(dict(high_tables))
 
     monkeypatch.setattr("core.postgres_posture.collect_postgres_posture", fake_collect)

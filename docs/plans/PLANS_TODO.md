@@ -30,15 +30,15 @@ Use these tags in headings to keep priorities explicit and machine-countable:
 
 Do not edit this block manually; refresh with `python scripts/plans-stats.py --write`.
 
-- **Status rows counted:** 322  (Done: 193 | Incomplete: 129)
-- **Incomplete breakdown:** Pending `⬜`=107, Tracked `🔄` / `Tracked (partially done)`=22, Under consideration=0, Backlog-marked rows=0
+- **Status rows counted:** 331  (Done: 199 | Incomplete: 132)
+- **Incomplete breakdown:** Pending `⬜`=106, Tracked `🔄` / `Tracked (partially done)`=26, Under consideration=0, Backlog-marked rows=0
 
 | Horizon | Total rows | Done | Incomplete |
 | ------- | ----------: | ----: | ----------: |
-| `H0` | 65 | 41 | 24 |
-| `H1` | 85 | 55 | 30 |
+| `H0` | 66 | 41 | 25 |
+| `H1` | 87 | 56 | 31 |
 | `H2` | 4 | 4 | 0 |
-| `H3` | 151 | 79 | 72 |
+| `H3` | 157 | 84 | 73 |
 | `H4` | 0 | 0 | 0 |
 | `H5` | 0 | 0 | 0 |
 | `UNSPECIFIED` | 17 | 14 | 3 |
@@ -409,6 +409,7 @@ After **A1–A3** (minimum), you can **resume token-aware pace** on Tier 2 featu
 | 7c    | **Plugin SDK guide (Enterprise remediation L1) — [#611](https://github.com/DataBoar/data-boar/issues/611)** | Bilingual `docs/PLUGIN_SDK.md` grounded in `core/plugins/` (#606); [PLAN_PLUGIN_SDK.md](PLAN_PLUGIN_SDK.md). Findings JSONL host wiring **#1443**. L2/L3 → #865. ✅ L1 guide |
 | 7d    | **Plugin partner interface L1/L2/L3 (doc) — [#695](https://github.com/DataBoar/data-boar/issues/695)** | [PLAN_PLUGIN_PARTNER_INTERFACE.md](PLAN_PLUGIN_PARTNER_INTERFACE.md) — hierarchy, L3 payload/receipt schemas, driver skeleton, Enterprise + ADR prereq. Runtime → #865. 🔄 |
 | 7e    | **Plugin SDK language-neutral contract — [#865](https://github.com/DataBoar/data-boar/issues/865)** | [PLAN_PLUGIN_SDK_CONTRACT.md](PLAN_PLUGIN_SDK_CONTRACT.md) · `docs/SDK.md` · `docs/sdk/PLUGIN_CONTRACT.schema.json` · ADR-0086. Fatia B: schema + Safe-Hold conformance + L2 stub. Bidirectional → #1116. 🔄 |
+| 7e1   | **SDK pins 1.1.0 + metadata projection UUID — [#2458](https://github.com/DataBoar/data-boar/issues/2458) [#2456](https://github.com/DataBoar/data-boar/issues/2456)** | [PLAN_PROJECTION_SESSION_UUID.md](PLAN_PROJECTION_SESSION_UUID.md) · L1/L3 pin `ed5bb564…` · `core/sdk/metadata_projection.py` · L3 audit `scan_session_id` + `metadata_plane_projections`. 🔄 PR-ready (T16) |
 | 7f    | **Plugin SDK bidirectional zero-trust mesh — [#1116](https://github.com/DataBoar/data-boar/issues/1116)** | [PLAN_SDK_BIDIRECTIONAL.md](PLAN_SDK_BIDIRECTIONAL.md) · ADR-0087 · `core/sdk/mutual_attestation.py` · dogfood `boar_fast_filter`. Host-tinted → guest refuses; guest-violates → contained. 🔄 |
 | 7w    | **Windows CI enablement — [#1427](https://github.com/DataBoar/data-boar/issues/1427)** | [PLAN_WINDOWS_CI_ENABLEMENT.md](PLAN_WINDOWS_CI_ENABLEMENT.md) — `windows-latest` + pip/pipx + headless demo; unblocks [#1467](https://github.com/DataBoar/data-boar/issues/1467). 🔄 In progress |
 | 7g    | **check-all gitleaks + OSV parity — [#1933](https://github.com/DataBoar/data-boar/issues/1933)** | Strict gitleaks (pinned binary SHA256, no root allowlist bypass) + OSV-Scanner in CI; local bootstrap + `check-all` tier (OSV on `--enforced`). [PLAN_CHECKALL_GITLEAKS_OSV_PARITY.md](PLAN_CHECKALL_GITLEAKS_OSV_PARITY.md). 🔄 Active |
@@ -529,8 +530,10 @@ No capacity or timing claim is made without a measurement.
 | 1 | PLAN written (design, least privilege, fail-closed tier entry) | ✅ Done |
 | 2 | Phase 0 ([#2260](https://github.com/DataBoar/data-boar/issues/2260)): real proof against a personal OneDrive, delegated device-code mode (rclone/WebDAV discarded) | ✅ Done 2026-11-18 via connector on presentation demo; evidence [m365_graph_onedrive_delegated_2260_2026-11-18.md](../ops/evidence/m365_graph_onedrive_delegated_2260_2026-11-18.md) |
 | 3 | Phase 1 ([#2261](https://github.com/DataBoar/data-boar/issues/2261)): `sharepoint_online` reader, delegated mode, simulated-Graph tests | ✅ Done: PR [#2265](https://github.com/DataBoar/data-boar/pull/2265) + [#2271](https://github.com/DataBoar/data-boar/pull/2271); personal OneDrive proof #2260 2026-11-18 |
-| 3b | Phase 1c ([#2262](https://github.com/DataBoar/data-boar/issues/2262)): app-only (client credentials) for a work tenant | ⬜ Blocked: no work-tenant available; roadmap, no proof |
-| 4 | Phase 2: Exchange Online mail; permission and consent guide (en_US + pt_BR) | ⬜ Pending |
+| 3b | Phase 1c ([#2262](https://github.com/DataBoar/data-boar/issues/2262)): app-only (client credentials) for a work tenant | ✅ Merged via PR [#2453](https://github.com/DataBoar/data-boar/pull/2453); **not-tested** on real work tenant (simulated Graph only) |
+| 3c | Phase 1b: Graph delta incremental scan | 🔄 Tracked on epic `epica/2487-2488-saida-e-sonda`; simulated Graph only; **not-tested** |
+| 4a | Phase 2: Exchange Online mail (`exchange_online`) | 🔄 Tracked on same epic; simulated Graph only; **not-tested** |
+| 4b | Phase 3: permission and consent guide (en_US + pt_BR, [#2266](https://github.com/DataBoar/data-boar/issues/2266)) | 🔄 Tracked on same epic; **not-tested** on real tenants |
 
 ### Windows endpoint agent and SMB desktop recipe – [PLAN_ENDPOINT_AGENT.md](PLAN_ENDPOINT_AGENT.md)
 
@@ -1244,6 +1247,19 @@ Historical mentions (ADRs, some completed plans) may still cite the **original**
 | 5 | Protected `.7z` scenario: generator done in the repo; curated scan list on the demo host pending | 🔄 Tracked (partially done) |
 | 6 | SMB target, conditional on RAM measurement (NFS out of v0) | ⬜ Pending |
 | 7 | Per-prospect ephemeral pods (#2280): design done ([`docs/desenho/2280.1.md`](../desenho/2280.1.md), #2282); phase A (commands, unit, reaper, Ansible, acceptance) and phase B (upload) open | 🔄 Tracked (design done) |
+
+### Partner POC epic (T19, #2487 and #2488)
+
+**Plans:** [PLAN_OUTBOUND_INTEGRATIONS_SIEM_ITSM_CHAT.md](PLAN_OUTBOUND_INTEGRATIONS_SIEM_ITSM_CHAT.md), [PLAN_VECTOR_EXPOSURE_PROBE.md](PLAN_VECTOR_EXPOSURE_PROBE.md). One epic PR.
+
+| Slice | To-do | Status |
+| ----- | ----- | ------ |
+| S1 | Generic authenticated HTTPS push with templated JSON payload (#2487) | ✅ Done on `epica/2487-2488-saida-e-sonda` |
+| V1 | Provenance flag "derived from PII" on vector columns (#2488) | ✅ Done on `epica/2487-2488-saida-e-sonda` |
+| V2 | Canary nearest-neighbour probe with stub embedding and synthetic pgvector fixture (#2488) | ✅ Done on `epica/2487-2488-saida-e-sonda` |
+| S2, S3 | Slack, Jira/ServiceNow incidents (#2487) | ✅ Done on `epica/2487-2488-saida-e-sonda` |
+| V3 | Inversion spike | ⬜ Out of this PR (plan T19.8, later) |
+| O1 | `s3_compatible` opt-in `allow_insecure_http` for private lab endpoints ([#2489](https://github.com/DataBoar/data-boar/issues/2489)) | ✅ Done on `epica/2487-2488-saida-e-sonda` |
 
 ---
 

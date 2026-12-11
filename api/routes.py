@@ -59,7 +59,8 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -587,6 +588,17 @@ class ScanStartBody(BaseModel):
     )
 
 
+class ScanTextBody(BaseModel):
+    """Body for POST /scan-text: text to scan for PII classes only (pre-LLM)."""
+
+    text: str
+
+    model_config = ConfigDict(json_schema_extra={"max_length": 10 * 1024 * 1024})
+
+
+MAX_TEXT_SIZE = 10 * 1024 * 1024
+
+
 # Load config and create engine at import time (or on startup event)
 _config_path = os.environ.get("CONFIG_PATH", "config.yaml")
 if not Path(_config_path).exists():
@@ -645,6 +657,7 @@ report:
   output_dir: .
 api:
   port: 8088
+  scan_text: false
 locale:
   default_locale: en
   supported_locales: [en, pt-BR]
@@ -697,6 +710,7 @@ API_ADMIN_ONLY_KEYS = frozenset(
         "maturity_self_assessment_poc_enabled",
         "rbac",
         "require_api_key",
+        "scan_text",
         "trusted_hosts",
         "trusted_proxy_cidrs",
         "webauthn",
@@ -1415,6 +1429,8 @@ def _is_api_or_asset_path(path: str) -> bool:
         return True
     if path.startswith("/findings/"):
         return True
+    if path in ("/scan-text", "/scan_pdf"):
+        return True
     if path.startswith("/openapi") or path in ("/docs", "/redoc"):
         return True
     return False
@@ -1686,6 +1702,47 @@ async def scan_pdf():
         status_code=202,
         content={"status": "accepted", "feature": "report_pdf"},
     )
+
+
+@app.post("/scan-text", responses=_RATE_LIMIT_429)
+async def scan_text(request: Request, body: ScanTextBody):
+    """Pre-LLM text scan: returns finding classes and counts only (never matched values).
+    Opt-in, default off; requires authentication (same as /scan).
+    Max input size: 10MB. Returns {"findings": []} if no PII detected.
+    """
+    cfg = _get_config()
+    api_cfg = cfg.get("api") or {}
+    if not api_cfg.get("scan_text"):
+        raise HTTPException(
+            status_code=404,
+            detail="Pre-LLM scan endpoint not enabled. Set api.scan_text: true in config.",
+        )
+
+    _reject_non_json_or_cross_site_scan(request)
+    _raise_if_license_blocks_scan()
+
+    # Rate limiting: same pattern as /scan
+    _check_rate_limit(source="scan_text")
+
+    # Validate size
+    if len(body.text) > MAX_TEXT_SIZE:
+        raise HTTPException(
+            status_code=413,
+            detail={
+                "error": "payload_too_large",
+                "message": "Input text exceeds 10MB limit",
+                "max_size": MAX_TEXT_SIZE,
+            },
+        )
+
+    from core.log_self_scan import scan_text_for_pii
+
+    # Run PII scan in threadpool to avoid blocking the event loop
+    categories = await run_in_threadpool(scan_text_for_pii, body.text)
+    result = {
+        "findings": [{"category": k, "count": v} for k, v in sorted(categories.items())]
+    }
+    return result
 
 
 @app.get("/status")

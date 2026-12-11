@@ -172,7 +172,9 @@ class S3Driver:
     def destination(self, settings: DriverSettings) -> str:
         loc = self._own(settings).location
         host = f"[{loc.host}]" if ":" in loc.host else loc.host
-        return f"https://{host}" + (f":{loc.port}" if loc.port is not None else "")
+        return f"{loc.scheme}://{host}" + (
+            f":{loc.port}" if loc.port is not None else ""
+        )
 
     def destination_host(self, cfg: dict[str, Any]) -> str:
         if not isinstance(cfg, dict) or cfg.get("driver") != self.name:

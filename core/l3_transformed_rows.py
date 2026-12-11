@@ -22,7 +22,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from core.l1_metadata_manifest import sdk_schema_check_enabled
+from core.l1_metadata_manifest import _slug_norm_tag, sdk_schema_check_enabled
+from core.sdk.metadata_projection import build_metadata_projection, sdk_envelope_fields
 
 L3_FEATURE = "l3_transformed_rows_export"
 L3_RAW_FIELD = "sample_value"
@@ -318,6 +319,21 @@ def _pattern_for_column(
     return L3_GRANT_SCOPED_PATTERN
 
 
+def _norm_tag_for_column(
+    db_rows: list[dict[str, Any]], grant: L3Grant, column: str
+) -> str:
+    col_cf = column.casefold()
+    for row in db_rows:
+        if not _table_matches(grant, row):
+            continue
+        if str(row.get("column_name") or "").casefold() == col_cf:
+            slug = _slug_norm_tag(row.get("norm_tag"))
+            if slug:
+                return slug
+    # No norm_tag found for this column in the grant scope: use grant-scoped default
+    return L3_GRANT_SCOPED_PATTERN
+
+
 def _sql_target(config: dict[str, Any], name: str) -> dict[str, Any]:
     for target in config.get("targets") or []:
         if not isinstance(target, dict):
@@ -383,6 +399,17 @@ def build_l3_transformed_rows(
         connector.close()
 
     assert_l3_contract(rows)
+    metadata_plane_projections = [
+        sdk_envelope_fields(
+            build_metadata_projection(
+                grant.table,
+                column,
+                _norm_tag_for_column(db_rows, grant, column),
+                scan_session_id=sid,
+            )
+        )
+        for column in projection_columns
+    ]
     audit = {
         "event": "l3_export_audit",
         "grant_id": grant.grant_id,
@@ -392,7 +419,8 @@ def build_l3_transformed_rows(
         "columns": list(projection_columns),
         "row_count": len(rows),
         "max_rows": use_limit,
-        "session_id": sid,
+        "scan_session_id": sid,
+        "metadata_plane_projections": metadata_plane_projections,
         "persisted": False,
     }
     return rows, audit

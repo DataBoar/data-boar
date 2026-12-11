@@ -4,16 +4,25 @@
 
 Data Boar
 
-Copyright (c) 2025 Fabio Leitao. Todos os direitos reservados.
+Copyright (c) 2025-2026 Fabio Tavares Leitão. Todos os direitos reservados.
 
-Este projeto (código-fonte, documentação e ativos de mascote/logo em
-`api/static/mascot/`) é licenciado sob a **Licença BSD de 3 cláusulas**.
-Veja o arquivo **LICENSE** na raiz deste repositório para o texto completo.
+O código-fonte de software open-core e a documentação neste repositório (tudo
+fora dos caminhos listados em **Exceções** abaixo) são licenciados sob a
+**Licença BSD de 3 cláusulas**. Veja o arquivo **LICENSE** na raiz deste
+repositório para o texto completo.
 
-O mascote e os ativos visuais do Data Boar são obra original para este projeto
-e estão cobertos pela mesma licença. Veja [docs/MASCOT.md](docs/MASCOT.md) para
-detalhes de direitos autorais e licença.
+**Ativos de marca (nome, logotipos, arte do mascote)** em `api/static/mascot/`,
+`api/static/favicon.ico` e arquivos de branding relacionados **não** são
+licenciados sob BSD 3-Clause para reuso geral. Veja [TRADEMARK.pt_BR.md](TRADEMARK.pt_BR.md)
+e [docs/MASCOT.md](docs/MASCOT.md).
 
-**Exceção:** o diretório `rust/boar_fast_filter/` tem arquivo de licença próprio
-([rust/boar_fast_filter/LICENSE](rust/boar_fast_filter/LICENSE)) e **não** é coberto
-pela Licença BSD de 3 cláusulas da raiz do repositório. Veja esse arquivo para os termos.
+**Exceções (não cobertas pela Licença BSD de 3 cláusulas da raiz):**
+
+- `pro/` — proprietário; veja [pro/LICENSE](pro/LICENSE) e [LICENSING.md](LICENSING.md).
+- `api/static/mascot/` e `api/static/favicon.ico` — ativos de marca reservados; veja
+  [api/static/mascot/LICENSE](api/static/mascot/LICENSE) e [TRADEMARK.pt_BR.md](TRADEMARK.pt_BR.md).
+- `rust/boar_fast_filter/` — veja [rust/boar_fast_filter/LICENSE](rust/boar_fast_filter/LICENSE).
+
+**Não-retroatividade:** Estes avisos aplicam-se a cópias obtidas deste repositório
+após esta revisão. Eles não reescrevem termos de distribuições anteriores que
+seguiam apenas o texto antigo do NOTICE.

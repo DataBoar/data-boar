@@ -72,6 +72,7 @@ O ponto de entrada é `main.py`.
 | `--scan-compressed`     | *(flag)*             | Sobrescrita pontual: ativa varredura dentro de arquivos compactados como se `file_scan.scan_compressed` estivesse true.                                                                                                                                                                  |
 | `--content-type-check`  | *(flag)*             | Sobrescrita pontual: inferência por magic bytes como se `file_scan.use_content_type` estivesse true (extensão vs formato real — disfarce simples). **Não** despacha arquivos compactados: extensão mentirosa ainda grava `archive_type_mismatch` em vez de expandir. |
 | `--scan-stego`          | *(flag)*             | Sobrescrita pontual: dicas de esteganografia (heurística de entropia de bytes) como se `file_scan.scan_for_stego` estivesse true — não prova dado oculto; pode aumentar leitura em imagens/áudio/vídeo.                                                                                                    |
+| `--scan-stdin`          | *(flag)*             | Opt-in pre-LLM text scan: lê texto de stdin e emite JSON com classes e contagens de achados apenas (nunca valores). Tamanho máximo: 10MB. Retorna objeto JSON vazio se nenhum PII detectado. Incompatível com `--web`. |
 | `--jurisdiction-hint`   | *(flag)*             | Opt-in nesta execução: notas heurísticas de jurisdição na planilha **Report info** (ex.: EUA-CA CCPA/CPRA, Colorado, Japão APPI) quando metadados sugerem relevância. Não é conclusão jurídica. Equivale a `report.jurisdiction_hints.enabled: true` neste processo e grava o opt-in na sessão. |
 | `--validate-crypto`     | *(flag)*             | Opt-in nesta execução: ativa o wiring de validação de criptografia forte / controles (`scan.validate_crypto`). Desligado por padrão. A Fase 1 liga a flag e controla a coleta grosseira de sinais crypto; checagens TLS por conector e heurísticas de anonimização vêm depois. A CLI sobrescreve o config quando a flag está presente. Mesmo opt-in via caixa no dashboard ou `"validate_crypto": true` em **`POST /scan`** / **`POST /scan_database`**. |
 <!-- markdownlint-enable MD060 -->
@@ -339,6 +340,7 @@ O Excel é salvo na pasta de downloads do navegador; o mapa de calor PNG é gera
 | ---     | ---                                 | ---                                                                                                     |
 | `POST`  | `/scan` ou `/start`                 | Inicia uma varredura completa em background; retorna `session_id`. **Exige** `Content-Type: application/json` (`{}` vazio basta) — senão **HTTP 415**. `Sec-Fetch-Site: cross-site` → **HTTP 403**. Corpo JSON opcional: `tenant`, `technician`, `scan_compressed`, `content_type_check`, `scan_for_stego`, `jurisdiction_hint` (booleanos pontuais por execução). **HTTP 409** se já houver varredura em execução neste processo. |
 | `POST`  | `/scan_database`                    | Inicia varredura pontual de um único banco (body JSON). Pode incluir `tenant` e `technician`. **HTTP 409** se já houver varredura em execução neste processo. |
+| `POST`  | `/scan-text`                        | Varredura pre-LLM: devolve classes e contagens de achados apenas (nunca valores). Tamanho máximo: 10MB. Objeto vazio se sem PII. **Exige** `Content-Type: application/json`. Campos opcionais `tenant`, `technician` de `POST /scan` são ignorados. |
 | `GET`   | `/status`                           | Retorna `running`, `current_session_id`, `findings_count`, além de **`trust_state`** / **`trust_reasons`** / **`output_confidence`** canônicos, `runtime_trust`, **`detection_prefilter`** (#1411), `dashboard_transport`, `enterprise_surface` e **`maturity_assessment_integrity`** (resumo HMAC das respostas do POC quando configurado). |
 | `GET`   | `/report`                           | Baixa o último relatório Excel gerado (ou gera a partir da sessão mais recente).                        |
 | `GET`   | `/heatmap`                          | Baixa o último heatmap PNG gerado (sessão mais recente).                                                |
@@ -942,6 +944,13 @@ scan:
   target_latency_ms: 200
 ```
 
+**Config (em `api:`):**
+
+```yaml
+api:
+  scan_text: false   # opt-in: habilita POST /scan-text (varredura pre-LLM)
+```
+
 **Interações:**
 
 - **Teto de licença (#551):** `guard.worker_cap()` ainda limita `scan.max_workers` antes do scan; ARL não ultrapassa esse teto.
@@ -1404,7 +1413,7 @@ Use `driver: s3_compatible` e `endpoint_url` (muitas vezes `addressing_style: pa
 Substitua `<ACCOUNT_ID>` pelo id da conta Cloudflare. **Não testado contra o Cloudflare R2 real** na evidência publicada.
 
 - **Credenciais:** valores só no ambiente, via nomes `auth.*_from_env` (sem chaves inline, sem cadeia de credenciais da AWS, sem arquivo de perfil compartilhado, sem metadados de instância, sem acesso anônimo). Os nomes das variáveis seguem as regras de prefixo do projeto ([#1977](https://github.com/DataBoar/data-boar/issues/1977)). `session_token_from_env` opcional para chaves temporárias no estilo STS.
-- **Transporte:** só `https`; verificação de certificado TLS sempre ativa. `allow_private_networks: true` vale **somente** com `endpoint_url` de laboratório em `s3_compatible` (RFC1918, loopback ou outros destinos privados permitidos pela sua política).
+- **Transporte:** `https` por padrão; verificação de certificado TLS sempre ativa. Somente em **`s3_compatible`**, use **`allow_insecure_http: true`** (mesma chave e semântica de opt-in do dashboard `api.allow_insecure_http`) junto com **`allow_private_networks: true`** para `http://` em endpoint **privado** (o resolvedor precisa devolver endereço RFC1918/ULA; IP público é recusado). A varredura emite **aviso** e o inventário registra **`transport_security: none`**. `allow_private_networks: true` sozinho continua valendo para `endpoint_url` de laboratório em `s3_compatible` via HTTPS.
 - **Limites (padrões são sugestões):** `max_objects`, `max_download_bytes` e `max_object_bytes` podem ser inteiro positivo ou `unlimited`. Ao atingir um teto, a listagem ou o download para, a varredura registra **cobertura parcial** (contagens e bytes não varridos) e a planilha **Target coverage** no Excel explica o motivo. Subir limites aumenta tráfego de listagem, disco temporário e tempo de execução. Ajuste pontual de limite por varredura **não** entra nesta entrega ([#2313](https://github.com/DataBoar/data-boar/issues/2313)). Definir `unlimited` não desativa o teto interno de páginas de listagem (o conector ainda para de listar no seu máximo interno de páginas e registra `limit_reached`).
 - **Chaves de objeto:** segmentos com `.` ou `..` são ignorados e reportados como `unsafe_key`. Versões de objeto e buckets anônimos **não** são suportados.
 - **Cobertura parcial vs “sem achados”:** **Target coverage** pode mostrar `PARTIAL` com a planilha de achados vazia — isso **não** é atestado de higiene. Por padrão, **nomes de objetos não varridos** aparecem só como **contagens**; use `report_object_names: true` no alvo se precisar dos nomes na cobertura (achados sempre carregam o caminho do objeto quando há hit).
@@ -1626,7 +1635,7 @@ notifications:
   findings_push:
     enabled: true
     url: "https://splunk.example.test:8088/services/collector/event"   # ou ${API_SIEM_URL}
-    adapter: splunk_hec          # webhook (padrão) | splunk_hec
+    adapter: splunk_hec          # webhook (padrão) | splunk_hec | slack
     format: json                 # json (padrão) | sarif
     auth_env: API_SIEM_TOKEN     # NOME de uma variável de ambiente; o token nunca fica no arquivo
     findings_scope: new          # new (padrão; na primeira varredura envia tudo) | all
@@ -1639,9 +1648,82 @@ notifications:
 - **Tamanho:** `max_findings` (padrão 5000) e `max_payload_bytes` (padrão 5 MiB) limitam o evento. Os achados mais sensíveis são mantidos e o evento traz `findings_truncated: true`.
 - **Campos de delta:** na primeira varredura (sem sessão anterior concluída e comparável) `previous_session_id`, `new_findings_count` e `resolved_count` são `null` e `delta_available` é `false`; assim, uma regra como `new_findings_count > 0` não dispara na linha de base. `scan_failures` em `summary` avisa quando uma varredura parcial pode superestimar `resolved_count`.
 - **Envelopes:** `json` é o evento próprio do Data Boar (`schema: data-boar.findings-push`). `sarif` é um log SARIF 2.1.0 cujo run leva o mesmo delta em `properties`. Ambos são **somente metadados** (local, rótulo do detector, sensibilidade, norm tag) — nunca amostras.
+- **JSON do consumidor (`payload_template`, opcional):** quando definido, o corpo do POST é um objeto sob medida em vez do envelope padrão. `session` mapeia nomes de campos de topo para contadores de sessão permitidos (`new_findings_count`, `resolved_count`, `previous_session_id`, `findings_scope`, totais do resumo, etc.). `finding` mapeia nomes por linha para metadados permitidos (`fingerprint`, `source_type`, `target`, `location`, `patterns`, `sensitivity`, `norm_tag`, `is_new`). O array fica sempre em `findings`. Exige `format: json`; omita `payload_template` para manter o envelope padrão. Exemplo:
+
+```yaml
+    payload_template:
+      session:
+        novos: new_findings_count
+        sessao_anterior: previous_session_id
+      finding:
+        id_estavel: fingerprint
+        local: location
+        novo: is_new
+```
+
+  Exemplo de corpo POST (só metadados; um achado novo no escopo `new`):
+
+```json
+{
+  "novos": 1,
+  "sessao_anterior": "govsess-old-0001",
+  "findings": [
+    {
+      "id_estavel": "a1b2c3d4e5f6789012345678abcdef01",
+      "local": "public.users.cpf",
+      "novo": true
+    }
+  ]
+}
+```
+
 - **Logs:** logs e a tabela de auditoria guardam só `esquema://host:porta` e classes de erro fixas — nunca o caminho ou a query da URL, o token ou o texto bruto de exceções.
 - **CLI de varredura única:** o processo espera (até 120 s) a thread de notificação antes de encerrar.
 - Fora de escopo aqui: endpoint Prometheus `/metrics`, canal Signal e saída syslog (RFC 5424).
+
+#### 5.2.1 Webhook de entrada do Slack (push de achados)
+
+Com `adapter: slack`, o POST usa JSON **Block Kit** no webhook de entrada do Slack. A URL completa fica **somente** na variável de ambiente indicada por `webhook_env` (mesmas regras de prefixo das outras credenciais). Não use `url`, `auth_env`, `format` nem `payload_template` neste adaptador.
+
+Ao terminar a varredura (mesmo hook dos demais pushes de achados), o app envia:
+
+1. Uma mensagem de varredura concluída — id da sessão, contagens, delta (`new` / `resolved`) e quantas linhas entraram no escopo do push.
+2. Uma mensagem por achado **novo** no escopo atual com sensibilidade **HIGH** — local, padrões, sensibilidade e norm tag (sem texto correspondente).
+
+```yaml
+notifications:
+  enabled: true
+  findings_push:
+    enabled: true
+    adapter: slack
+    webhook_env: API_SLACK_FINDINGS_WEBHOOK_URL
+    findings_scope: new
+    # allow_private_networks: true   # só para mocks loopback de laboratório
+```
+
+Defina `API_SLACK_FINDINGS_WEBHOOK_URL` no host do operador com a URL HTTPS que o Slack emitiu. O transporte reutiliza o mesmo pin SSRF, política de retry, gate Pro+ (`findings_siem_push`) e redação de logs da §5.2. O padrão continua **desligado** até os dois `enabled` estarem verdadeiros.
+
+#### 5.2.2 Sincronização com ITSM (Jira / ServiceNow, Pro+)
+
+`notifications.itsm` cria ou atualiza **incidentes só com metadados dos achados** (sem amostras). O produto não substitui fluxo de workflow: um ticket por impressão digital estável do achado; repetições geram **comentário** (ou **ignoram**) em vez de abrir duplicata. Gate de recurso: `findings_siem_push` (Pro+), igual à §5.2. Padrão **desligado** até `notifications.enabled` e `notifications.itsm.enabled` estarem verdadeiros.
+
+```yaml
+notifications:
+  enabled: true
+  itsm:
+    enabled: true
+    provider: jira              # jira | servicenow
+    base_url: "https://jira.example.test"   # ou http://127.0.0.1 em mocks de lab
+    auth_env: API_JIRA_TOKEN
+    user_env: API_JIRA_USER       # Basic auth (comum no Jira Cloud)
+    project_key: SEC
+    issue_type: Task
+    findings_scope: new           # new | all
+    on_duplicate: comment         # comment | skip
+    # allow_private_networks: true   # só loopback de laboratório
+```
+
+Exemplo ServiceNow: `provider: servicenow`, `base_url` da instância, `auth_env` / `user_env` para Basic auth, POST `/api/now/table/incident` e notas de trabalho no PATCH em duplicatas. Transporte: HTTPS obrigatório (`http` só em loopback), guarda SSRF + IP fixado, sem redirects, retries limitados. Links de dedupe ficam em SQLite auxiliar ao lado de `sqlite_path`, salvo `dedupe_db_path`. **Integração:** após cada varredura concluída, `notify_scan_complete_sync` dispara o ITSM via `utils/notify._maybe_sync_itsm` (mesmo caminho pós-scan que `findings_push`; fail-soft; desligado por padrão).
 
 ### 5.3 Export de evidências do RoPA (Pro+) {#export-de-evidências-do-ropa-pro}
 
@@ -1740,6 +1822,19 @@ O detetor RAG (`core/rag_table_detector.py`) sinaliza tabelas que têm tanto uma
 - **Caso positivo:** uma tabela com colunas `embedding vector(1536)` e `content text` é sinalizada como tabela RAG; o detetor também identifica a coluna text (a que vai para `scan_column`), nunca a coluna vector.
 - **Casos negativos:** uma tabela apenas de vector (sem irmã text) não é sinalizada; uma tabela apenas de text (sem coluna vector) não é sinalizada.
 - **Injeção de dependência call‑scope:** o detetor aceita um parâmetro `exposure_lens` (ou um constructor / setter de nível de módulo) para que o teste QA possa injetar um stub; uma chamada sem o parâmetro sempre usa o módulo canonical default, nunca a lente deixada para trás por uma chamada anterior.
+
+### T1.5b — Sonda de exposição em vetores (opt‑in, issue #2488)
+
+Bloco raiz `vector_probe:` no YAML fica **desligado por padrão** (`enabled: false`). Com `enabled: true`, o passo de postura Postgres (depois que os achados de coluna do mesmo target foram gravados) enriquece cada linha **RAG** em `postgres_posture.rag.tables` e a aba Excel **PostgreSQL exposure**:
+
+| Sinal | Significado |
+| ----- | ----------- |
+| **Derived from PII** (V1) | Existia achado de banco MEDIUM/HIGH na coluna **texto** irmã dessa tabela neste target de scan. |
+| **V2 score / row ids** | Embeddings canário (somente leitura) comparados a uma amostra limitada do vetor (`max_sample_rows`, `time_budget_seconds`). Saída: apenas scores numéricos e identificadores de linha — nunca literais de vetor nem valores da coluna texto. |
+
+Use `embedding_url: stub://8` em lab/demo sem HTTP. Endpoints HTTPS de embedding são do operador; o produto não embute credenciais de fornecedor.
+
+**Evidência, não conclusão:** score alto não prova dado sensível no embedding; score baixo **não** certifica coluna vetorial “limpa”. Ver disclaimer em `core/vector_exposure_probe.py`. Demo: `scripts/demo_vector_probe.py` com `DATABASE_URL` após aplicar `tests/fixtures/pgvector_synthetic/schema.sql`.
 
 **Perguntas em aberto (para o PM; suposição adotada entre parênteses):**
 

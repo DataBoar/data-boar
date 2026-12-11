@@ -841,9 +841,12 @@ Three Pro+ features share one metadata-only view of a session (`core/findings_co
 | RoPA evidence workbook + JSON | `--export-ropa SESSION_ID` | `core/ropa_export.py` | `ropa_export` |
 | SARIF 2.1.0 export | `--export-sarif SESSION_ID` | `core/sarif_export.py` | `findings_siem_push` |
 | Post-scan SIEM / webhook push | `notifications.findings_push` | `core/findings_push.py`, hook in `utils/notify.py` | `findings_siem_push` |
+| Post-scan ITSM incidents (Jira / ServiceNow) | `notifications.itsm` | `core/itsm_outbound.py`, hook `_maybe_sync_itsm` in `utils/notify.py` | `findings_siem_push` |
 
 - **Tier gating:** both keys are explicit `Tier.PRO_PLUS` entries in `FEATURE_TIER_MAP`. The CLI exports call `require_feature` and exit **2** on a lower tier; the push is fail-soft (skipped with a warning, audited in `notification_send_log`). `Tier.OPEN` bypasses as elsewhere.
-- **Config validation:** `config/loader.py` validates `ropa:` (unknown keys rejected, bounded lengths) and `notifications.findings_push` (https/loopback rule, no embedded credentials, literal secrets refused, `auth_env` must use the credential prefixes and the operator host gate in strict mode).
+- **Config validation:** `config/loader.py` validates `ropa:` (unknown keys rejected, bounded lengths), `notifications.findings_push` (https/loopback rule, no embedded credentials, literal secrets refused, `auth_env` must use the credential prefixes and the operator host gate in strict mode), and `notifications.itsm` (`normalize_itsm`: `provider` jira|servicenow, `project_key` required for Jira when enabled, same URL/auth rules as findings push on `base_url`). Optional `payload_template` maps allowlisted session and finding field names into consumer JSON (`format` must stay `json`); when absent, `core/findings_push.build_push_body` emits the default `data-boar.findings-push` envelope unchanged. Adapter `slack` requires `webhook_env` only (no `url` in YAML); loader rejects `url`, `auth_env`, `payload_template`, and non-JSON `format` for that adapter.
+- **ITSM outbound:** `core/itsm_outbound.process_itsm_for_session` maps each in-scope `FindingRecord` to Jira `POST /rest/api/3/issue` or ServiceNow `POST /api/now/table/incident`; priority/urgency follows sensitivity. Fingerprint dedupe uses sidecar SQLite (`itsm_ticket_links`); `on_duplicate: comment` POSTs Jira comment or ServiceNow `work_notes`. Same pinned HTTP posture as findings push; fail-soft (never blocks the scan).
+- **Slack adapter (`adapter: slack`):** `core/findings_push._slack_push_bodies` builds one scan-complete Block Kit payload plus one POST per new HIGH-sensitivity finding (metadata fields from `FindingRecord` only). The outbound URL is read at runtime from `os.environ[webhook_env]`; `_auth_headers` is empty. Multi-body delivery reuses the same pinned HTTP transport and per-attempt audit rows as a single POST.
 - **Baseline for the delta:** the most recent earlier session with status `completed` or `completed_errors` and the same `config_scope_hash` (when both are known). No baseline → `null` delta fields.
 - **Push transport:** `http.client` with a connection pinned to the SSRF-guard-validated addresses (TLS verification against the configured host name, minimum TLS 1.2), no redirects, capped response read, bounded retries with injectable backoff (tests do not sleep).
 - **Tests:** all offline (loopback `http.server` on an ephemeral port, a self-signed certificate for the TLS path); SARIF is validated against a structural subset of the 2.1.0 schema.
@@ -1135,6 +1138,16 @@ The RAG detector (`core/rag_table_detector.py`) flags tables that have both a `v
 - **Call‑scope dependency injection:** the detector accepts an `exposure_lens` parameter (or a constructor / module‑level setter) so the QA test can inject a stub; a call without the parameter always uses the canonical default module, never the lens left behind by a previous call.
 
 Open questions for the RAG detector align with **T1.3** (exposure lens Q1–Q3); posture opt‑in and partial‑resume defaults apply the same adopted answers unless a future DT narrows RAG‑only behaviour.
+
+### T1.5b — Vector exposure probe wiring (issue #2488)
+
+Module: `core/vector_exposure_probe.py`. Config: `config/loader.py` → `normalize_config` → `vector_probe` (`enabled`, `embedding_url`, `max_sample_rows`, `time_budget_seconds`).
+
+**Scan path:** `AuditEngine` injects `_vector_probe` into the SQL target config (`core/engine.py`). After `SQLConnector` persists column findings, `_save_postgres_posture` calls `collect_postgres_posture(..., vector_probe=..., database_findings=get_findings()[0], target_name=...)`. `_run_rag` runs the RAG detector, then `enrich_rag_tables_for_posture` when `enabled` is true.
+
+**Report path:** `report/generator.py` → `_postgres_posture_rows` adds Excel columns *Derived from PII*, *V2 score*, *V2 rows sampled*, *V2 nearest row ids* on `Kind: rag_table` rows only.
+
+V2 runs only when `embedding_url` resolves to a client (today: `stub://<dim>` for tests/demo). Failures are per‑table (`vector_probe_v2_status`) and do not abort posture collection.
 
 ## License and copyright
 

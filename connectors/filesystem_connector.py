@@ -16,8 +16,15 @@ import zipfile
 from collections import deque
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
+from io import BytesIO
 from pathlib import Path
 from typing import Any, NamedTuple
+
+from core.content_type import (
+    choose_effective_pdf_extension,
+    choose_effective_rich_media_extension,
+)
+from utils.subtitle_text import SUBTITLE_EXTENSIONS, normalize_subtitle_sample
 
 from core.connector_registry import register
 from core.archives import (
@@ -33,11 +40,166 @@ from core.archives import (
     normalize_compressed_extensions,
     path_has_compressed_extension,
 )
-from core.content_type import (
-    choose_effective_pdf_extension,
-    choose_effective_rich_media_extension,
-)
-from utils.subtitle_text import SUBTITLE_EXTENSIONS, normalize_subtitle_sample
+
+
+def _read_password_protected_office(
+    path: Path,
+    ext: str,
+    password: str | None,
+    max_chars: int,
+    on_read_barrier: Callable[[str, str], None] | None,
+) -> str | None:
+    """
+    Read password-protected Office files (DOCX, PPTX, XLSX, XLS) using msoffcrypto.
+    Returns extracted text if successful, None if file is not encrypted or password is wrong/missing.
+    Calls on_read_barrier for wrong/missing password or other decrypt errors.
+    """
+    try:
+        from msoffcrypto import OfficeFile
+        from msoffcrypto.exceptions import DecryptionError, InvalidKeyError
+        from msoffcrypto.format.xls97 import Xls97File
+    except ImportError:
+        return None
+
+    fh = path.open("rb")
+    try:
+        # Use OfficeFile factory to auto-detect format (OOXML or legacy)
+        ofile = OfficeFile(fh)
+    except Exception:
+        fh.close()
+        return None
+
+    if not ofile.is_encrypted():
+        fh.close()
+        return None
+
+    if not password:
+        fh.close()
+        if on_read_barrier is not None:
+            on_read_barrier("encrypted_no_password", str(path))
+        return None
+
+    try:
+        ofile.load_key(password=password)
+    except InvalidKeyError:
+        fh.close()
+        if on_read_barrier is not None:
+            on_read_barrier("wrong_password", str(path))
+        return None
+    except Exception:
+        fh.close()
+        if on_read_barrier is not None:
+            on_read_barrier("wrong_password", str(path))
+        return None
+
+    out_bio = BytesIO()
+    try:
+        # Xls97File.decrypt() does not accept verify_integrity parameter.
+        # Use isinstance check since OfficeFile factory returns the appropriate type.
+        if isinstance(ofile, Xls97File):
+            ofile.decrypt(out_bio)
+        else:
+            ofile.decrypt(out_bio, verify_integrity=True)
+    except InvalidKeyError:
+        fh.close()
+        if on_read_barrier is not None:
+            on_read_barrier("wrong_password", str(path))
+        return None
+    except DecryptionError as exc:
+        fh.close()
+        if on_read_barrier is not None:
+            on_read_barrier("decrypt_error", f"{path}: {exc}")
+        return None
+    except Exception as exc:
+        fh.close()
+        if on_read_barrier is not None:
+            on_read_barrier("decrypt_error", f"{path}: {exc}")
+        return None
+
+    fh.close()
+    out_bio.seek(0)
+
+    # Re-open the decrypted content with the appropriate library
+    try:
+        if ext == ".docx":
+            from docx import Document
+
+            doc = Document(BytesIO(out_bio.getvalue()))
+            text = " ".join(p.text for p in doc.paragraphs[:50])
+            return text[:max_chars] if max_chars else text
+        elif ext == ".pptx":
+            from pptx import Presentation
+
+            prs = Presentation(BytesIO(out_bio.getvalue()))
+            parts = []
+            for slide in prs.slides:
+                for shape in slide.shapes:
+                    # Use hasattr for runtime check; pyright stubs don't model text_frame
+                    if hasattr(shape, "has_text_frame") and shape.has_text_frame:
+                        # Type narrowing for runtime attribute access
+                        text_frame = getattr(shape, "text_frame", None)
+                        if text_frame is not None:
+                            for para in text_frame.paragraphs:
+                                parts.append(para.text)
+            text = " ".join(parts)
+            return text[:max_chars] if max_chars else text
+        elif ext in (".xlsx", ".xls", ".xlsm"):
+            import pandas as pd
+
+            df = pd.read_excel(BytesIO(out_bio.getvalue()), nrows=20, header=None)
+            text = " ".join(df.astype(str).stack().tolist())
+            return text[:max_chars] if max_chars else text
+    except Exception:
+        return None
+
+    return None
+
+
+def _is_odf_encrypted(path: Path) -> bool:
+    """
+    Check if an ODF file is encrypted by examining its manifest.
+
+    ODF encrypted files carry a META-INF/manifest.xml with entries
+    containing manifest:encryption-data.
+    """
+    import zipfile
+    from defusedxml import ElementTree as ET
+    from defusedxml import DefusedXmlException
+    from xml.etree.ElementTree import ParseError
+
+    try:
+        with zipfile.ZipFile(path, "r") as z:
+            # Check if manifest exists
+            if "META-INF/manifest.xml" not in z.namelist():
+                return False
+            with z.open("META-INF/manifest.xml") as f:
+                manifest_xml = f.read()
+            root = ET.fromstring(
+                manifest_xml,
+                forbid_dtd=True,
+                forbid_entities=True,
+                forbid_external=True,
+            )
+            # Namespace for OpenDocument manifest
+            ns = {"manifest": "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"}
+            # Look for encryption-data elements
+            for file_entry in root.findall(".//manifest:file-entry", ns):
+                if file_entry.get(
+                    "{urn:oasis:names:tc:opendocument:xmlns:manifest:1.0}media-type"
+                ) in (
+                    "application/vnd.oasis.opendocument.text",
+                    "application/vnd.oasis.opendocument.spreadsheet",
+                    "application/vnd.oasis.opendocument.presentation",
+                ):
+                    # Check if this entry has encryption-data child
+                    enc_data = file_entry.find("manifest:encryption-data", ns)
+                    if enc_data is not None:
+                        return True
+            return False
+    except (DefusedXmlException, ParseError, zipfile.BadZipFile, OSError):
+        # If we can't read the manifest, assume not encrypted
+        return False
+
 
 # Default cap for total uncompressed bytes per member when scanning inside archives.
 DEFAULT_MAX_INNER_SIZE = 10_000_000
@@ -92,6 +254,24 @@ def _file_content_fingerprint(raw_bytes: bytes | None) -> str | None:
     if not raw_bytes:
         return None
     return hashlib.blake2s(raw_bytes, digest_size=8).hexdigest()
+
+
+def _file_content_fingerprint_stream(path: Path) -> str | None:
+    """Stream a file through blake2s for change detection fingerprinting.
+
+    Reads the on-disk bytes (ciphertext for encrypted files) to compute a
+    change-detection fingerprint that does not depend on passwords or
+    decryption. Uses chunked reading (64 KB chunks) for bounded memory.
+    Returns None on any read error. See ADR-0051.
+    """
+    try:
+        hasher = hashlib.blake2s(digest_size=8)
+        with path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                hasher.update(chunk)
+        return hasher.hexdigest()
+    except OSError:
+        return None
 
 
 def _dir_inode_key(path: Path) -> tuple[int, int] | None:
@@ -482,9 +662,16 @@ def _read_text_sample(
                 " ".join(p.extract_text() or "" for p in reader.pages[:5])[:max_chars]
             )
         if ext == ".docx":
+            # Try password-protected Office file first
+            result = _read_password_protected_office(
+                path, ext, pw.get(ext) or pw.get("default"), max_chars, on_read_barrier
+            )
+            if result is not None:
+                return finalize(result)
+            # Fallback to plain docx
             from docx import Document
 
-            doc = Document(path)
+            doc = Document(str(path))
             return finalize(" ".join(p.text for p in doc.paragraphs[:50])[:max_chars])
         if ext == ".doc":
             # Extension ".doc" may be OOXML (ZIP) readable like .docx, or legacy Word 97-2003 (OLE binary).
@@ -511,6 +698,13 @@ def _read_text_sample(
                 ]
                 return finalize(" ".join(parts)[:max_chars])
             except Exception:
+                # Only report as encrypted if the file is actually encrypted
+                if _is_odf_encrypted(path):
+                    if on_read_barrier is not None:
+                        on_read_barrier(
+                            "encrypted_no_password",
+                            f"{path}: ODF password-protected (no password provided)",
+                        )
                 return finalize("")
         if ext == ".ods":
             try:
@@ -523,6 +717,13 @@ def _read_text_sample(
                 ]
                 return finalize(" ".join(parts)[:max_chars])
             except Exception:
+                # Only report as encrypted if the file is actually encrypted
+                if _is_odf_encrypted(path):
+                    if on_read_barrier is not None:
+                        on_read_barrier(
+                            "encrypted_no_password",
+                            f"{path}: ODF password-protected (no password provided)",
+                        )
                 return finalize("")
         if ext == ".odp":
             try:
@@ -535,8 +736,22 @@ def _read_text_sample(
                 ]
                 return finalize(" ".join(parts)[:max_chars])
             except Exception:
+                # Only report as encrypted if the file is actually encrypted
+                if _is_odf_encrypted(path):
+                    if on_read_barrier is not None:
+                        on_read_barrier(
+                            "encrypted_no_password",
+                            f"{path}: ODF password-protected (no password provided)",
+                        )
                 return finalize("")
         if ext in (".xlsx", ".xls", ".xlsm"):
+            # Try password-protected Office file first
+            result = _read_password_protected_office(
+                path, ext, pw.get(ext) or pw.get("default"), max_chars, on_read_barrier
+            )
+            if result is not None:
+                return finalize(result)
+            # Fallback to plain xlsx
             import pandas as pd
 
             df = pd.read_excel(path, nrows=20, header=None)
@@ -550,6 +765,13 @@ def _read_text_sample(
             except Exception:
                 return finalize("")
         if ext == ".pptx":
+            # Try password-protected Office file first
+            result = _read_password_protected_office(
+                path, ext, pw.get(ext) or pw.get("default"), max_chars, on_read_barrier
+            )
+            if result is not None:
+                return finalize(result)
+            # Fallback to ZIP-based password (legacy)
             try:
                 with zipfile.ZipFile(path, "r") as z:
                     password = pw.get(ext) or pw.get("default")
@@ -1068,15 +1290,12 @@ class FilesystemConnector:
         res = self.scanner.scan_file_content(content, file_path)
         if res is None:
             return
-        # Compute content fingerprint from the raw byte prefix of the sample.
-        # Uses the text content encoded back to UTF-8 as a best-effort proxy for
-        # raw bytes (avoids re-reading the file; fast and consistent per session).
+        # Compute content fingerprint from the on-disk file bytes.
+        # This breaks the taint path from password -> decrypted plaintext -> fingerprint
+        # (CodeQL py/weak-sensitive-data-hashing). Streams the file in chunks for bounded memory.
         _fingerprint: str | None = None
         try:
-            if content:
-                _fingerprint = _file_content_fingerprint(
-                    content.encode("utf-8", errors="replace")
-                )
+            _fingerprint = _file_content_fingerprint_stream(file_path)
         except Exception:  # noqa: BLE001
             pass  # fingerprint is optional audit metadata
         sink.save_finding(

@@ -36,7 +36,12 @@ def _project() -> dict:
 def test_pyproject_pypi_license_and_authors() -> None:
     project = _project()
     assert project.get("license") == "BSD-3-Clause"
-    assert project.get("license-files") == ["LICENSE"]
+    assert project.get("license-files") == [
+        "LICENSE",
+        "NOTICE",
+        "TRADEMARK.md",
+        "pro/LICENSE",
+    ]
     authors = project.get("authors")
     assert isinstance(authors, list) and authors
     first = authors[0]

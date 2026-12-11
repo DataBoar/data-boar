@@ -132,3 +132,48 @@ def test_second_colon_in_client_part_is_refused() -> None:
     (root:/x:/content) is not approved, fragments or not."""
     path = f"/users/{_USER_GUID}/drive/root:/Docs:x/search"
     assert _check(path) == _REFUSAL
+
+
+_MSG_ID = "AAMkAGI2TG93AAA="
+_ATT_ID = "attachment-1"
+
+
+def _check_url(url: str) -> str | None:
+    return m365_app_only_auth.check_request_allowed(
+        mode="app_only",
+        method="GET",
+        url=httpx.URL(url),
+        tenant=_TENANT,
+        login_host=_LOGIN_HOST,
+        graph_host=_GRAPH_HOST,
+        graph_prefix=_GRAPH_PREFIX.encode("ascii") + b"/",
+        download_suffixes=_DOWNLOAD_SUFFIXES,
+    )
+
+
+def test_exchange_mail_messages_list_allowed_with_minimal_select() -> None:
+    sel = m365_app_only_auth.GRAPH_MAIL_MESSAGES_SELECT
+    path = (
+        f"https://{_GRAPH_HOST}{_GRAPH_PREFIX}/users/{_USER_GUID}/messages"
+        f"?$select={sel}&$top=25"
+    )
+    assert _check_url(path) is None
+
+
+def test_exchange_mail_messages_list_refuses_subject_in_select() -> None:
+    path = (
+        f"https://{_GRAPH_HOST}{_GRAPH_PREFIX}/users/{_USER_GUID}/messages"
+        "?$select=id,subject,body&$top=25"
+    )
+    assert _check_url(path) == _REFUSAL
+
+
+def test_exchange_mail_attachments_and_value_routes_allowed() -> None:
+    base = f"https://{_GRAPH_HOST}{_GRAPH_PREFIX}/users/{_USER_GUID}/messages/{_MSG_ID}"
+    assert _check_url(f"{base}/attachments") is None
+    assert _check_url(f"{base}/attachments/{_ATT_ID}/$value") is None
+
+
+def test_exchange_mail_sendmail_fragment_on_structural_route_is_refused() -> None:
+    path = f"/users/{_USER_GUID}/messages/sendMail"
+    assert _check(path) == _REFUSAL

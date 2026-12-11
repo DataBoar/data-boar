@@ -63,6 +63,7 @@ The main entry point is `main.py`.
 | `--scan-compressed`     | *(flag)*          | One-shot override: enable archive scanning as if `file_scan.scan_compressed` were true (zip, tar, 7z, …).                                                                                                                                                                           |
 | `--content-type-check`  | *(flag)*          | One-shot override: enable magic-byte / content-type inference as if `file_scan.use_content_type` were true (extension vs true format — simple cloaking). Does **not** dispatch compressed archives; a lying archive extension still records `archive_type_mismatch` instead of expanding. |
 | `--scan-stego`          | *(flag)*          | One-shot override: enable rich-media stego **hints** as if `file_scan.scan_for_stego` were true (byte-entropy heuristic on image/audio/video — not proof of hidden data). May increase reads on those files.                                                                                                |
+| `--scan-stdin`          | *(flag)*          | Opt-in pre-LLM text scan: read text from stdin and emit JSON with finding classes and counts only (never matched values). Max input size: 10MB. Returns empty JSON object if no PII detected. Not compatible with `--web`. |
 | `--jurisdiction-hint`   | *(flag)*          | Opt-in for this run: enable heuristic jurisdiction notes on the Excel **Report info** sheet (e.g. US-CA CCPA/CPRA, Colorado, Japan APPI) when metadata signals suggest possible relevance. Not a legal conclusion. Same effect as `report.jurisdiction_hints.enabled: true` for this process; stores the opt-in on the session. |
 | `--validate-crypto`     | *(flag)*          | Opt-in for this run: enable strong-crypto / controls validation wiring (`scan.validate_crypto`). Off by default. Phase 1 wires the flag and gates existing coarse crypto-signal collection; full per-connector TLS checks and anonymisation heuristics land in later phases. CLI overrides config when this flag is set. Same opt-in via dashboard checkbox or `POST /scan` / `POST /scan_database` with `"validate_crypto": true`. |
 <!-- markdownlint-enable MD060 -->
@@ -115,6 +116,19 @@ The RAG detector (`core/rag_table_detector.py`) flags tables that have both a `v
 - **Positive case:** a table with columns `embedding vector(1536)` and `content text` is flagged as a RAG table; the detector also identifies the text column (the one that goes to `scan_column`), never the vector column.
 - **Negative cases:** a vector‑only table (no text sibling) is not flagged; a text‑only table (no vector column) is not flagged.
 - **Call‑scope dependency injection:** the detector accepts an `exposure_lens` parameter (or a constructor / module‑level setter) so the QA test can inject a stub; a call without the parameter always uses the canonical default module, never the lens left behind by a previous call.
+
+### T1.5b — Vector exposure probe (opt‑in, issue #2488)
+
+Root YAML block `vector_probe:` is **off by default** (`enabled: false`). When enabled, the postgres posture step (after column findings are stored for the same target) augments each **RAG** row in `postgres_posture.rag.tables` and the **PostgreSQL exposure** Excel sheet:
+
+| Signal | Meaning |
+| ------ | ------- |
+| **Derived from PII** (V1) | A MEDIUM/HIGH database finding existed on the **text** sibling column for that table in this scan target. |
+| **V2 score / row ids** | Read‑only canary embeddings compared against a bounded `SELECT` sample of the vector column (`max_sample_rows`, `time_budget_seconds`). Only numeric scores and row identifiers are emitted — never vector literals or text column values. |
+
+Set `embedding_url: stub://8` for lab/demo without HTTP. HTTPS embedding endpoints are operator‑side; the product does not ship vendor credentials.
+
+**Evidence, not conclusion:** a high similarity score does not prove sensitive data in embeddings; a low score does **not** certify a “clean” vector column. See `core/vector_exposure_probe.py` disclaimer. Demo: `scripts/demo_vector_probe.py` with `DATABASE_URL` after applying `tests/fixtures/pgvector_synthetic/schema.sql`.
 
 **Perguntas em aberto (para o PM; suposição adotada entre parênteses):**
 
@@ -396,6 +410,7 @@ The **Start scan** button sends `POST /scan` and triggers a **full audit of all 
 | ---     | ---                                 | ---                                                                                                                                                    |
 | `POST`  | `/scan` or `/start`                 | Start a full audit in the background. Returns `session_id`. **Requires** `Content-Type: application/json` (empty `{}` is enough) — otherwise **HTTP 415**. `Sec-Fetch-Site: cross-site` → **HTTP 403**. Optional JSON body: `tenant`, `technician`, `scan_compressed`, `content_type_check`, `scan_for_stego`, `jurisdiction_hint` (booleans for run-local toggles). **HTTP 409** if a scan is already running in this process. |
 | `POST`  | `/scan_database`                    | One-off scan of a single database (body: name, host, port, user, password, database, driver, optional tenant/technician, optional `jurisdiction_hint`). Returns `session_id`. **HTTP 409** if a scan is already running in this process. |
+| `POST`  | `/scan-text`                        | Pre-LLM text scan: returns finding classes and counts only (never matched values). Max input size: 10MB. Returns empty object if no PII detected. **Requires** `Content-Type: application/json`. Optional `POST /scan` JSON fields `tenant`, `technician` ignored. |
 | `GET`   | `/status`                           | Current run state: `running`, `current_session_id`, `findings_count`, plus canonical **`trust_state`** / **`trust_reasons`** / **`output_confidence`**, `runtime_trust`, **`detection_prefilter`** (#1411), `dashboard_transport`, `enterprise_surface`, and **`maturity_assessment_integrity`** (HMAC summary for POC questionnaire rows when configured). |
 | `GET`   | `/report`                           | Download the **last generated** Excel report (or generate from last session if none).                                                                  |
 | `GET`   | `/heatmap`                          | Download the **last generated** heatmap PNG (sensitivity/risk heatmap for the most recent session).                                                    |
@@ -1300,7 +1315,7 @@ Use `driver: s3_compatible` and `endpoint_url` (often `addressing_style: path`).
 Replace `<ACCOUNT_ID>` with your Cloudflare account id. **Not tested against the real Cloudflare R2 service** in published evidence.
 
 - **Credentials:** values live only in the environment via `auth.*_from_env` names (no inline keys, no AWS credential chain, no shared credentials file, no instance metadata, no anonymous access). Env var names follow the project prefix rules ([#1977](https://github.com/DataBoar/data-boar/issues/1977)). Optional `session_token_from_env` supports short-lived STS-style keys when you inject them at runtime.
-- **Transport:** `https` only; TLS certificate verification is always on. `allow_private_networks: true` applies **only** when you set a lab-style `endpoint_url` on `s3_compatible` (RFC1918, loopback, or other private targets your policy allows).
+- **Transport:** `https` by default; TLS certificate verification is always on. On **`s3_compatible` only**, set **`allow_insecure_http: true`** (same key and opt-in semantics as dashboard `api.allow_insecure_http`) together with **`allow_private_networks: true`** to use plaintext `http://` against a **private** endpoint (the resolver must return an RFC1918/ULA address; public IPs are refused). The scan emits a **warning** and inventory reports **`transport_security: none`**. `allow_private_networks: true` alone still applies when you set a lab-style `endpoint_url` on `s3_compatible` over HTTPS.
 - **Limits (defaults are suggestions):** `max_objects`, `max_download_bytes`, and `max_object_bytes` may each be a positive integer or `unlimited`. When a cap is hit, listing or download stops, the scan records **partial coverage** (counts and bytes not scanned), and the Excel **Target coverage** sheet explains why. Raising limits increases list traffic, temporary disk use, and runtime — tune per target. Per-scan limit override is **not** in this release ([#2313](https://github.com/DataBoar/data-boar/issues/2313)). Setting `unlimited` does not disable the built-in listing page ceiling (the connector still stops listing at its internal maximum of pages and records `limit_reached`).
 - **Object keys:** segments containing `.` or `..` are skipped and reported as `unsafe_key`. Object versions and anonymous buckets are **not** supported.
 - **Partial coverage vs “no findings”:** **Target coverage** can show `PARTIAL` even when the findings sheet is empty — that is not a clean bill of health. By default, **unscanned object names** appear only as **counts** in coverage output; set `report_object_names: true` on the target when you need names in the coverage sheet (findings always carry the object path for hits).
@@ -1494,7 +1509,7 @@ sql_sampling:
 
 **Scan inside compressed files (`scan_compressed`, `max_inner_size`, aggregate budgets):** Enabling **`scan_compressed: true`** may **significantly increase run time, disk I/O and temporary space**. Use it only when you need to inspect contents of archives; when first enabling it, consider a smaller target scope (e.g. one directory or a limited set of paths). The **`max_inner_size`** value is validated and clamped to 1 MB–500 MB; if invalid or omitted, a safe default (10 MB) is used so that very large inner members are skipped. **Aggregate budgets** (anti zip-bomb / DoS) always apply when scanning archives: **`max_members`** (default **1000**), **`max_total_uncompressed`** (default **1 GiB** of declared sizes), and **`max_expansion_ratio`** (default **200** = declared uncompressed total ÷ archive file size). Exceeding any limit records **`scan_failures`** with reason **`archive_budget_exceeded`** and stops further members in that archive (fail-closed; no silent skip). Nested archives remain one level only for v1. If the **filename extension** claims a supported archive type but **magic bytes** disagree, the file is **not** expanded. **Filesystem** records **`archive_type_mismatch`** in `scan_failures`; share connectors skip expansion without that failure. **`--content-type-check` does not override that**.
 
-**Password-protected files (`file_passwords`):** Some PDFs and ZIP-based documents (e.g. `.docx`, `.pptx`) can be encrypted with a password. If you need to scan such files, set **`file_scan.file_passwords`** to a dict mapping extension keys (e.g. `".pdf"`, `".pptx"`) or `"default"` to the password string. Keys are normalized to lowercase with a leading dot. Without a matching password, encrypted files are skipped (no content is extracted). **Limitations:** Workbook-level encrypted Excel (`.xlsx`/`.xlsm`) is not supported; the standard library `zipfile` only supports ZipCrypto for ZIP-based formats (AES-encrypted ZIP may require additional support). Use environment variables or a secrets manager for production so passwords are not stored in the config file.
+**Password-protected files (`file_passwords`):** Some PDFs can be encrypted with a password. If you need to scan such files, set **`file_scan.file_passwords`** to a dict mapping extension keys (e.g. `".pdf"`) or `"default"` to the password string. Keys are normalized to lowercase with a leading dot. Without a matching password, encrypted files are skipped (no content is extracted). **Limitations:** Workbook-level encrypted Excel (`.xlsx`/`.xlsm`) and password-protected Office Open XML formats (`.docx`, `.pptx`, `.xlsx`, `.xlsm`) are not currently supported for password-based decryption; the standard library `zipfile` only supports ZipCrypto for ZIP-based formats (AES-encrypted ZIP may require additional support). Password-protected `.docx` and `.pptx` files are skipped as if they were unencrypted with no readable content. Use environment variables or a secrets manager for production so passwords are not stored in the config file.
 
 **Extension `.doc` (optional `legacy-doc` extra):** Body sampling uses **`mammoth`** when you install **`pip install -e ".[legacy-doc]"`** (or `uv sync --extra legacy-doc`). Mammoth targets **ZIP-based OOXML** (same family as `.docx`); classic **Word 97-2003 binary** `.doc` often still yields an **empty** content sample — only path/filename analysis applies. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) (*Legacy `.doc` files*).
 
@@ -1598,6 +1613,8 @@ report:
 api:
   port: 8088
   workers: 1       # uvicorn workers; 1 = minimal, 2+ for concurrent API traffic
+  # Optional: enable pre-LLM text scan endpoint (POST /scan-text). Default off.
+  # scan_text: true
   # Optional HTTPS PEM paths (same as --https-cert-file / --https-key-file)
   # https_cert_file: "/etc/data-boar/certs/fullchain.pem"
   # https_key_file: "/etc/data-boar/certs/privkey.pem"
@@ -1817,7 +1834,7 @@ notifications:
   findings_push:
     enabled: true
     url: "https://splunk.example.test:8088/services/collector/event"   # or ${API_SIEM_URL}
-    adapter: splunk_hec          # webhook (default) | splunk_hec
+    adapter: splunk_hec          # webhook (default) | splunk_hec | slack
     format: json                 # json (default) | sarif
     auth_env: API_SIEM_TOKEN     # NAME of an environment variable; the token is never in the file
     findings_scope: new          # new (default; first scan sends all) | all
@@ -1830,9 +1847,82 @@ notifications:
 - **Size:** `max_findings` (default 5000) and `max_payload_bytes` (default 5 MiB) bound the event. Most sensitive findings are kept; the event says `findings_truncated: true`.
 - **Delta fields:** on the first scan (no comparable earlier finished session) `previous_session_id`, `new_findings_count` and `resolved_count` are `null` and `delta_available` is `false`, so a rule such as `new_findings_count > 0` does not fire on the baseline run. `scan_failures` in `summary` tells consumers when a partial scan may overstate `resolved_count`.
 - **Envelopes:** `json` is Data Boar's own event (`schema: data-boar.findings-push`). `sarif` is a SARIF 2.1.0 log whose run carries the same delta in `properties`. Both are **metadata only** (location, detector label, sensitivity, norm tag) — never samples.
+- **Consumer JSON (`payload_template`, optional):** when set, the POST body is a custom object instead of the default envelope. `session` maps your top-level field names to allowlisted session counters (`new_findings_count`, `resolved_count`, `previous_session_id`, `findings_scope`, summary counts, and similar). `finding` maps per-row field names to allowlisted metadata (`fingerprint`, `source_type`, `target`, `location`, `patterns`, `sensitivity`, `norm_tag`, `is_new`). The array is always under `findings`. Requires `format: json`; omit `payload_template` to keep the default envelope. Example:
+
+```yaml
+    payload_template:
+      session:
+        new_items: new_findings_count
+        prior_session: previous_session_id
+      finding:
+        stable_id: fingerprint
+        where: location
+        fresh: is_new
+```
+
+  Sample POST body (metadata only; one new finding in scope `new`):
+
+```json
+{
+  "new_items": 1,
+  "prior_session": "govsess-old-0001",
+  "findings": [
+    {
+      "stable_id": "a1b2c3d4e5f6789012345678abcdef01",
+      "where": "public.users.cpf",
+      "fresh": true
+    }
+  ]
+}
+```
+
 - **Logs:** logs and the audit table carry only `scheme://host:port` and fixed error classes — never the URL path or query, the token, or raw exception text.
 - **One-shot CLI:** the process waits (up to 120 s) for the notification thread before exiting.
 - Out of scope here: a Prometheus `/metrics` endpoint, a Signal channel and syslog (RFC 5424) output.
+
+#### 5.2.1 Slack incoming webhook (findings push)
+
+Use `adapter: slack` to POST **Block Kit** JSON to a Slack **incoming webhook**. The full webhook URL lives **only** in an environment variable named by `webhook_env` (prefix rules match other credential env vars). Do **not** set `url`, `auth_env`, `format`, or `payload_template` for this adapter.
+
+When a scan finishes (same hook as other findings push), the app sends:
+
+1. One message — scan complete with session id, finding counts, delta (`new` / `resolved`), and how many rows were in scope for the push.
+2. One message per **new** finding in the current scope whose sensitivity is **HIGH** — location, patterns, sensitivity, and norm tag only (no matched text).
+
+```yaml
+notifications:
+  enabled: true
+  findings_push:
+    enabled: true
+    adapter: slack
+    webhook_env: API_SLACK_FINDINGS_WEBHOOK_URL
+    findings_scope: new
+    # allow_private_networks: true   # only for lab loopback mocks
+```
+
+Export `API_SLACK_FINDINGS_WEBHOOK_URL` on the operator host to the HTTPS URL Slack issued. Transport uses the same pinned SSRF guard, retry policy, Pro+ tier gate (`findings_siem_push`), and log redaction as §5.2. Default remains **off** until both `enabled` flags are true.
+
+#### 5.2.2 ITSM incident sync (Jira / ServiceNow, Pro+)
+
+`notifications.itsm` creates or updates **incidents from finding metadata only** (no samples). Data Boar is not a workflow tool: one ticket per stable finding fingerprint; repeats add a **comment** (or **skip**) instead of opening duplicates. Feature gate: `findings_siem_push` (Pro+), same as §5.2. Default **off** until `notifications.enabled` and `notifications.itsm.enabled` are both true.
+
+```yaml
+notifications:
+  enabled: true
+  itsm:
+    enabled: true
+    provider: jira              # jira | servicenow
+    base_url: "https://jira.example.test"   # or http://127.0.0.1 for lab mocks
+    auth_env: API_JIRA_TOKEN
+    user_env: API_JIRA_USER       # Basic auth (typical for Jira Cloud)
+    project_key: SEC
+    issue_type: Task
+    findings_scope: new           # new | all
+    on_duplicate: comment         # comment | skip
+    # allow_private_networks: true   # lab loopback only
+```
+
+ServiceNow example: `provider: servicenow`, `base_url` to the instance, `auth_env` / `user_env` for Basic auth, POST `/api/now/table/incident` and PATCH work notes on duplicates. Transport: HTTPS required (plain `http` only on loopback), SSRF guard + pinned IP, no redirects, bounded retries. Dedupe links live in a sidecar SQLite file next to `sqlite_path` unless `dedupe_db_path` is set. **Wiring:** after each finished scan, `notify_scan_complete_sync` runs ITSM sync via `utils/notify._maybe_sync_itsm` (same post-scan path as `findings_push`; fail-soft; off by default).
 
 ### 5.3 RoPA evidence export (Pro+)
 

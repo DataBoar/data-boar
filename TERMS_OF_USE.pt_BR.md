@@ -13,6 +13,15 @@ software são regidos por essa licença.
 Este documento complementa a licença do software com orientações de uso
 específicas à natureza desta ferramenta.
 
+### Marcas e arte do mascote
+
+O nome **Data Boar**, os logotipos e os arquivos do mascote são **ativos de marca
+reservados**. Eles **não** são licenciados para reuso geral pela concessão BSD
+3-Clause do `LICENSE`. Veja [TRADEMARK.pt_BR.md](TRADEMARK.pt_BR.md), [NOTICE.pt_BR.md](NOTICE.pt_BR.md)
+e [docs/MASCOT.md](docs/MASCOT.md). Distribuições íntegras do produto podem incluir
+a arte; forks modificados devem usar identidade própria, salvo autorização por escrito
+do titular.
+
 ## 2. O que você pode fazer (edição Community)
 
 Com a edição Community (open-core) você pode:

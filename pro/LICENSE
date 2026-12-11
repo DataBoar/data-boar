@@ -13,8 +13,11 @@ No rights are granted to copy, modify, distribute, sublicense, or
 create derivative works from any file in this directory, except as
 may be separately agreed in writing.
 
+Brand assets (name, logos, mascot) are governed by repository-root
+TRADEMARK.md, not this file.
+
 The final commercial license model for pro/ is under active definition
-(tracked in issue #1576 and related planning docs). Until ratified,
+(tracked in issue #2457 and related planning docs). Until ratified,
 this default — proprietary / all rights reserved — governs.
 
 Questions about licensing pro/ content: see the repository's contact
