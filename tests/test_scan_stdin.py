@@ -244,3 +244,162 @@ sqlite_path: {tmpdir}/audit_results.db
         assert "not enabled" in r.json().get("detail", "")
     finally:
         _restore_routes(state)
+
+
+def test_scan_text_api_accepts_body_between_1mb_and_10mb() -> None:
+    """POST /scan-text accepts a body between 1 MB and 10 MB (per-path override)."""
+    config_yaml = """targets: []
+report:
+  output_dir: {tmpdir}
+api:
+  scan_text: true
+  require_api_key: true
+  api_key: test-key-123
+sqlite_path: {tmpdir}/audit_results.db
+"""
+    client, state = _make_client_with_config(config_yaml)
+    try:
+        headers = {"X-API-Key": "test-key-123"}
+
+        # Body ~1.2 MB (1.2 * 1024 * 1024 chars)
+        text_1_2mb = "x" * (int(1.2 * 1024 * 1024))
+        r = client.post("/scan-text", json={"text": text_1_2mb}, headers=headers)
+        assert r.status_code == 200, (
+            f"Expected 200 for 1.2 MB body, got {r.status_code}: {r.text}"
+        )
+
+        # Result should contain findings only, never matched values
+        result = r.json()
+        assert isinstance(result, dict)
+        assert "findings" in result
+        assert isinstance(result["findings"], list)
+        for finding in result["findings"]:
+            assert "category" in finding
+            assert "count" in finding
+            assert isinstance(finding["count"], int)
+    finally:
+        _restore_routes(state)
+
+
+def test_scan_text_api_rejects_body_above_10mb_content_length() -> None:
+    """POST /scan-text with Content-Length above 10 MiB returns 413."""
+    config_yaml = """targets: []
+report:
+  output_dir: {tmpdir}
+api:
+  scan_text: true
+  require_api_key: true
+  api_key: test-key-123
+sqlite_path: {tmpdir}/audit_results.db
+"""
+    client, state = _make_client_with_config(config_yaml)
+    try:
+        headers = {"X-API-Key": "test-key-123"}
+        oversize_text = "x" * (11 * 1024 * 1024)
+        r = client.post("/scan-text", json={"text": oversize_text}, headers=headers)
+        assert r.status_code == 413, (
+            f"Expected 413 for 11 MB body, got {r.status_code}: {r.text}"
+        )
+        detail = r.json().get("detail")
+        # Accept both middleware 413 (string) and custom 413 (object)
+        if isinstance(detail, dict):
+            assert detail.get("error") == "payload_too_large"
+            assert detail.get("max_size") == 10 * 1024 * 1024
+        else:
+            assert "too large" in str(detail).lower()
+    finally:
+        _restore_routes(state)
+
+
+def test_scan_text_api_rejects_streamed_body_above_10mb() -> None:
+    """POST /scan-text with streamed body above 10 MiB returns 413."""
+    config_yaml = """targets: []
+report:
+  output_dir: {tmpdir}
+api:
+  scan_text: true
+  require_api_key: true
+  api_key: test-key-123
+sqlite_path: {tmpdir}/audit_results.db
+"""
+    client, state = _make_client_with_config(config_yaml)
+    try:
+        headers = {"X-API-Key": "test-key-123"}
+
+        def _chunks():
+            # Stream chunks that total > 10 MB
+            chunk_size = 2 * 1024 * 1024  # 2 MB chunks
+            for _ in range(6):  # 6 * 2 MB = 12 MB > 10 MB
+                yield json.dumps({"text": "x" * chunk_size}).encode("utf-8")
+
+        r = client.post("/scan-text", content=_chunks(), headers=headers)
+        assert r.status_code == 413, (
+            f"Expected 413 for streamed 12 MB, got {r.status_code}: {r.text}"
+        )
+        detail = r.json().get("detail")
+        if isinstance(detail, dict):
+            assert detail.get("error") == "payload_too_large"
+            assert detail.get("max_size") == 10 * 1024 * 1024
+        else:
+            assert "too large" in str(detail).lower()
+    finally:
+        _restore_routes(state)
+
+
+def test_scan_text_rate_limit_returns_429_when_exceeded() -> None:
+    """POST /scan-text returns 429 when rate limit for 'scan_text' source is exceeded."""
+    import tempfile
+    import os
+
+    tmpdir = tempfile.mkdtemp()
+    config_path = os.path.join(tmpdir, "config.yaml")
+    with open(config_path, "w") as f:
+        f.write(
+            f"""targets: []
+report:
+  output_dir: {tmpdir}
+api:
+  port: 8088
+  scan_text: true
+  require_api_key: true
+  api_key: test-key-123
+  rate_limit:
+    enabled: true
+    max_concurrent_scans: 5
+    min_interval_seconds: 0
+sqlite_path: {tmpdir}/audit_results.db
+scan:
+  max_workers: 1
+"""
+        )
+
+    original_config_path = routes._config_path
+    original_config = routes._config
+    original_engine = routes._audit_engine
+    routes._config_path = config_path
+    routes._config = None
+    routes._audit_engine = None
+    client = TestClient(routes.app)
+    headers = {"X-API-Key": "test-key-123"}
+
+    try:
+        # Create running sessions directly in the DB to hit concurrent limit
+        engine = routes._get_engine()
+        mgr = engine.db_manager
+        # Create 5 running sessions to reach max_concurrent_scans=5
+        for i in range(5):
+            session_id = f"running-session-{i}"
+            mgr.set_current_session_id(session_id)
+            mgr.create_session_record(session_id)
+
+        # The 6th request should be rate limited
+        r = client.post("/scan-text", json={"text": "test"}, headers=headers)
+        assert r.status_code == 429, f"Expected 429, got {r.status_code}: {r.text}"
+        data = r.json()
+        detail = data.get("detail")
+        if isinstance(detail, dict):
+            assert detail.get("error") == "rate_limited"
+    finally:
+        routes._config_path = original_config_path
+        routes._config = original_config
+        routes._audit_engine = original_engine
