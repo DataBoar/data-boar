@@ -56,6 +56,7 @@ def _read_password_protected_office(
     """
     try:
         from msoffcrypto import OfficeFile
+        from msoffcrypto.exceptions import DecryptionError, InvalidKeyError
         from msoffcrypto.format.xls97 import Xls97File
     except ImportError:
         return None
@@ -80,6 +81,11 @@ def _read_password_protected_office(
 
     try:
         ofile.load_key(password=password)
+    except InvalidKeyError:
+        fh.close()
+        if on_read_barrier is not None:
+            on_read_barrier("wrong_password", str(path))
+        return None
     except Exception:
         fh.close()
         if on_read_barrier is not None:
@@ -93,16 +99,21 @@ def _read_password_protected_office(
         if isinstance(ofile, Xls97File):
             ofile.decrypt(out_bio)
         else:
-            ofile.decrypt(out_bio, verify_integrity=True)  # type: ignore[call-arg]
+            ofile.decrypt(out_bio, verify_integrity=True)
+    except InvalidKeyError:
+        fh.close()
+        if on_read_barrier is not None:
+            on_read_barrier("wrong_password", str(path))
+        return None
+    except DecryptionError as exc:
+        fh.close()
+        if on_read_barrier is not None:
+            on_read_barrier("decrypt_error", f"{path}: {exc}")
+        return None
     except Exception as exc:
         fh.close()
         if on_read_barrier is not None:
-            # Distinguish wrong password from other decrypt errors
-            err_msg = str(exc).lower()
-            if "password" in err_msg or "decrypt" in err_msg or "integrity" in err_msg:
-                on_read_barrier("wrong_password", str(path))
-            else:
-                on_read_barrier("decrypt_error", f"{path}: {exc}")
+            on_read_barrier("decrypt_error", f"{path}: {exc}")
         return None
 
     fh.close()
@@ -123,11 +134,13 @@ def _read_password_protected_office(
             parts = []
             for slide in prs.slides:
                 for shape in slide.shapes:
-                    if shape.has_text_frame:
-                        # type narrowing for pyright
-                        text_frame = shape.text_frame  # type: ignore[attr-defined]
-                        for para in text_frame.paragraphs:
-                            parts.append(para.text)
+                    # Use hasattr for runtime check; pyright stubs don't model text_frame
+                    if hasattr(shape, "has_text_frame") and shape.has_text_frame:
+                        # Type narrowing for runtime attribute access
+                        text_frame = getattr(shape, "text_frame", None)
+                        if text_frame is not None:
+                            for para in text_frame.paragraphs:
+                                parts.append(para.text)
             text = " ".join(parts)
             return text[:max_chars] if max_chars else text
         elif ext in (".xlsx", ".xls", ".xlsm"):
@@ -243,16 +256,20 @@ def _file_content_fingerprint(raw_bytes: bytes | None) -> str | None:
     return hashlib.blake2s(raw_bytes, digest_size=8).hexdigest()
 
 
-def _read_file_prefix(path: Path, max_bytes: int = 65536) -> bytes | None:
-    """Read up to max_bytes from the start of a file for fingerprinting.
+def _file_content_fingerprint_stream(path: Path) -> str | None:
+    """Stream a file through blake2s for change detection fingerprinting.
 
     Reads the on-disk bytes (ciphertext for encrypted files) to compute a
     change-detection fingerprint that does not depend on passwords or
-    decryption. Returns None on any read error.
+    decryption. Uses chunked reading (64 KB chunks) for bounded memory.
+    Returns None on any read error. See ADR-0051.
     """
     try:
+        hasher = hashlib.blake2s(digest_size=8)
         with path.open("rb") as fh:
-            return fh.read(max_bytes)
+            for chunk in iter(lambda: fh.read(65536), b""):
+                hasher.update(chunk)
+        return hasher.hexdigest()
     except OSError:
         return None
 
@@ -660,7 +677,7 @@ def _read_text_sample(
             # Extension ".doc" may be OOXML (ZIP) readable like .docx, or legacy Word 97-2003 (OLE binary).
             # Optional mammoth handles OOXML; OLE binary typically fails at zip open — path/name still analyzed.
             try:
-                import mammoth  # type: ignore[import-not-found]
+                import mammoth
             except ImportError:
                 return finalize("")
             try:
@@ -1273,14 +1290,12 @@ class FilesystemConnector:
         res = self.scanner.scan_file_content(content, file_path)
         if res is None:
             return
-        # Compute content fingerprint from the on-disk file prefix (ciphertext for
-        # encrypted files). This breaks the taint path from password -> decrypted
-        # plaintext -> fingerprint (CodeQL py/weak-sensitive-data-hashing).
+        # Compute content fingerprint from the on-disk file bytes.
+        # This breaks the taint path from password -> decrypted plaintext -> fingerprint
+        # (CodeQL py/weak-sensitive-data-hashing). Streams the file in chunks for bounded memory.
         _fingerprint: str | None = None
         try:
-            _raw_prefix = _read_file_prefix(file_path)
-            if _raw_prefix:
-                _fingerprint = _file_content_fingerprint(_raw_prefix)
+            _fingerprint = _file_content_fingerprint_stream(file_path)
         except Exception:  # noqa: BLE001
             pass  # fingerprint is optional audit metadata
         sink.save_finding(

@@ -86,7 +86,7 @@ def _create_encrypted_docx(path: Path, content: str, password: str) -> None:
     # Encrypt with msoffcrypto - use separate buffers for input and output
     ofile = OfficeFile(BytesIO(bio.read()))
     out_bio = BytesIO()
-    ofile.encrypt(password, out_bio)  # type: ignore[attr-defined]
+    ofile.encrypt(password, out_bio)
     out_bio.seek(0)
     path.write_bytes(out_bio.read())
 
@@ -99,9 +99,8 @@ def _create_encrypted_pptx(path: Path, password: str) -> None:
 
     prs = Presentation()
     slide = prs.slides.add_slide(prs.slide_layouts[0])
-    # type narrowing for pyright - these exist at runtime
-    slide.shapes.title.text = "Test Slide"  # type: ignore[attr-defined]
-    slide.placeholders[1].text = "Password protected content"  # type: ignore[attr-defined]
+    slide.shapes.title.text = "Test Slide"
+    slide.placeholders[1].text = "Password protected content"
 
     bio = BytesIO()
     prs.save(bio)
@@ -109,7 +108,7 @@ def _create_encrypted_pptx(path: Path, password: str) -> None:
 
     ofile = OfficeFile(BytesIO(bio.read()))
     out_bio = BytesIO()
-    ofile.encrypt(password, out_bio)  # type: ignore[attr-defined]
+    ofile.encrypt(password, out_bio)
     out_bio.seek(0)
     path.write_bytes(out_bio.read())
 
@@ -133,7 +132,7 @@ def _create_encrypted_xlsx(path: Path, password: str) -> None:
 
     ofile = OfficeFile(BytesIO(bio.read()))
     out_bio = BytesIO()
-    ofile.encrypt(password, out_bio)  # type: ignore[attr-defined]
+    ofile.encrypt(password, out_bio)
     out_bio.seek(0)
     path.write_bytes(out_bio.read())
 
@@ -620,7 +619,7 @@ def test_scan_archive_password_protected_office_inner(
 
     ofile = OfficeFile(BytesIO(bio.getvalue()))
     out_bio = BytesIO()
-    ofile.encrypt("test123", out_bio)  # type: ignore[attr-defined]
+    ofile.encrypt("test123", out_bio)
     out_bio.seek(0)
 
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
@@ -793,7 +792,7 @@ def test_tampered_encrypted_file_verify_integrity(tmp_path: Path) -> None:
     bio.seek(0)
     ofile = OfficeFile(BytesIO(bio.read()))
     out_bio = BytesIO()
-    ofile.encrypt("test123", out_bio)  # type: ignore[attr-defined]
+    ofile.encrypt("test123", out_bio)
     out_bio.seek(0)
     test_file = tmp_path / "protected.docx"
     test_file.write_bytes(out_bio.read())
