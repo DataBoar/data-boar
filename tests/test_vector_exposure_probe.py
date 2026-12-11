@@ -248,8 +248,10 @@ def test_v2_canary_probe_reports_scores_and_row_ids_only() -> None:
     assert isinstance(result["nearest_row_ids"], list)
     assert all(str(rid).isdigit() for rid in result["nearest_row_ids"])
     blob = json.dumps(result, default=str)
-    for needle in ("@", "555", "street", "SSN"):
-        assert needle not in blob or "example.com" in blob
+    # Assert each synthetic canary probe literal is absent from the serialized result.
+    # If the code leaked a canary value, this will fail.
+    for canary in vep._CANARY_PROBES:
+        assert canary not in blob, f"Canary probe leaked into result: {canary!r}"
 
 
 def test_v2_never_implies_clean_vector_wording() -> None:
@@ -431,9 +433,7 @@ def test_fetch_vector_sample_compiles_with_postgresql_dialect_quotes_correctly()
 
 def test_fetch_vector_sample_raises_on_unsafe_identifier() -> None:
     """Unsafe identifiers (injection attempts) must be rejected by _IDENT_RE validation."""
-    from tests.fixtures.postgres_posture_fakes import FakeConn
-
-    conn = FakeConn([(1, [1.0, 0.0, 0.0])])
+    conn = _FakeConn([(1, [1.0, 0.0, 0.0])])
 
     # These should all raise ValueError
     unsafe_cases = [
