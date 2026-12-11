@@ -50,17 +50,19 @@ def _read_password_protected_office(
     on_read_barrier: Callable[[str, str], None] | None,
 ) -> str | None:
     """
-    Read password-protected Office Open XML files (DOCX, PPTX, XLSX) using msoffcrypto.
+    Read password-protected Office files (DOCX, PPTX, XLSX, XLS) using msoffcrypto.
     Returns extracted text if successful, None if file is not encrypted or password is wrong/missing.
-    Calls on_read_barrier for wrong/missing password.
+    Calls on_read_barrier for wrong/missing password or other decrypt errors.
     """
     try:
         from msoffcrypto import OfficeFile
+        from msoffcrypto.format.xls97 import Xls97File
     except ImportError:
         return None
 
     fh = path.open("rb")
     try:
+        # Use OfficeFile factory to auto-detect format (OOXML or legacy)
         ofile = OfficeFile(fh)
     except Exception:
         fh.close()
@@ -76,15 +78,31 @@ def _read_password_protected_office(
             on_read_barrier("encrypted_no_password", str(path))
         return None
 
-    ofile.load_key(password=password)
-
-    out_bio = BytesIO()
     try:
-        ofile.decrypt(out_bio, verify_integrity=True)
+        ofile.load_key(password=password)
     except Exception:
         fh.close()
         if on_read_barrier is not None:
             on_read_barrier("wrong_password", str(path))
+        return None
+
+    out_bio = BytesIO()
+    try:
+        # Xls97File.decrypt() does not accept verify_integrity parameter.
+        # Use isinstance check since OfficeFile factory returns the appropriate type.
+        if isinstance(ofile, Xls97File):
+            ofile.decrypt(out_bio)
+        else:
+            ofile.decrypt(out_bio, verify_integrity=True)  # type: ignore[call-arg]
+    except Exception as exc:
+        fh.close()
+        if on_read_barrier is not None:
+            # Distinguish wrong password from other decrypt errors
+            err_msg = str(exc).lower()
+            if "password" in err_msg or "decrypt" in err_msg or "integrity" in err_msg:
+                on_read_barrier("wrong_password", str(path))
+            else:
+                on_read_barrier("decrypt_error", f"{path}: {exc}")
         return None
 
     fh.close()
@@ -96,7 +114,8 @@ def _read_password_protected_office(
             from docx import Document
 
             doc = Document(BytesIO(out_bio.getvalue()))
-            return " ".join(p.text for p in doc.paragraphs[:50])
+            text = " ".join(p.text for p in doc.paragraphs[:50])
+            return text[:max_chars] if max_chars else text
         elif ext == ".pptx":
             from pptx import Presentation
 
@@ -105,14 +124,18 @@ def _read_password_protected_office(
             for slide in prs.slides:
                 for shape in slide.shapes:
                     if shape.has_text_frame:
-                        for para in shape.text_frame.paragraphs:
+                        # type narrowing for pyright
+                        text_frame = shape.text_frame  # type: ignore[attr-defined]
+                        for para in text_frame.paragraphs:
                             parts.append(para.text)
-            return " ".join(parts)
+            text = " ".join(parts)
+            return text[:max_chars] if max_chars else text
         elif ext in (".xlsx", ".xls", ".xlsm"):
             import pandas as pd
 
             df = pd.read_excel(BytesIO(out_bio.getvalue()), nrows=20, header=None)
-            return " ".join(df.astype(str).stack().tolist())
+            text = " ".join(df.astype(str).stack().tolist())
+            return text[:max_chars] if max_chars else text
     except Exception:
         return None
 
@@ -218,6 +241,20 @@ def _file_content_fingerprint(raw_bytes: bytes | None) -> str | None:
     if not raw_bytes:
         return None
     return hashlib.blake2s(raw_bytes, digest_size=8).hexdigest()
+
+
+def _read_file_prefix(path: Path, max_bytes: int = 65536) -> bytes | None:
+    """Read up to max_bytes from the start of a file for fingerprinting.
+
+    Reads the on-disk bytes (ciphertext for encrypted files) to compute a
+    change-detection fingerprint that does not depend on passwords or
+    decryption. Returns None on any read error.
+    """
+    try:
+        with path.open("rb") as fh:
+            return fh.read(max_bytes)
+    except OSError:
+        return None
 
 
 def _dir_inode_key(path: Path) -> tuple[int, int] | None:
@@ -617,13 +654,13 @@ def _read_text_sample(
             # Fallback to plain docx
             from docx import Document
 
-            doc = Document(path)
+            doc = Document(str(path))
             return finalize(" ".join(p.text for p in doc.paragraphs[:50])[:max_chars])
         if ext == ".doc":
             # Extension ".doc" may be OOXML (ZIP) readable like .docx, or legacy Word 97-2003 (OLE binary).
             # Optional mammoth handles OOXML; OLE binary typically fails at zip open — path/name still analyzed.
             try:
-                import mammoth
+                import mammoth  # type: ignore[import-not-found]
             except ImportError:
                 return finalize("")
             try:
@@ -1236,15 +1273,14 @@ class FilesystemConnector:
         res = self.scanner.scan_file_content(content, file_path)
         if res is None:
             return
-        # Compute content fingerprint from the raw byte prefix of the sample.
-        # Uses the text content encoded back to UTF-8 as a best-effort proxy for
-        # raw bytes (avoids re-reading the file; fast and consistent per session).
+        # Compute content fingerprint from the on-disk file prefix (ciphertext for
+        # encrypted files). This breaks the taint path from password -> decrypted
+        # plaintext -> fingerprint (CodeQL py/weak-sensitive-data-hashing).
         _fingerprint: str | None = None
         try:
-            if content:
-                _fingerprint = _file_content_fingerprint(
-                    content.encode("utf-8", errors="replace")
-                )
+            _raw_prefix = _read_file_prefix(file_path)
+            if _raw_prefix:
+                _fingerprint = _file_content_fingerprint(_raw_prefix)
         except Exception:  # noqa: BLE001
             pass  # fingerprint is optional audit metadata
         sink.save_finding(
