@@ -142,7 +142,8 @@ def test_helper_returns_none_for_plain_odf(tmp_path: Path) -> None:
     from odf.text import P
 
     doc = OpenDocumentText()
-    doc.text.addElement(P(text="plain synthetic"))
+    # odfpy creates the office:text element as a runtime attribute.
+    getattr(doc, "text").addElement(P(text="plain synthetic"))
     plain = tmp_path / "plain.odt"
     doc.save(str(plain))
     assert _read_password_protected_odf(plain, PASSWORD, 1000, None) is None
