@@ -214,6 +214,8 @@ _ODF_START_KEY_SHA256 = (
 )
 _ODF_CHECKSUM_SHA1_1K = "SHA1/1K"
 _ODF_CHECKSUM_SHA256_1K = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0#sha256-1k"
+# META-INF/manifest.xml is small metadata; a huge one is refused before parsing.
+_ODF_MAX_MANIFEST_SIZE = 10_000_000
 # PBKDF2 iteration ceiling: a hostile manifest must not buy minutes of CPU per file.
 _ODF_MAX_PBKDF2_ITERATIONS = 1_000_000
 
@@ -417,43 +419,58 @@ def _read_password_protected_odf(
 
     m = _ODF_MANIFEST_NS
     try:
-        with zipfile.ZipFile(path, "r") as z:
-            try:
-                manifest_xml = z.read("META-INF/manifest.xml")
-            except KeyError:
-                return None
+        z = zipfile.ZipFile(path, "r")
+    except (zipfile.BadZipFile, OSError):
+        # Not a ZIP package: it cannot carry ODF encryption; plain reader decides.
+        return None
+    with z:
+        if "META-INF/manifest.xml" not in z.namelist():
+            # ODF encryption is only declared in the manifest.
+            return None
+        # From here on, "not encrypted" is only returned after the manifest was
+        # read and parsed and lists no encrypted entry (fail-closed, #2459).
+        try:
+            if z.getinfo("META-INF/manifest.xml").file_size > _ODF_MAX_MANIFEST_SIZE:
+                return fail("decrypt_error", "manifest exceeds the size limit")
+            manifest_xml = z.read("META-INF/manifest.xml")
             root = DET.fromstring(
                 manifest_xml,
                 forbid_dtd=True,
                 forbid_entities=True,
                 forbid_external=True,
             )
-            encrypted = {
-                fe.get(f"{m}full-path"): fe.find(f"{m}encryption-data")
-                for fe in root.iter(f"{m}file-entry")
-                if fe.find(f"{m}encryption-data") is not None
-            }
-            if not encrypted:
-                return None
-            enc_content = encrypted.get("content.xml")
-            if enc_content is None:
-                return fail(
-                    "decrypt_error",
-                    "unsupported encryption layout (content.xml not encrypted "
-                    "per entry, e.g. ODF 1.4 encrypted-package)",
-                )
-            try:
-                params = _odf_cipher_params(enc_content)
-            except _OdfUnsupported as exc:
-                return fail("decrypt_error", f"unsupported encryption: {exc}")
-            if not password:
-                return fail(SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD, "no password")
+        except Exception as exc:
+            return fail("decrypt_error", f"unreadable manifest ({type(exc).__name__})")
+        encrypted = {
+            fe.get(f"{m}full-path"): fe.find(f"{m}encryption-data")
+            for fe in root.iter(f"{m}file-entry")
+            if fe.find(f"{m}encryption-data") is not None
+        }
+        if not encrypted:
+            return None
+        enc_content = encrypted.get("content.xml")
+        if enc_content is None:
+            return fail(
+                "decrypt_error",
+                "unsupported encryption layout (content.xml not encrypted "
+                "per entry, e.g. ODF 1.4 encrypted-package)",
+            )
+        try:
+            params = _odf_cipher_params(enc_content)
+        except _OdfUnsupported as exc:
+            return fail("decrypt_error", f"unsupported encryption: {exc}")
+        if not password:
+            return fail(SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD, "no password")
+        try:
             info = z.getinfo("content.xml")
             if info.file_size > ODF_MAX_INFLATED_MEMBER:
                 return fail("decrypt_error", "content.xml exceeds the size limit")
             data = z.read("content.xml")
-    except (zipfile.BadZipFile, KeyError, OSError, DefusedXmlException, ParseError):
-        return None
+        except Exception as exc:
+            return fail(
+                "decrypt_error",
+                f"unreadable encrypted content.xml ({type(exc).__name__})",
+            )
 
     try:
         plain = _odf_decrypt(params, password, data)
