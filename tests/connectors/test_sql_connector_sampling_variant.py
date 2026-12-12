@@ -117,7 +117,7 @@ def test_dt1_7_sample_redshift_variant_sets_local_statement_timeout(
     extra = getattr(stmt, "text", None)
     if extra is not None:
         compiled = f"{compiled} {extra}"
-    assert "4200" in compiled
+    assert str(stmt) == "SET LOCAL statement_timeout = 4200"
     assert ":mt" not in compiled
     assert "%(mt)s" not in compiled
 
