@@ -201,6 +201,29 @@ def _is_odf_encrypted(path: Path) -> bool:
         return False
 
 
+# Upper bound for one decrypted + inflated ODF member kept in memory (#2459).
+ODF_MAX_INFLATED_MEMBER = 50_000_000
+
+
+def _odf_inflate_bounded(data: bytes, limit: int) -> bytes:
+    """Inflate raw deflate *data* in memory; raise ValueError past *limit* bytes (#2459)."""
+    raise NotImplementedError
+
+
+def _read_password_protected_odf(
+    path: Path,
+    password: str | None,
+    max_chars: int,
+    on_read_barrier: Callable[[str, str], None] | None,
+) -> str | None:
+    """Decrypt a password-protected ODF (.odt/.ods/.odp) in memory (#2459).
+
+    Returns None when the file is not encrypted (caller uses the plain reader),
+    the extracted text on success, or "" after reporting a scan failure.
+    """
+    raise NotImplementedError
+
+
 # Default cap for total uncompressed bytes per member when scanning inside archives.
 DEFAULT_MAX_INNER_SIZE = 10_000_000
 # Clamp range for max_inner_size (config may be validated in loader; this is defense-in-depth).
