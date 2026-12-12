@@ -183,18 +183,11 @@ def _is_odf_encrypted(path: Path) -> bool:
             # Namespace for OpenDocument manifest
             ns = {"manifest": "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"}
             # Look for encryption-data elements
+            # Any encrypted entry counts: LibreOffice encrypts content.xml,
+            # styles.xml, ... (media-type text/xml), never the "/" root entry.
             for file_entry in root.findall(".//manifest:file-entry", ns):
-                if file_entry.get(
-                    "{urn:oasis:names:tc:opendocument:xmlns:manifest:1.0}media-type"
-                ) in (
-                    "application/vnd.oasis.opendocument.text",
-                    "application/vnd.oasis.opendocument.spreadsheet",
-                    "application/vnd.oasis.opendocument.presentation",
-                ):
-                    # Check if this entry has encryption-data child
-                    enc_data = file_entry.find("manifest:encryption-data", ns)
-                    if enc_data is not None:
-                        return True
+                if file_entry.find("manifest:encryption-data", ns) is not None:
+                    return True
             return False
     except (DefusedXmlException, ParseError, zipfile.BadZipFile, OSError):
         # If we can't read the manifest, assume not encrypted
@@ -205,9 +198,196 @@ def _is_odf_encrypted(path: Path) -> bool:
 ODF_MAX_INFLATED_MEMBER = 50_000_000
 
 
+_ODF_MANIFEST_NS = "{urn:oasis:names:tc:opendocument:xmlns:manifest:1.0}"
+_ODF_TEXT_NS = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
+# Closed lists (ODF 1.2 part 3, section 3.8). Anything else is "unsupported".
+_ODF_ALG_AES256_CBC = "http://www.w3.org/2001/04/xmlenc#aes256-cbc"
+_ODF_ALG_BLOWFISH_CFB = "Blowfish CFB"
+_ODF_START_KEY_SHA1 = (
+    "SHA1",
+    "http://www.w3.org/2000/09/xmldsig#sha1",
+)
+_ODF_START_KEY_SHA256 = (
+    "SHA256",
+    "http://www.w3.org/2000/09/xmldsig#sha256",
+    "http://www.w3.org/2001/04/xmlenc#sha256",
+)
+_ODF_CHECKSUM_SHA1_1K = "SHA1/1K"
+_ODF_CHECKSUM_SHA256_1K = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0#sha256-1k"
+# PBKDF2 iteration ceiling: a hostile manifest must not buy minutes of CPU per file.
+_ODF_MAX_PBKDF2_ITERATIONS = 1_000_000
+
+
+class _OdfUnsupported(Exception):
+    """The manifest declares an ODF encryption the scanner does not implement."""
+
+
+class _OdfCipherParams(NamedTuple):
+    algorithm: str
+    iv: bytes
+    start_key_sha256: bool
+    salt: bytes
+    iterations: int
+    key_size: int
+    checksum_type: str | None
+    checksum: bytes | None
+
+
+def _odf_b64(value: str | None, what: str, sizes: tuple[int, ...] | None) -> bytes:
+    import base64
+    import binascii
+
+    if not value:
+        raise _OdfUnsupported(f"missing {what}")
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise _OdfUnsupported(f"invalid {what}") from exc
+    if sizes is not None and len(raw) not in sizes:
+        raise _OdfUnsupported(f"invalid {what} length {len(raw)}")
+    if not 1 <= len(raw) <= 64:
+        raise _OdfUnsupported(f"invalid {what} length {len(raw)}")
+    return raw
+
+
+def _odf_int(value: str | None, what: str, default: int | None) -> int:
+    if value is None:
+        if default is None:
+            raise _OdfUnsupported(f"missing {what}")
+        return default
+    try:
+        return int(value)
+    except ValueError as exc:
+        raise _OdfUnsupported(f"invalid {what}") from exc
+
+
+def _odf_cipher_params(enc_data: Any) -> _OdfCipherParams:
+    """Validate one manifest:encryption-data against the closed lists."""
+    m = _ODF_MANIFEST_NS
+    alg = enc_data.find(f"{m}algorithm")
+    kdf = enc_data.find(f"{m}key-derivation")
+    start = enc_data.find(f"{m}start-key-generation")
+    if alg is None or kdf is None:
+        raise _OdfUnsupported("incomplete encryption-data")
+    algorithm = alg.get(f"{m}algorithm-name")
+    if algorithm == _ODF_ALG_AES256_CBC:
+        iv_sizes, key_sizes, default_key = (16,), (32,), None
+    elif algorithm == _ODF_ALG_BLOWFISH_CFB:
+        iv_sizes, key_sizes, default_key = (8,), (16,), 16
+    else:
+        raise _OdfUnsupported(f"algorithm {algorithm!r}")
+    iv = _odf_b64(
+        alg.get(f"{m}initialisation-vector"), "initialisation-vector", iv_sizes
+    )
+    start_name = (
+        _ODF_START_KEY_SHA1[0]
+        if start is None
+        else start.get(f"{m}start-key-generation-name")
+    )
+    if start_name in _ODF_START_KEY_SHA256:
+        start_key_sha256 = True
+    elif start_name in _ODF_START_KEY_SHA1:
+        start_key_sha256 = False
+    else:
+        raise _OdfUnsupported(f"start-key-generation {start_name!r}")
+    if kdf.get(f"{m}key-derivation-name") != "PBKDF2":
+        raise _OdfUnsupported(f"key-derivation {kdf.get(f'{m}key-derivation-name')!r}")
+    iterations = _odf_int(kdf.get(f"{m}iteration-count"), "iteration-count", None)
+    if not 1 <= iterations <= _ODF_MAX_PBKDF2_ITERATIONS:
+        raise _OdfUnsupported(f"iteration-count {iterations}")
+    key_size = _odf_int(kdf.get(f"{m}key-size"), "key-size", default_key)
+    if key_size not in key_sizes:
+        raise _OdfUnsupported(f"key-size {key_size}")
+    salt = _odf_b64(kdf.get(f"{m}salt"), "salt", None)
+    checksum_type = enc_data.get(f"{m}checksum-type")
+    checksum: bytes | None = None
+    if checksum_type is not None:
+        if checksum_type == _ODF_CHECKSUM_SHA1_1K:
+            checksum = _odf_b64(enc_data.get(f"{m}checksum"), "checksum", (20,))
+        elif checksum_type == _ODF_CHECKSUM_SHA256_1K:
+            checksum = _odf_b64(enc_data.get(f"{m}checksum"), "checksum", (32,))
+        else:
+            raise _OdfUnsupported(f"checksum-type {checksum_type!r}")
+    return _OdfCipherParams(
+        algorithm,
+        iv,
+        start_key_sha256,
+        salt,
+        iterations,
+        key_size,
+        checksum_type,
+        checksum,
+    )
+
+
+def _odf_decrypt(params: _OdfCipherParams, password: str, data: bytes) -> bytes:
+    """Return the still-deflated plaintext; raise ValueError on checksum mismatch."""
+    import hashlib
+    import hmac
+
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.ciphers import Cipher
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+
+    pw = password.encode("utf-8")
+    start_key = (
+        hashlib.sha256(pw).digest()
+        if params.start_key_sha256
+        else hashlib.sha1(pw).digest()
+    )
+    key = PBKDF2HMAC(
+        hashes.SHA1(), params.key_size, params.salt, params.iterations
+    ).derive(start_key)
+    if params.algorithm == _ODF_ALG_AES256_CBC:
+        from cryptography.hazmat.primitives.ciphers import algorithms, modes
+
+        if len(data) % 16:
+            raise ValueError("ciphertext is not a whole number of AES blocks")
+        cipher = Cipher(algorithms.AES(key), modes.CBC(params.iv))
+    else:
+        from cryptography.hazmat.decrepit.ciphers.algorithms import Blowfish
+        from cryptography.hazmat.decrepit.ciphers.modes import CFB
+
+        cipher = Cipher(Blowfish(key), CFB(params.iv))
+    decryptor = cipher.decryptor()
+    plain = decryptor.update(data) + decryptor.finalize()
+    if params.checksum is not None:
+        digest = (
+            hashlib.sha1(plain[:1024]).digest()
+            if params.checksum_type == _ODF_CHECKSUM_SHA1_1K
+            else hashlib.sha256(plain[:1024]).digest()
+        )
+        if not hmac.compare_digest(digest, params.checksum):
+            raise ValueError("checksum mismatch")
+    return plain
+
+
 def _odf_inflate_bounded(data: bytes, limit: int) -> bytes:
-    """Inflate raw deflate *data* in memory; raise ValueError past *limit* bytes (#2459)."""
-    raise NotImplementedError
+    """Inflate raw deflate *data* in memory; raise ValueError past *limit* bytes (#2459).
+
+    Stops at the end of the deflate stream, so cipher padding after it is ignored.
+    Raises zlib.error when the stream is corrupt or truncated.
+    """
+    import zlib
+
+    inflater = zlib.decompressobj(-zlib.MAX_WBITS)
+    out = inflater.decompress(data, limit + 1)
+    if len(out) > limit or inflater.unconsumed_tail:
+        raise ValueError(f"inflated member exceeds {limit} bytes")
+    if not inflater.eof:
+        raise zlib.error("truncated deflate stream")
+    return out
+
+
+def _odf_extract_text(xml_bytes: bytes) -> str:
+    """Text of every text:p / text:h, parsed with defusedxml (DTD/entities refused)."""
+    from defusedxml import ElementTree as DET
+
+    root = DET.fromstring(
+        xml_bytes, forbid_dtd=True, forbid_entities=True, forbid_external=True
+    )
+    wanted = (f"{_ODF_TEXT_NS}p", f"{_ODF_TEXT_NS}h")
+    return " ".join("".join(el.itertext()) for el in root.iter() if el.tag in wanted)
 
 
 def _read_password_protected_odf(
@@ -220,8 +400,78 @@ def _read_password_protected_odf(
 
     Returns None when the file is not encrypted (caller uses the plain reader),
     the extracted text on success, or "" after reporting a scan failure.
+    The decrypted bytes live only in memory; nothing is written to disk.
+    Failure order: unsupported encryption (``decrypt_error``, a password would not
+    help), then missing password, then wrong password.
     """
-    raise NotImplementedError
+    import zlib
+    from xml.etree.ElementTree import ParseError
+
+    from defusedxml import DefusedXmlException
+    from defusedxml import ElementTree as DET
+
+    def fail(reason: str, why: str) -> str:
+        if on_read_barrier is not None:
+            on_read_barrier(reason, f"{path}: ODF password-protected: {why}")
+        return ""
+
+    m = _ODF_MANIFEST_NS
+    try:
+        with zipfile.ZipFile(path, "r") as z:
+            try:
+                manifest_xml = z.read("META-INF/manifest.xml")
+            except KeyError:
+                return None
+            root = DET.fromstring(
+                manifest_xml,
+                forbid_dtd=True,
+                forbid_entities=True,
+                forbid_external=True,
+            )
+            encrypted = {
+                fe.get(f"{m}full-path"): fe.find(f"{m}encryption-data")
+                for fe in root.iter(f"{m}file-entry")
+                if fe.find(f"{m}encryption-data") is not None
+            }
+            if not encrypted:
+                return None
+            enc_content = encrypted.get("content.xml")
+            if enc_content is None:
+                return fail(
+                    "decrypt_error",
+                    "unsupported encryption layout (content.xml not encrypted "
+                    "per entry, e.g. ODF 1.4 encrypted-package)",
+                )
+            try:
+                params = _odf_cipher_params(enc_content)
+            except _OdfUnsupported as exc:
+                return fail("decrypt_error", f"unsupported encryption: {exc}")
+            if not password:
+                return fail(SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD, "no password")
+            info = z.getinfo("content.xml")
+            if info.file_size > ODF_MAX_INFLATED_MEMBER:
+                return fail("decrypt_error", "content.xml exceeds the size limit")
+            data = z.read("content.xml")
+    except (zipfile.BadZipFile, KeyError, OSError, DefusedXmlException, ParseError):
+        return None
+
+    try:
+        plain = _odf_decrypt(params, password, data)
+    except ValueError:
+        return fail(SCAN_FAILURE_REASON_WRONG_PASSWORD, "wrong password")
+    try:
+        xml_bytes = _odf_inflate_bounded(plain, ODF_MAX_INFLATED_MEMBER)
+    except ValueError:
+        return fail("decrypt_error", "inflated content.xml exceeds the size limit")
+    except zlib.error:
+        if params.checksum is None:
+            return fail(SCAN_FAILURE_REASON_WRONG_PASSWORD, "wrong password")
+        return fail("decrypt_error", "corrupt compressed content")
+    try:
+        text = _odf_extract_text(xml_bytes)
+    except (DefusedXmlException, ParseError):
+        return fail("decrypt_error", "decrypted content.xml is not valid XML")
+    return text[:max_chars] if max_chars else text
 
 
 # Default cap for total uncompressed bytes per member when scanning inside archives.
@@ -710,7 +960,12 @@ def _read_text_sample(
             except Exception:
                 return finalize("")
             return finalize(raw)
-        if ext == ".odt":
+        if ext in (".odt", ".ods", ".odp"):
+            result = _read_password_protected_odf(
+                path, pw.get(ext) or pw.get("default"), max_chars, on_read_barrier
+            )
+            if result is not None:
+                return finalize(result)
             try:
                 from odf.opendocument import load
                 from odf import text as odf_text, teletype
@@ -721,51 +976,7 @@ def _read_text_sample(
                 ]
                 return finalize(" ".join(parts)[:max_chars])
             except Exception:
-                # Only report as encrypted if the file is actually encrypted
-                if _is_odf_encrypted(path):
-                    if on_read_barrier is not None:
-                        on_read_barrier(
-                            "encrypted_no_password",
-                            f"{path}: ODF password-protected (no password provided)",
-                        )
-                return finalize("")
-        if ext == ".ods":
-            try:
-                from odf.opendocument import load
-                from odf import text as odf_text, teletype
-
-                doc = load(path)
-                parts = [
-                    teletype.extractText(el) for el in doc.getElementsByType(odf_text.P)
-                ]
-                return finalize(" ".join(parts)[:max_chars])
-            except Exception:
-                # Only report as encrypted if the file is actually encrypted
-                if _is_odf_encrypted(path):
-                    if on_read_barrier is not None:
-                        on_read_barrier(
-                            "encrypted_no_password",
-                            f"{path}: ODF password-protected (no password provided)",
-                        )
-                return finalize("")
-        if ext == ".odp":
-            try:
-                from odf.opendocument import load
-                from odf import text as odf_text, teletype
-
-                doc = load(path)
-                parts = [
-                    teletype.extractText(el) for el in doc.getElementsByType(odf_text.P)
-                ]
-                return finalize(" ".join(parts)[:max_chars])
-            except Exception:
-                # Only report as encrypted if the file is actually encrypted
-                if _is_odf_encrypted(path):
-                    if on_read_barrier is not None:
-                        on_read_barrier(
-                            "encrypted_no_password",
-                            f"{path}: ODF password-protected (no password provided)",
-                        )
+                # Not encrypted (checked above) and unreadable: path/name only.
                 return finalize("")
         if ext in (".xlsx", ".xls", ".xlsm"):
             # Try password-protected Office file first
