@@ -259,3 +259,48 @@ def test_connector_never_reports_encrypted_odf_as_clean(
     sink = _run_connector(tmp_path, passwords)
     assert [f[1] for f in sink.failures] == [reason]
     assert name in sink.failures[0][2]
+
+
+def _replace_manifest(src: Path, dst: Path, manifest: bytes) -> None:
+    """Copy a real fixture, replacing META-INF/manifest.xml entirely."""
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, "w") as zout:
+        for info in zin.infolist():
+            data = zin.read(info.filename)
+            if info.filename == "META-INF/manifest.xml":
+                data = manifest
+            zout.writestr(info, data)
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        pytest.param(b"<manifest:manifest", id="truncated"),
+        pytest.param(b"\x00\xff not xml at all", id="garbage"),
+        pytest.param(
+            b'<?xml version="1.0"?><!DOCTYPE m [<!ENTITY e "x">]>'
+            b"<manifest:manifest xmlns:manifest="
+            b'"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0">&e;'
+            b"</manifest:manifest>",
+            id="dtd-entity",
+        ),
+    ],
+)
+@pytest.mark.parametrize("passwords", [{"default": PASSWORD}, {}])
+def test_unreadable_manifest_records_failure_never_clean(
+    tmp_path: Path, manifest: bytes, passwords: dict[str, str]
+) -> None:
+    """Encrypted ODF whose manifest cannot be parsed is a scan failure, not clean."""
+    broken = tmp_path / "broken.odt"
+    _replace_manifest(FIXTURES / "encrypted_aes256cbc.odt", broken, manifest)
+    text, calls = _read(broken, passwords)
+    assert text == ""
+    assert [c[0] for c in calls] == [DECRYPT_ERROR]
+    assert "manifest" in calls[0][1].lower()
+
+
+def test_connector_unreadable_manifest_records_failure(tmp_path: Path) -> None:
+    _replace_manifest(
+        FIXTURES / "encrypted_aes256cbc.odt", tmp_path / "broken.odt", b"<oops"
+    )
+    sink = _run_connector(tmp_path, {"default": PASSWORD})
+    assert [f[1] for f in sink.failures] == [DECRYPT_ERROR]
