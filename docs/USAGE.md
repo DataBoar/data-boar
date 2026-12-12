@@ -1531,11 +1531,12 @@ sql_sampling:
 Supported formats:
 - **PDF** (password-based decryption via `pypdf`)
 - **Office Open XML** (via `msoffcrypto`): `.docx`, `.pptx`, `.xlsx`, `.xlsm` (workbook-level encryption)
+- **OpenDocument** (`.odt`, `.ods`, `.odp`): decrypted in memory as declared in `META-INF/manifest.xml` (ODF 1.2 per-entry encryption: AES-256-CBC, or Blowfish CFB from ODF 1.0/1.1; PBKDF2 key derivation). Use the `".odt"`, `".ods"`, `".odp"` keys or `"default"`. Only `content.xml` is sampled (not headers/footers in `styles.xml`). Decrypted content is never written to disk.
 
 Failure states recorded in `scan_failures` (filesystem and NFS targets only):
 - **`encrypted_no_password`** — file is encrypted but no password was provided in `file_passwords`
 - **`wrong_password`** — the supplied password is incorrect for the encrypted file
-- **`decrypt_error`** — other decryption failures (e.g. file corruption, unsupported encryption variant)
+- **`decrypt_error`** — other decryption failures (e.g. file corruption, unreadable ODF manifest, unsupported encryption variant)
 
 Use environment variables or a secrets manager for production so passwords are not stored in the config file.
 
@@ -1543,7 +1544,7 @@ Use environment variables or a secrets manager for production so passwords are n
 
 **Extension `.doc` (optional `legacy-doc` extra):** Body sampling uses **`mammoth`** when you install **`pip install -e ".[legacy-doc]"`** (or `uv sync --extra legacy-doc`). Mammoth targets **ZIP-based OOXML** (same family as `.docx`); classic **Word 97-2003 binary** `.doc` often still yields an **empty** content sample — only path/filename analysis applies. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) (*Legacy `.doc` files*).
 
-**Encrypted OpenDocument files (`.odt`, `.ods`, `.odp`):** the scanner does not decrypt them, with or without a configured password. Filesystem and NFS targets record `encrypted_no_password` in `scan_failures`.
+**Encrypted OpenDocument files (`.odt`, `.ods`, `.odp`):** with the password in `file_passwords`, files saved with ODF 1.2-style encryption (AES-256-CBC) or the older Blowfish CFB are decrypted and scanned (see *Password-protected files* above). **Not supported:** the ODF 1.4 **`encrypted-package`** (AES-256-GCM + Argon2id), which **recent LibreOffice releases use by default** (verified with LibreOffice 26.8) when saving with a password. Such files are not read and record **`decrypt_error`** (unsupported encryption) in `scan_failures` — never a clean result. To scan them today, re-save with ODF format version 1.2 (*Tools > Options > Load/Save > General*) or remove the password. Filesystem and NFS targets record these failures.
 
 **Jurisdiction hints (`report.jurisdiction_hints`, `--jurisdiction-hint`):** Optional **DPO / counsel**-oriented notes on the **Report info** sheet when **finding metadata** (column/table/file/path names, norm tags — not raw cell dumps) suggests possible relevance to **US-CA (CCPA/CPRA)**, **Colorado**-style privacy expectations, or **Japan (APPI)**. This is **heuristic only** (high false-positive/negative rate) and **not** a legal conclusion; prefer **counsel review** before relying on scope. Enable with **`report.jurisdiction_hints.enabled: true`**, CLI **`--jurisdiction-hint`**, dashboard checkbox, or **`POST /scan`** with **`"jurisdiction_hint": true`**. Sub-keys: **`us_ca`**, **`us_co`**, **`jp`** (booleans), and optional **`min_score_us_ca`**, **`min_score_us_co`**, **`min_score_jp`** (integers, defaults in code). Does **not** change sensitivity levels or findings.
 

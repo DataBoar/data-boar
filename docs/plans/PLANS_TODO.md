@@ -30,12 +30,12 @@ Use these tags in headings to keep priorities explicit and machine-countable:
 
 Do not edit this block manually; refresh with `python scripts/plans-stats.py --write`.
 
-- **Status rows counted:** 331  (Done: 199 | Incomplete: 132)
-- **Incomplete breakdown:** Pending `⬜`=106, Tracked `🔄` / `Tracked (partially done)`=26, Under consideration=0, Backlog-marked rows=0
+- **Status rows counted:** 334  (Done: 201 | Incomplete: 133)
+- **Incomplete breakdown:** Pending `⬜`=107, Tracked `🔄` / `Tracked (partially done)`=26, Under consideration=0, Backlog-marked rows=0
 
 | Horizon | Total rows | Done | Incomplete |
 | ------- | ----------: | ----: | ----------: |
-| `H0` | 66 | 41 | 25 |
+| `H0` | 69 | 43 | 26 |
 | `H1` | 87 | 56 | 31 |
 | `H2` | 4 | 4 | 0 |
 | `H3` | 157 | 84 | 73 |
@@ -502,6 +502,16 @@ Doc-first wave 1 shipped; **v1.8.0 wave 2 ([#1056](https://github.com/DataBoar/d
 | Step | To-do | Status |
 | ---- | ----- | ------ |
 | 1 | Lowercased `git ls-files` guard in check-all (sh/ps1) and the CI lint job | ✅ Done |
+
+### Password-protected Office and OpenDocument (`file_passwords`) – [PLAN_PASSWORD_PROTECTED_OFFICE.md](PLAN_PASSWORD_PROTECTED_OFFICE.md)
+
+**`[H0][U1]`** · GitHub [#2459](https://github.com/DataBoar/data-boar/issues/2459) (P0 bug). Missing, wrong or unsupported encryption records `scan_failures`, never clean.
+
+| # | To-do | Status |
+| - | ----- | ------ |
+| 1 | OOXML via `msoffcrypto` | ✅ Done |
+| 2 | ODF AES-256-CBC / Blowfish CFB decrypted in memory (real LibreOffice fixtures) | ✅ Done |
+| 3 | ODF 1.4 `encrypted-package` (AES-GCM + Argon2id, recent LibreOffice default) | ⬜ Pending (design decision) |
 
 ## [H1] Commercial / Enterprise subscription docs
 
