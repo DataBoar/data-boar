@@ -2415,11 +2415,26 @@ def _normalize_config_body(
     except (TypeError, ValueError):
         grace = 0
 
+    # scan_text rate limit (requests per minute for POST /scan-text)
+    # Independent of scan sessions and DB-backed rate limiting.
+    scan_text_rpm = rate_cfg.get("scan_text_per_minute", 30)
+    env_scan_text_rpm = os.environ.get("RATE_LIMIT_SCAN_TEXT_PER_MINUTE")
+    if env_scan_text_rpm is not None:
+        try:
+            scan_text_rpm = int(env_scan_text_rpm)
+        except ValueError:
+            pass
+    try:
+        scan_text_rpm = max(1, int(scan_text_rpm))
+    except (TypeError, ValueError):
+        scan_text_rpm = 30
+
     out["rate_limit"] = {
         "enabled": bool(enabled),
         "max_concurrent_scans": max_concurrent,
         "min_interval_seconds": min_interval,
         "grace_for_running_status": grace,
+        "scan_text_per_minute": scan_text_rpm,
     }
 
     # Timeouts for data source connections (global defaults; per-target overrides applied below)

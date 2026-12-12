@@ -64,10 +64,11 @@ The main entry point is `main.py`.
 | `--content-type-check`  | *(flag)*          | One-shot override: enable magic-byte / content-type inference as if `file_scan.use_content_type` were true (extension vs true format — simple cloaking). Does **not** dispatch compressed archives; a lying archive extension still records `archive_type_mismatch` instead of expanding. |
 | `--scan-stego`          | *(flag)*          | One-shot override: enable rich-media stego **hints** as if `file_scan.scan_for_stego` were true (byte-entropy heuristic on image/audio/video — not proof of hidden data). May increase reads on those files.                                                                                                |
 | `--scan-stdin`          | *(flag)*          | Opt-in pre-LLM text scan: read text from stdin and emit JSON with finding classes and counts only (never matched values). Max input size: 10MB. Returns empty JSON object if no PII detected. Not compatible with `--web`. |
-| *Note*                  |                   | **Datadog / Dynatrace log connectors are NOT implemented.** The `--scan-stdin` flag reads from standard input only; there is no built-in connector to pull logs directly from Datadog or Dynatrace APIs. |
 | `--jurisdiction-hint`   | *(flag)*          | Opt-in for this run: enable heuristic jurisdiction notes on the Excel **Report info** sheet (e.g. US-CA CCPA/CPRA, Colorado, Japan APPI) when metadata signals suggest possible relevance. Not a legal conclusion. Same effect as `report.jurisdiction_hints.enabled: true` for this process; stores the opt-in on the session. |
 | `--validate-crypto`     | *(flag)*          | Opt-in for this run: enable strong-crypto / controls validation wiring (`scan.validate_crypto`). Off by default. Phase 1 wires the flag and gates existing coarse crypto-signal collection; full per-connector TLS checks and anonymisation heuristics land in later phases. CLI overrides config when this flag is set. Same opt-in via dashboard checkbox or `POST /scan` / `POST /scan_database` with `"validate_crypto": true`. |
 <!-- markdownlint-enable MD060 -->
+
+**Note:** Datadog / Dynatrace log connectors are NOT implemented. There is no built-in connector to pull logs directly from Datadog or Dynatrace APIs.
 
 ### Optional licensing tamper-evidence (enforced installs)
 
@@ -783,13 +784,14 @@ To avoid accidental DoS or overload when the tool is misused (for example, many 
 
 ```yaml
 rate_limit:
-  enabled: true               # default true when block is present
-  max_concurrent_scans: 1     # maximum running scans at the same time (API)
-  min_interval_seconds: 0     # minimum seconds between scan starts
-  grace_for_running_status: 0 # optional extra grace when status still reports running
+  enabled: true                     # default true when block is present
+  max_concurrent_scans: 1           # maximum running scans at the same time (API)
+  min_interval_seconds: 0           # minimum seconds between scan starts
+  grace_for_running_status: 0       # optional extra grace when status still reports running
+  scan_text_per_minute: 30          # max POST /scan-text requests per minute (default 30)
 ```
 
-- When `rate_limit.enabled` is true, the API endpoints that start scans (`POST /scan`, `POST /start`, `POST /scan_database`) may return **HTTP 429** with a JSON body like:
+- When `rate_limit.enabled` is true, the API endpoints that start scans (`POST /scan`, `POST /start`, `POST /scan_database`) **and** the pre-LLM text scan endpoint (`POST /scan-text`) may return **HTTP 429** with a JSON body like:
 
   ```json
   {
@@ -803,8 +805,21 @@ rate_limit:
   }
   ```
 
+  The 429 from `POST /scan-text` has this body (`rate_limit.scan_text_per_minute` sets the limit; the window is global to the process, not per API key):
+
+  ```json
+  {
+    "detail": {
+      "error": "rate_limited",
+      "reason": "Too many /scan-text requests. Wait before sending more.",
+      "retry_after_seconds": 12,
+      "source": "scan_text"
+    }
+  }
+  ```
+
 - The CLI uses the same logic only to print **warnings** (it never exits with 429). This lets you keep existing scripts working while seeing when your policies would reject extra scans if called via API or dashboard.
-- Settings can also be overridden with environment variables: `RATE_LIMIT_ENABLED`, `RATE_LIMIT_MAX_CONCURRENT_SCANS`, `RATE_LIMIT_MIN_INTERVAL_SECONDS`, `RATE_LIMIT_GRACE_FOR_RUNNING_STATUS`.
+- Settings can also be overridden with environment variables: `RATE_LIMIT_ENABLED`, `RATE_LIMIT_MAX_CONCURRENT_SCANS`, `RATE_LIMIT_MIN_INTERVAL_SECONDS`, `RATE_LIMIT_GRACE_FOR_RUNNING_STATUS`, `RATE_LIMIT_SCAN_TEXT_PER_MINUTE`.
 - **Production:** Rate limiting is the first line of defense against scan abuse and overload. Disabling or relaxing rate limits (e.g. high `max_concurrent_scans` or zero `min_interval_seconds`) increases the risk of abuse and resource exhaustion; keep limits enabled with conservative values in production.
 
 ### Timeouts for data source connections
@@ -1478,7 +1493,7 @@ file_scan:
   # Optional: restrict which archive types to open; if omitted, a sensible default list is used.
   # compressed_extensions: [".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z"]
   # For .7z support install the optional extra: pip install -e ".[compressed]" (or uv sync --extra compressed).
-  # Optional: passwords for password-protected files (PDF, Office Open XML e.g. .docx/.pptx/.xlsx/.xlsm, legacy .xls)
+  # Optional: passwords for password-protected files (PDF, Office Open XML e.g. .docx/.pptx/.xlsx/.xlsm)
   # Keys: extension with leading dot (e.g. ".pdf", ".pptx", ".xlsx") or "default"; values: password string.
   # Without a matching password, encrypted files are skipped (no content extracted).
   # file_passwords:
@@ -1511,21 +1526,24 @@ sql_sampling:
 
 **Scan inside compressed files (`scan_compressed`, `max_inner_size`, aggregate budgets):** Enabling **`scan_compressed: true`** may **significantly increase run time, disk I/O and temporary space**. Use it only when you need to inspect contents of archives; when first enabling it, consider a smaller target scope (e.g. one directory or a limited set of paths). The **`max_inner_size`** value is validated and clamped to 1 MB–500 MB; if invalid or omitted, a safe default (10 MB) is used so that very large inner members are skipped. **Aggregate budgets** (anti zip-bomb / DoS) always apply when scanning archives: **`max_members`** (default **1000**), **`max_total_uncompressed`** (default **1 GiB** of declared sizes), and **`max_expansion_ratio`** (default **200** = declared uncompressed total ÷ archive file size). Exceeding any limit records **`scan_failures`** with reason **`archive_budget_exceeded`** and stops further members in that archive (fail-closed; no silent skip). Nested archives remain one level only for v1. If the **filename extension** claims a supported archive type but **magic bytes** disagree, the file is **not** expanded. **Filesystem** records **`archive_type_mismatch`** in `scan_failures`; share connectors skip expansion without that failure. **`--content-type-check` does not override that**.
 
-**Password-protected files (`file_passwords`):** Some PDFs and Office files can be encrypted with a password. If you need to scan such files, set **`file_scan.file_passwords`** to a dict mapping extension keys (e.g. `".pdf"`, `".docx"`, `".pptx"`, `".xlsx"`, `".xlsm"`, `".xls"`) or `"default"` to the password string. Keys are normalized to lowercase with a leading dot. Without a matching password, encrypted files are skipped (no content is extracted) and a `scan_failures` entry is recorded with reason **`encrypted_no_password`**.
+**Password-protected files (`file_passwords`):** Some PDFs and Office files can be encrypted with a password. If you need to scan such files, set **`file_scan.file_passwords`** to a dict mapping extension keys (e.g. `".pdf"`, `".docx"`, `".pptx"`, `".xlsx"`, `".xlsm"`) or `"default"` to the password string. Keys are normalized to lowercase with a leading dot. Without a matching password, encrypted files are skipped (no content is extracted) and a `scan_failures` entry is recorded with reason **`encrypted_no_password`** (filesystem and NFS targets only; other targets skip without recording).
 
-Supported formats (via `msoffcrypto`):
-- **PDF** (password-based decryption)
-- **Office Open XML**: `.docx`, `.pptx`, `.xlsx`, `.xlsm` (workbook-level encryption)
-- **Legacy Excel 97-2003**: `.xls` (BIFF8 encryption)
+Supported formats:
+- **PDF** (password-based decryption via `pypdf`)
+- **Office Open XML** (via `msoffcrypto`): `.docx`, `.pptx`, `.xlsx`, `.xlsm` (workbook-level encryption)
 
-Failure states recorded in `scan_failures`:
+Failure states recorded in `scan_failures` (filesystem and NFS targets only):
 - **`encrypted_no_password`** — file is encrypted but no password was provided in `file_passwords`
 - **`wrong_password`** — the supplied password is incorrect for the encrypted file
 - **`decrypt_error`** — other decryption failures (e.g. file corruption, unsupported encryption variant)
 
 Use environment variables or a secrets manager for production so passwords are not stored in the config file.
 
+**Password-protected archives:** `file_passwords` also applies to ZIP and 7z archives when `scan_compressed` is enabled. ZIP support is limited to **ZipCrypto** (Python `zipfile`); **AES-encrypted ZIP** files are not supported. 7z archives need the optional extra `pip install -e ".[compressed]"`.
+
 **Extension `.doc` (optional `legacy-doc` extra):** Body sampling uses **`mammoth`** when you install **`pip install -e ".[legacy-doc]"`** (or `uv sync --extra legacy-doc`). Mammoth targets **ZIP-based OOXML** (same family as `.docx`); classic **Word 97-2003 binary** `.doc` often still yields an **empty** content sample — only path/filename analysis applies. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) (*Legacy `.doc` files*).
+
+**Encrypted OpenDocument files (`.odt`, `.ods`, `.odp`):** the scanner does not decrypt them, with or without a configured password. Filesystem and NFS targets record `encrypted_no_password` in `scan_failures`.
 
 **Jurisdiction hints (`report.jurisdiction_hints`, `--jurisdiction-hint`):** Optional **DPO / counsel**-oriented notes on the **Report info** sheet when **finding metadata** (column/table/file/path names, norm tags — not raw cell dumps) suggests possible relevance to **US-CA (CCPA/CPRA)**, **Colorado**-style privacy expectations, or **Japan (APPI)**. This is **heuristic only** (high false-positive/negative rate) and **not** a legal conclusion; prefer **counsel review** before relying on scope. Enable with **`report.jurisdiction_hints.enabled: true`**, CLI **`--jurisdiction-hint`**, dashboard checkbox, or **`POST /scan`** with **`"jurisdiction_hint": true`**. Sub-keys: **`us_ca`**, **`us_co`**, **`jp`** (booleans), and optional **`min_score_us_ca`**, **`min_score_us_co`**, **`min_score_jp`** (integers, defaults in code). Does **not** change sensitivity levels or findings.
 
