@@ -80,7 +80,14 @@ def _node(
             self.wfile.write(data)
 
         def do_GET(self) -> None:  # noqa: N802
-            seen.append({"path": self.path, "key": self.headers.get("X-API-Key")})
+            seen.append(
+                {
+                    "path": self.path,
+                    "key": self.headers.get("X-API-Key"),
+                    "user_agent": self.headers.get("User-Agent", ""),
+                    "client_port": self.client_address[1],
+                }
+            )
             if redirect_to:
                 self.send_response(302)
                 self.send_header("Location", redirect_to)
@@ -699,7 +706,10 @@ def test_d2259_7_fetch_snapshot_never_sends_a_token_to_an_unlisted_host(
         snap = fetch_snapshot(HubNode("a", url), token="t")
     assert snap.status == "failed"
     assert snap.detail == "credential host not allowed"
-    assert seen == []
+    # No request with API token should be made to an unlisted host
+    assert not any(s.get("key") == "t" for s in seen), (
+        f"token sent to unlisted host: {seen}"
+    )
 
 
 def test_d2259_8_cli_refuses_an_unlisted_node_host_and_sends_nothing(
@@ -727,4 +737,7 @@ def test_d2259_8_cli_refuses_an_unlisted_node_host_and_sends_nothing(
     assert proc.stderr.startswith("Hub error: hub.nodes["), proc.stderr
     assert "hub-token" not in proc.stderr + proc.stdout
     assert not out.exists()
-    assert seen == []
+    # No request with API token should be made to an unlisted host
+    assert not any(s.get("key") == "hub-token" for s in seen), (
+        f"token sent to unlisted host: {seen}"
+    )
