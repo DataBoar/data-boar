@@ -1311,6 +1311,22 @@ Use `driver: s3_compatible` and `endpoint_url` (often `addressing_style: path`).
 
 **Not tested against real MinIO or other vendor appliances** unless you run your own proof. Local operator evidence used **SeaweedFS 4.54** (S3-compatible API), not MinIO.
 
+**Internal endpoint over plain HTTP** (`s3_compatible` only): `allow_private_networks: true` lets the target reach a private address; `allow_insecure_http: true` additionally accepts an `http://` `endpoint_url`. Credentials and object data then travel unencrypted, the scan warns, and the inventory records `transport_security: none`.
+
+```yaml
+- name: "internal-s3-http"
+  type: object_storage
+  driver: s3_compatible
+  bucket: audit-bucket
+  region: us-east-1
+  endpoint_url: http://s3.internal.example:9000
+  allow_insecure_http: true
+  allow_private_networks: true
+  auth: {access_key_id_from_env: DATA_BOAR_S3_ACCESS_KEY_ID, secret_access_key_from_env: DATA_BOAR_S3_SECRET_ACCESS_KEY}
+```
+
+**Still refused:** `http://` without both flags; over HTTP, any host resolving to a non-private (including public) address; link-local and cloud metadata addresses, even with both flags; redirects (never followed); and `allow_insecure_http` on `driver: s3`.
+
 ### Example — Cloudflare R2 (not tested against the real R2 service)
 
 ```yaml

@@ -1408,6 +1408,22 @@ Use `driver: s3_compatible` e `endpoint_url` (muitas vezes `addressing_style: pa
 
 **Não testado contra MinIO real ou outros appliances** sem a sua própria prova. A evidência local do operador usou **SeaweedFS 4.54** (API compatível com S3), não MinIO.
 
+**Endpoint interno por HTTP sem TLS** (somente `s3_compatible`): `allow_private_networks: true` permite que o alvo acesse um endereço privado; `allow_insecure_http: true` aceita, além disso, um `endpoint_url` com `http://`. As credenciais e o conteúdo dos objetos trafegam então sem criptografia, a varredura emite um aviso e o inventário registra `transport_security: none`.
+
+```yaml
+- name: "internal-s3-http"
+  type: object_storage
+  driver: s3_compatible
+  bucket: audit-bucket
+  region: us-east-1
+  endpoint_url: http://s3.internal.example:9000
+  allow_insecure_http: true
+  allow_private_networks: true
+  auth: {access_key_id_from_env: DATA_BOAR_S3_ACCESS_KEY_ID, secret_access_key_from_env: DATA_BOAR_S3_SECRET_ACCESS_KEY}
+```
+
+**Continua recusado:** `http://` sem as duas opções; por HTTP, qualquer host que resolva para um endereço não privado (inclusive público); endereços link-local e de metadados de nuvem, mesmo com as duas opções; redirecionamentos (nunca seguidos); e `allow_insecure_http` em `driver: s3`.
+
 ### Exemplo — Cloudflare R2 (não testado contra o serviço R2 real)
 
 ```yaml
