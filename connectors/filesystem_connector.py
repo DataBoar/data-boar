@@ -200,7 +200,7 @@ ODF_MAX_INFLATED_MEMBER = 50_000_000
 
 _ODF_MANIFEST_NS = "{urn:oasis:names:tc:opendocument:xmlns:manifest:1.0}"
 _ODF_TEXT_NS = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
-# Closed lists (ODF 1.2 part 3, section 3.8). Anything else is "unsupported".
+# Closed lists (ODF 1.2 part 3, packages encryption). Anything else is "unsupported".
 _ODF_ALG_AES256_CBC = "http://www.w3.org/2001/04/xmlenc#aes256-cbc"
 _ODF_ALG_BLOWFISH_CFB = "Blowfish CFB"
 _ODF_START_KEY_SHA1 = (
@@ -420,9 +420,9 @@ def _read_password_protected_odf(
     m = _ODF_MANIFEST_NS
     try:
         z = zipfile.ZipFile(path, "r")
-    except (zipfile.BadZipFile, OSError):
-        # Not a ZIP package: it cannot carry ODF encryption; plain reader decides.
-        return None
+    except Exception as exc:
+        # Truncated or damaged package: encryption cannot be ruled out (fail-closed).
+        return fail("decrypt_error", f"unreadable ODF package ({type(exc).__name__})")
     with z:
         if "META-INF/manifest.xml" not in z.namelist():
             # ODF encryption is only declared in the manifest.
@@ -992,8 +992,13 @@ def _read_text_sample(
                     teletype.extractText(el) for el in doc.getElementsByType(odf_text.P)
                 ]
                 return finalize(" ".join(parts)[:max_chars])
-            except Exception:
-                # Not encrypted (checked above) and unreadable: path/name only.
+            except Exception as exc:
+                # Not encrypted (checked above) but unreadable: never a clean sample.
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        "decrypt_error",
+                        f"{path}: unreadable ODF content ({type(exc).__name__})",
+                    )
                 return finalize("")
         if ext in (".xlsx", ".xls", ".xlsm"):
             # Try password-protected Office file first
