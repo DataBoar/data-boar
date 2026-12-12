@@ -805,6 +805,19 @@ rate_limit:
   }
   ```
 
+  The 429 from `POST /scan-text` has this body (`rate_limit.scan_text_per_minute` sets the limit; the window is global to the process, not per API key):
+
+  ```json
+  {
+    "detail": {
+      "error": "rate_limited",
+      "reason": "Too many /scan-text requests. Wait before sending more.",
+      "retry_after_seconds": 12,
+      "source": "scan_text"
+    }
+  }
+  ```
+
 - The CLI uses the same logic only to print **warnings** (it never exits with 429). This lets you keep existing scripts working while seeing when your policies would reject extra scans if called via API or dashboard.
 - Settings can also be overridden with environment variables: `RATE_LIMIT_ENABLED`, `RATE_LIMIT_MAX_CONCURRENT_SCANS`, `RATE_LIMIT_MIN_INTERVAL_SECONDS`, `RATE_LIMIT_GRACE_FOR_RUNNING_STATUS`, `RATE_LIMIT_SCAN_TEXT_PER_MINUTE`.
 - **Production:** Rate limiting is the first line of defense against scan abuse and overload. Disabling or relaxing rate limits (e.g. high `max_concurrent_scans` or zero `min_interval_seconds`) increases the risk of abuse and resource exhaustion; keep limits enabled with conservative values in production.

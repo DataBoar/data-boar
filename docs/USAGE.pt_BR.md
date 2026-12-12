@@ -871,6 +871,19 @@ rate_limit:
   }
   ```
 
+  O 429 de `POST /scan-text` tem este corpo (`rate_limit.scan_text_per_minute` define o limite; a janela é global ao processo, não por chave de API):
+
+  ```json
+  {
+    "detail": {
+      "error": "rate_limited",
+      "reason": "Too many /scan-text requests. Wait before sending more.",
+      "retry_after_seconds": 12,
+      "source": "scan_text"
+    }
+  }
+  ```
+
 - A CLI usa a mesma lógica apenas para imprimir **avisos** (não muda o código de saída), de forma a manter scripts existentes funcionando enquanto você enxerga quando sua política bloquearia chamadas via API/dashboard.
 - É possível sobrescrever os valores via variáveis de ambiente: `RATE_LIMIT_ENABLED`, `RATE_LIMIT_MAX_CONCURRENT_SCANS`, `RATE_LIMIT_MIN_INTERVAL_SECONDS`, `RATE_LIMIT_GRACE_FOR_RUNNING_STATUS`, `RATE_LIMIT_SCAN_TEXT_PER_MINUTE`.
 - **Produção:** O rate limiting é a primeira linha de defesa contra abuso e sobrecarga de varreduras. Desabilitar ou relaxar os limites (ex.: `max_concurrent_scans` alto ou `min_interval_seconds` zero) aumenta o risco de abuso e esgotamento de recursos; mantenha os limites ativos com valores conservadores em produção.
