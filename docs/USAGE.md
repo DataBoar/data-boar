@@ -1526,11 +1526,11 @@ Failure states recorded in `scan_failures` (filesystem and NFS targets only):
 
 Use environment variables or a secrets manager for production so passwords are not stored in the config file.
 
-**ZIP-based archive encryption:** The `file_scan.file_passwords` feature also supports password-protected ZIP and 7z archives (`.zip`, `.tar`, `.gz`, `.bz2`, `.7z`). However, only **ZipCrypto** (the standard Python `zipfile` module) is supported — **AES-encrypted ZIP** files are not currently supported. For 7z archives, the optional extra `pip install -e ".[compressed]"` is required.
+**Password-protected archives:** `file_passwords` also applies to ZIP and 7z archives when `scan_compressed` is enabled. ZIP support is limited to **ZipCrypto** (Python `zipfile`); **AES-encrypted ZIP** files are not supported. 7z archives need the optional extra `pip install -e ".[compressed]"`.
 
 **Extension `.doc` (optional `legacy-doc` extra):** Body sampling uses **`mammoth`** when you install **`pip install -e ".[legacy-doc]"`** (or `uv sync --extra legacy-doc`). Mammoth targets **ZIP-based OOXML** (same family as `.docx`); classic **Word 97-2003 binary** `.doc` often still yields an **empty** content sample — only path/filename analysis applies. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) (*Legacy `.doc` files*).
 
-**Office Open Document (ODF) cifrado:** ODF files cifrados (`.odt`, `.ods`, `.odp`) não são decifrados pelo `msoffcrypto`. Se houver senha configurada, o scanner grava `encrypted_no_password` no `scan_failures` e não tenta decifrar. Isso se aplica a alvos filesystem e NFS.
+**Encrypted OpenDocument files (`.odt`, `.ods`, `.odp`):** the scanner does not decrypt them, with or without a configured password. Filesystem and NFS targets record `encrypted_no_password` in `scan_failures`.
 
 **Jurisdiction hints (`report.jurisdiction_hints`, `--jurisdiction-hint`):** Optional **DPO / counsel**-oriented notes on the **Report info** sheet when **finding metadata** (column/table/file/path names, norm tags — not raw cell dumps) suggests possible relevance to **US-CA (CCPA/CPRA)**, **Colorado**-style privacy expectations, or **Japan (APPI)**. This is **heuristic only** (high false-positive/negative rate) and **not** a legal conclusion; prefer **counsel review** before relying on scope. Enable with **`report.jurisdiction_hints.enabled: true`**, CLI **`--jurisdiction-hint`**, dashboard checkbox, or **`POST /scan`** with **`"jurisdiction_hint": true`**. Sub-keys: **`us_ca`**, **`us_co`**, **`jp`** (booleans), and optional **`min_score_us_ca`**, **`min_score_us_co`**, **`min_score_jp`** (integers, defaults in code). Does **not** change sensitivity levels or findings.
 
