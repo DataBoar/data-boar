@@ -1536,7 +1536,7 @@ Supported formats:
 Failure states recorded in `scan_failures` (filesystem and NFS targets only):
 - **`encrypted_no_password`** — file is encrypted but no password was provided in `file_passwords`
 - **`wrong_password`** — the supplied password is incorrect for the encrypted file
-- **`decrypt_error`** — other decryption failures (e.g. file corruption, unreadable ODF manifest, unsupported encryption variant)
+- **`decrypt_error`** — other decryption failures (e.g. file corruption, truncated or unreadable ODF package or manifest, unsupported encryption variant)
 
 Use environment variables or a secrets manager for production so passwords are not stored in the config file.
 

@@ -14,14 +14,14 @@
 ## Scope and behaviour
 
 - **OOXML** (`.docx`, `.pptx`, `.xlsx`, `.xlsm`, legacy `.xls`): `msoffcrypto-tool` (already a dependency).
-- **ODF** (`.odt`, `.ods`, `.odp`): decryption of `content.xml` as declared per entry in `META-INF/manifest.xml` (ODF 1.2 part 3, section 3.8), with only `cryptography` and `defusedxml`:
+- **ODF** (`.odt`, `.ods`, `.odp`): decryption of `content.xml` as declared per entry in `META-INF/manifest.xml` (ODF 1.2 part 3, packages encryption), with only `cryptography` and `defusedxml`:
   - start key: SHA-1 (default) or SHA-256 of the UTF-8 password;
   - key derivation: PBKDF2-HMAC-SHA1 (iteration count capped at 1,000,000);
   - cipher: AES-256-CBC (ODF 1.2 per-entry encryption) or Blowfish CFB (ODF 1.0/1.1);
   - checksum: `SHA1/1K` or `sha256-1k` over the first 1024 decrypted bytes (wrong password);
   - raw deflate inflated in memory with a fixed ceiling; XML parsed with `defusedxml`.
 - Decrypted bytes never touch the disk.
-- Failure states in `scan_failures`: `encrypted_no_password`, `wrong_password`, `decrypt_error` (unsupported encryption, unreadable manifest, size ceiling, corrupt content). Unsupported encryption is reported first, because a password would not help.
+- Failure states in `scan_failures`: `encrypted_no_password`, `wrong_password`, `decrypt_error` (unsupported encryption, unreadable package or manifest, size ceiling, corrupt content). Unsupported encryption is reported first, because a password would not help.
 
 ## Known limit (decision pending)
 
