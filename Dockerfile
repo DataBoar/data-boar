@@ -83,7 +83,7 @@ RUN pip uninstall -y wheel || true && \
     # Lean extras after wheelhouse so cp314t SQL wheels (mariadb/oracledb/psycopg2/pymssql)
     # are already present — avoids source rebuild (#1398). freetds-dev/libkrb5-dev remain
     # as compile fallback if a wheel is missing.
-    pip install --no-cache-dir "/app[sql-community,mssql,oracle]" && \
+    pip install --no-cache-dir "/app[sql-community,mssql,oracle,nosql]" && \
     # Extras can resolve an older cryptography; re-pin GHSA-g6cj-pr64-35w5 (#1409 grype).
     pip install --no-cache-dir --upgrade "cryptography==50.0.0" && \
     python /app/scripts/generate_extras_manifest.py --probe --write /app/EXTRAS_MANIFEST.json && \
