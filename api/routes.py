@@ -40,6 +40,8 @@ import re
 import secrets
 import sys
 import time
+import threading
+from collections import deque
 from urllib.parse import quote
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -609,10 +611,12 @@ _audit_engine = None
 
 def use_validated_config_path(path: str) -> None:
     """Point the API at the config file ``main.py`` already validated (#2091)."""
-    global _config_path, _config, _audit_engine
+    global _config_path, _config, _audit_engine, _scan_text_rate_limiter
     _config_path = path
     _config = None
     _audit_engine = None
+    # The /scan-text limiter caches scan_text_per_minute: rebuild it with the new config.
+    _scan_text_rate_limiter = None
 
 
 def _get_config_path() -> str:
@@ -684,9 +688,11 @@ def _save_config_yaml(yaml_content: str) -> None:
         raise ValueError(f"Invalid YAML or config: {e}") from e
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(yaml_content, encoding="utf-8")
-    global _config, _audit_engine
+    global _config, _audit_engine, _scan_text_rate_limiter
     _config = None
     _audit_engine = None
+    # The /scan-text limiter caches scan_text_per_minute: rebuild it with the saved config.
+    _scan_text_rate_limiter = None
     reset_license_guard_for_tests()
 
 
@@ -1022,6 +1028,95 @@ def _check_rate_limit(source: str) -> None:
 
 
 _AUDIT_IN_PROGRESS_DETAIL = "Audit already in progress."
+
+
+class _ScanTextRateLimiter:
+    """
+    In-memory sliding-window rate limiter for POST /scan-text.
+
+    Independent of scan sessions and DB-backed rate limiting.
+    Thread-safe, per-process, one shared window for all callers (not per API key).
+    Configurable via rate_limit.scan_text_per_minute (default 30 RPM).
+    """
+
+    def __init__(self, max_requests: int = 30, window_seconds: int = 60) -> None:
+        self.max_requests = max(1, max_requests)
+        self.window_seconds = max(1, window_seconds)
+        self._lock = threading.Lock()
+        # Global deque of request timestamps (epoch seconds as float)
+        self._requests: deque[float] = deque()
+
+    def check_and_record(self, request: Request) -> tuple[bool, int, int]:
+        """
+        Check if request is allowed, record it if so.
+
+        Returns (allowed, retry_after_seconds, remaining_requests).
+        """
+        now = time.time()
+        window_start = now - self.window_seconds
+
+        with self._lock:
+            # Drop expired timestamps
+            while self._requests and self._requests[0] < window_start:
+                self._requests.popleft()
+
+            remaining = self.max_requests - len(self._requests)
+            if remaining <= 0:
+                # Rate limited: calculate retry_after from oldest request
+                oldest = self._requests[0]
+                retry_after = max(1, int(oldest + self.window_seconds - now) + 1)
+                return False, retry_after, 0
+
+            # Allow: record this request
+            self._requests.append(now)
+            remaining = self.max_requests - len(self._requests)
+            return True, 0, remaining
+
+
+_scan_text_rate_limiter: _ScanTextRateLimiter | None = None
+
+
+def _get_scan_text_rate_limiter() -> _ScanTextRateLimiter:
+    """Lazy-initialize the rate limiter from config."""
+    global _scan_text_rate_limiter
+    if _scan_text_rate_limiter is None:
+        cfg = _get_config()
+        rl = cfg.get("rate_limit") or {}
+        rpm = int(rl.get("scan_text_per_minute", 30))
+        _scan_text_rate_limiter = _ScanTextRateLimiter(
+            max_requests=max(1, rpm), window_seconds=60
+        )
+    return _scan_text_rate_limiter
+
+
+def _check_scan_text_rate_limit(request: Request) -> None:
+    """
+    Check /scan-text rate limit. Independent of scan sessions and DB-backed rate limiting.
+    Raises HTTPException(429) when limit is exceeded.
+    rate_limit.enabled false (YAML or RATE_LIMIT_ENABLED) turns this limiter off, as it
+    does for the scan endpoints. A missing key counts as enabled, like the loader default.
+    """
+    rl = _get_config().get("rate_limit") or {}
+    if not rl.get("enabled", True):
+        return
+    limiter = _get_scan_text_rate_limiter()
+    allowed, retry_after, _ = limiter.check_and_record(request)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "error": "rate_limited",
+                "reason": "Too many /scan-text requests. Wait before sending more.",
+                "retry_after_seconds": retry_after,
+                "source": "scan_text",
+            },
+        )
+
+
+def _reset_scan_text_rate_limiter_for_test() -> None:
+    """Reset the rate limiter for testing. Not for production use."""
+    global _scan_text_rate_limiter
+    _scan_text_rate_limiter = None
 
 
 def _claim_singleton_scan_or_409(engine) -> None:
@@ -1495,7 +1590,11 @@ async def locale_html_middleware(request: Request, call_next):
 
 # Pure ASGI (not BaseHTTPMiddleware): last add_middleware = outermost, so body bytes
 # are counted before Starlette buffers JSON/form. Closes #1558 (chunked / no Content-Length).
-app.add_middleware(RequestBodySizeLimitMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
+app.add_middleware(
+    RequestBodySizeLimitMiddleware,
+    max_bytes=MAX_REQUEST_BODY_BYTES,
+    scan_text_enabled=lambda: bool((_get_config().get("api") or {}).get("scan_text")),
+)
 app.add_middleware(
     TrustedHostMiddleware, allowed_hosts=trusted_api_hosts(_get_config())
 )
@@ -1721,8 +1820,8 @@ async def scan_text(request: Request, body: ScanTextBody):
     _reject_non_json_or_cross_site_scan(request)
     _raise_if_license_blocks_scan()
 
-    # Rate limiting: same pattern as /scan
-    _check_rate_limit(source="scan_text")
+    # Rate limiting: dedicated in-memory limiter for /scan-text (independent of scan sessions)
+    _check_scan_text_rate_limit(request)
 
     # Validate size
     if len(body.text) > MAX_TEXT_SIZE:
