@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 # JSON/config and scan-start bodies: bound memory before the framework parses them.
-MAX_REQUEST_BODY_BYTES = 1 * 1024 * 1024  # 1 MB global limit
+MAX_REQUEST_BODY_BYTES = 1_000_000  # 1 MB global limit
 REQUEST_BODY_TOO_LARGE_DETAIL = "Request body too large. Maximum size is 1 MB."
 
 # Per-path overrides: path -> max bytes (e.g. /scan-text allows 10 MB)
@@ -29,9 +29,10 @@ def _content_length(scope: _SCOPE) -> int | None:
     return None
 
 
-async def send_413(send: _Send) -> None:
+async def send_413(send: _Send, detail: str | None = None) -> None:
     """Emit HTTP 413 JSON matching the historic dashboard error body."""
-    payload = ('{"detail":"' + REQUEST_BODY_TOO_LARGE_DETAIL + '"}').encode("ascii")
+    message = detail or REQUEST_BODY_TOO_LARGE_DETAIL
+    payload = ('{"detail":"' + message + '"}').encode("ascii")
     await send(
         {
             "type": "http.response.start",
@@ -54,18 +55,29 @@ class RequestBodySizeLimitMiddleware:
     bytes and abort at the same cap so Starlette never buffers an unbounded body.
 
     Supports per-path overrides via ``MAX_BYTES_BY_PATH`` (e.g. /scan-text 10 MB).
+    The /scan-text override is only applied when api.scan_text is enabled.
     """
 
     def __init__(
         self,
         app: Callable[..., Awaitable[None]],
         max_bytes: int = MAX_REQUEST_BODY_BYTES,
+        scan_text_enabled: Callable[[], bool] = lambda: False,
     ):
         self.app = app
         self.max_bytes = max_bytes
+        self._scan_text_enabled = scan_text_enabled
 
     def _get_limit_for_path(self, path: str) -> int:
-        """Return the body limit for the given path, falling back to global default."""
+        """Return the body limit for the given path, falling back to global default.
+
+        The /scan-text override is only applied when api.scan_text is enabled.
+        """
+        if path == "/scan-text":
+            if self._scan_text_enabled():
+                return MAX_BYTES_BY_PATH.get(path, self.max_bytes)
+            # When disabled, use global default (1 MB)
+            return self.max_bytes
         return MAX_BYTES_BY_PATH.get(path, self.max_bytes)
 
     async def __call__(self, scope: _SCOPE, receive: _Receive, send: _Send) -> None:
@@ -76,9 +88,14 @@ class RequestBodySizeLimitMiddleware:
         path = scope.get("path", "")
         limit = self._get_limit_for_path(path)
 
+        # Custom 413 message for /scan-text when override applies
+        detail = None
+        if path == "/scan-text" and self._scan_text_enabled():
+            detail = "Request body too large. Maximum size is 10 MB."
+
         declared = _content_length(scope)
         if declared is not None and declared > limit:
-            await send_413(send)
+            await send_413(send, detail)
             return
 
         received = 0
@@ -106,7 +123,11 @@ class RequestBodySizeLimitMiddleware:
                     and not response_started
                 ):
                     response_started = True
-                    await send_413(send)
+                    # Use appropriate detail message
+                    detail = None
+                    if path == "/scan-text" and self._scan_text_enabled():
+                        detail = "Request body too large. Maximum size is 10 MB."
+                    await send_413(send, detail)
                 return
             if message.get("type") == "http.response.start":
                 response_started = True
@@ -114,4 +135,7 @@ class RequestBodySizeLimitMiddleware:
 
         await self.app(scope, limited_receive, gated_send)
         if oversized and not response_started:
-            await send_413(send)
+            detail = None
+            if path == "/scan-text" and self._scan_text_enabled():
+                detail = "Request body too large. Maximum size is 10 MB."
+            await send_413(send, detail)
