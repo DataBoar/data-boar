@@ -304,3 +304,36 @@ def test_connector_unreadable_manifest_records_failure(tmp_path: Path) -> None:
     )
     sink = _run_connector(tmp_path, {"default": PASSWORD})
     assert [f[1] for f in sink.failures] == [DECRYPT_ERROR]
+
+
+@pytest.mark.parametrize("passwords", [{"default": PASSWORD}, {}])
+def test_truncated_odf_package_records_failure_never_clean(
+    tmp_path: Path, passwords: dict[str, str]
+) -> None:
+    """A real encrypted ODF cut in half is not a readable ZIP: failure, not clean."""
+    truncated = tmp_path / "truncated.odt"
+    data = (FIXTURES / "encrypted_aes256cbc.odt").read_bytes()
+    truncated.write_bytes(data[: len(data) // 2])
+    text, calls = _read(truncated, passwords)
+    assert text == ""
+    assert [c[0] for c in calls] == [DECRYPT_ERROR]
+
+
+def test_unreadable_plain_odf_without_manifest_records_failure(
+    tmp_path: Path,
+) -> None:
+    """No manifest (so no declared encryption) and unparsable content: not clean."""
+    odd = tmp_path / "odd.odt"
+    with zipfile.ZipFile(odd, "w") as z:
+        z.writestr("mimetype", "application/vnd.oasis.opendocument.text")
+        z.writestr("content.xml", b"\x00\x01 not xml")
+    text, calls = _read(odd, {})
+    assert text == ""
+    assert [c[0] for c in calls] == [DECRYPT_ERROR]
+
+
+def test_connector_truncated_odf_records_failure(tmp_path: Path) -> None:
+    data = (FIXTURES / "encrypted_aes256cbc.odp").read_bytes()
+    (tmp_path / "truncated.odp").write_bytes(data[: len(data) // 2])
+    sink = _run_connector(tmp_path, {"default": PASSWORD})
+    assert [f[1] for f in sink.failures] == [DECRYPT_ERROR]
