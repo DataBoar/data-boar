@@ -164,8 +164,6 @@ def _is_odf_encrypted(path: Path) -> bool:
     """
     import zipfile
     from defusedxml import ElementTree as ET
-    from defusedxml import DefusedXmlException
-    from xml.etree.ElementTree import ParseError
 
     try:
         with zipfile.ZipFile(path, "r") as z:
@@ -189,9 +187,257 @@ def _is_odf_encrypted(path: Path) -> bool:
                 if file_entry.find("manifest:encryption-data", ns) is not None:
                     return True
             return False
-    except (DefusedXmlException, ParseError, zipfile.BadZipFile, OSError):
-        # If we can't read the manifest, assume not encrypted
+    except Exception:
+        # Any error reading the manifest: assume not encrypted
         return False
+
+
+def _read_password_protected_odf14(
+    path: Path,
+    password: str | None,
+    max_chars: int,
+    on_read_barrier: Callable[[str, str], None] | None,
+) -> str | None:
+    """
+    Decrypt an ODF 1.4 encrypted-package file in memory (#2513).
+
+    ODF 1.4 uses a single encrypted-package entry containing the entire
+    ODF package encrypted with AES-256-GCM and Argon2id key derivation.
+    The manifest declares the encryption parameters in the encrypted-package
+    entry's manifest:encryption-data element.
+
+    Returns None when the file is not an ODF 1.4 encrypted-package,
+    the extracted text on success, or "" after reporting a scan failure.
+    The decrypted bytes live only in memory; nothing is written to disk.
+    Failure order: unsupported encryption (decrypt_error), then missing
+    password (encrypted_no_password), then wrong password (decrypt_error).
+    """
+    import base64
+    import binascii
+    import hashlib
+    import io
+    import zipfile
+    import zlib
+
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
+    from defusedxml import ElementTree as ET
+
+    def fail(reason: str, why: str) -> str:
+        if on_read_barrier is not None:
+            on_read_barrier(reason, f"{path}: ODF 1.4 password-protected: {why}")
+        return ""
+
+    # Limits to prevent DoS via hostile KDF parameters / zip bombs
+    MAX_MEMORY_KIB = 262144  # 256 MiB
+    MAX_ITERATIONS = 16
+    MAX_LANES = 16
+    MAX_PLAIN = 64 * 1024 * 1024  # 64 MiB max inflated package
+    MAX_MANIFEST = 1024 * 1024  # 1 MiB manifest cap
+    MAX_ENCRYPTED_PKG = 64 * 1024 * 1024  # 64 MiB encrypted-package cap
+    MAX_INNER_TOTAL = 64 * 1024 * 1024  # 64 MiB inner zip total cap
+
+    # Read outer package with bounded reads
+    try:
+        with zipfile.ZipFile(path, "r") as z:
+            # Check if manifest exists
+            if "META-INF/manifest.xml" not in z.namelist():
+                return None
+            if "encrypted-package" not in z.namelist():
+                return None
+
+            # Read manifest with cap (1 MiB)
+            manifest_info = z.getinfo("META-INF/manifest.xml")
+            if manifest_info.file_size > MAX_MANIFEST:
+                return fail(
+                    "decrypt_error",
+                    f"manifest size {manifest_info.file_size} exceeds limit {MAX_MANIFEST}",
+                )
+            with z.open("META-INF/manifest.xml") as f:
+                manifest_xml = f.read()
+
+            # Read encrypted-package with cap (64 MiB)
+            enc_info = z.getinfo("encrypted-package")
+            if enc_info.file_size > MAX_ENCRYPTED_PKG:
+                return fail(
+                    "decrypt_error",
+                    f"encrypted-package size {enc_info.file_size} exceeds limit {MAX_ENCRYPTED_PKG}",
+                )
+            with z.open("encrypted-package") as f:
+                encrypted_blob = f.read()
+    except Exception:
+        # Any error reading outer package: decrypt_error
+        return fail("decrypt_error", "unreadable ODF 1.4 package")
+
+    try:
+        root = ET.fromstring(
+            manifest_xml,
+            forbid_dtd=True,
+            forbid_entities=True,
+            forbid_external=True,
+        )
+    except Exception:
+        return fail("decrypt_error", "unreadable manifest")
+
+    # Namespace for OpenDocument manifest
+    MANIFEST_NS = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
+    LOEXT_NS = "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"
+    ns = {"manifest": MANIFEST_NS}
+
+    # Helper to get attribute with manifest namespace
+    def mf(entry, name: str) -> str | None:
+        return entry.get(f"{{{MANIFEST_NS}}}{name}")
+
+    # Helper to get attribute with loext namespace
+    def lx(entry, name: str) -> str | None:
+        return entry.get(f"{{{LOEXT_NS}}}{name}")
+
+    # Find the encrypted-package entry
+    encrypted_entry = None
+    for file_entry in root.findall(".//manifest:file-entry", ns):
+        if mf(file_entry, "full-path") == "encrypted-package":
+            encrypted_entry = file_entry
+            break
+
+    if encrypted_entry is None:
+        return None  # Not an ODF 1.4 encrypted-package
+
+    # Check declared size of encrypted-package entry (defense against zip bombs)
+    try:
+        declared_size = int(mf(encrypted_entry, "size") or "0")
+    except (ValueError, TypeError):
+        declared_size = 0
+    if declared_size > MAX_PLAIN:
+        return fail(
+            "decrypt_error",
+            f"declared package size {declared_size} exceeds limit {MAX_PLAIN}",
+        )
+
+    enc = encrypted_entry.find("manifest:encryption-data", ns)
+    if enc is None:
+        return fail("decrypt_error", "missing encryption-data for encrypted-package")
+
+    algo = enc.find("manifest:algorithm", ns)
+    kdf = enc.find("manifest:key-derivation", ns)
+    if algo is None or kdf is None:
+        return fail("decrypt_error", "incomplete encryption-data")
+
+    # Verify cipher is AES-256-GCM (ODF 1.4 standard)
+    alg_name = mf(algo, "algorithm-name") or ""
+    if not alg_name.endswith("#aes256-gcm"):
+        return fail("decrypt_error", f"unsupported cipher: {alg_name}")
+
+    # Parse Argon2id parameters with bounds checking
+    try:
+        iterations = int(lx(kdf, "argon2-iterations") or "0")
+        memory = int(lx(kdf, "argon2-memory") or "0")
+        lanes = int(lx(kdf, "argon2-lanes") or "0")
+    except (ValueError, TypeError):
+        return fail("decrypt_error", "invalid kdf parameters")
+
+    if not (
+        0 < iterations <= MAX_ITERATIONS
+        and 0 < lanes <= MAX_LANES
+        and 0 < memory <= MAX_MEMORY_KIB
+    ):
+        return fail("decrypt_error", "kdf parameters out of bounds")
+
+    # Parse salt and IV
+    try:
+        salt = base64.b64decode(mf(kdf, "salt") or "", validate=True)
+        iv = base64.b64decode(mf(algo, "initialisation-vector") or "", validate=True)
+    except (binascii.Error, ValueError):
+        return fail("decrypt_error", "invalid salt or iv encoding")
+
+    if len(iv) != 12:
+        return fail("decrypt_error", f"AES-GCM requires 12-byte IV, got {len(iv)}")
+
+    # Check password
+    if not password:
+        return fail("encrypted_no_password", "no password")
+
+    # Derive key using Argon2id
+    try:
+        start_key = hashlib.sha256(password.encode("utf-8")).digest()
+        key = Argon2id(
+            salt=salt,
+            length=32,
+            iterations=iterations,
+            lanes=lanes,
+            memory_cost=memory,
+        ).derive(start_key)
+    except Exception as exc:
+        return fail("decrypt_error", f"key derivation failed: {type(exc).__name__}")
+
+    # Decrypt: LibreOffice may prepend IV to the encrypted blob
+    if len(encrypted_blob) >= len(iv) and encrypted_blob[: len(iv)] == iv:
+        encrypted_blob = encrypted_blob[len(iv) :]
+
+    try:
+        # AESGCM.decrypt expects nonce, ciphertext+tag, associated_data
+        # The blob is ciphertext || tag (16 bytes)
+        packed = AESGCM(key).decrypt(iv, encrypted_blob, None)
+    except InvalidTag:
+        return fail("decrypt_error", "wrong password or corrupted data")
+    except Exception as exc:
+        return fail("decrypt_error", f"decryption failed: {type(exc).__name__}")
+
+    # Inflate the decrypted package (raw DEFLATE, no zlib header)
+    try:
+        stream = zlib.decompressobj(-zlib.MAX_WBITS)
+        plain_package = stream.decompress(packed, MAX_PLAIN + 1)
+        if len(plain_package) > MAX_PLAIN or stream.unconsumed_tail:
+            return fail("decrypt_error", "decrypted package exceeds size limit")
+        if not stream.eof:
+            return fail("decrypt_error", "truncated deflate stream")
+    except zlib.error as exc:
+        return fail(
+            "decrypt_error", f"corrupt compressed content: {type(exc).__name__}"
+        )
+
+    # Now read content.xml from the decrypted inner package with bounds
+    try:
+        inner_zip = zipfile.ZipFile(io.BytesIO(plain_package))
+    except zipfile.BadZipFile:
+        return fail("decrypt_error", "decrypted content is not a valid ODF package")
+
+    # Check inner zip total declared size before reading
+    try:
+        inner_total = sum(info.file_size for info in inner_zip.infolist())
+        if inner_total > MAX_INNER_TOTAL:
+            return fail(
+                "decrypt_error",
+                f"inner package total size {inner_total} exceeds limit {MAX_INNER_TOTAL}",
+            )
+    except Exception:
+        return fail("decrypt_error", "unreadable inner package manifest")
+
+    with inner_zip:
+        if "content.xml" not in inner_zip.namelist():
+            return fail("decrypt_error", "content.xml missing from decrypted package")
+        try:
+            inner_zip.read("content.xml")
+        except Exception:
+            return fail("decrypt_error", "unreadable content.xml in decrypted package")
+
+    # Extract text from content.xml (paragraphs + headings)
+    try:
+        from odf import text as odf_text, teletype
+        from odf.opendocument import load
+
+        inner_doc = load(io.BytesIO(plain_package))
+        # Extract both paragraphs (text:p) and headings (text:h)
+        parts = [
+            teletype.extractText(el) for el in inner_doc.getElementsByType(odf_text.P)
+        ] + [teletype.extractText(el) for el in inner_doc.getElementsByType(odf_text.H)]
+        text = " ".join(parts)
+        return text[:max_chars] if max_chars else text
+    except Exception as exc:
+        return fail(
+            "decrypt_error",
+            f"failed to extract text from decrypted ODF: {type(exc).__name__}",
+        )
 
 
 # Default cap for total uncompressed bytes per member when scanning inside archives.
@@ -681,8 +927,20 @@ def _read_text_sample(
                 return finalize("")
             return finalize(raw)
         if ext in (".odt", ".ods", ".odp"):
-            # Encrypted ODF is not supported for decryption (#2459).
-            # If the file is encrypted, record a scan failure and return empty.
+            # First, try ODF 1.4 encrypted-package decryption (#2513).
+            # If the file is an ODF 1.4 encrypted-package, this will decrypt
+            # and extract text in memory. It returns None if not an ODF 1.4
+            # encrypted-package, the text on success, or "" after reporting
+            # a scan failure via on_read_barrier.
+            result = _read_password_protected_odf14(
+                path, pw.get(ext) or pw.get("default"), max_chars, on_read_barrier
+            )
+            if result is not None:
+                return finalize(result)
+
+            # Not an ODF 1.4 encrypted-package: check for other encryption.
+            # Encrypted ODF with per-entry encryption (ODF 1.2/1.1) is not
+            # supported for decryption (#2459). Record a scan failure.
             if _is_odf_encrypted(path):
                 if on_read_barrier is not None:
                     on_read_barrier(
@@ -690,6 +948,7 @@ def _read_text_sample(
                         f"{path}: ODF password-protected: unsupported encryption layout (content.xml not encrypted per entry, e.g. ODF 1.4 encrypted-package)",
                     )
                 return finalize("")
+
             # Not encrypted: use the plain ODF reader.
             try:
                 from odf.opendocument import load
