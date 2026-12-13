@@ -144,6 +144,7 @@ def _make_legitimate_large_xlsx(tmp_path: Path) -> Path:
     xlsx_path = tmp_path / "legitimate_large.xlsx"
     wb = openpyxl.Workbook()
     ws = wb.active
+    assert ws is not None
     ws.title = "Sheet1"
     ws.append(["CPF", "Name", "Value"])
     for i in range(200_000):

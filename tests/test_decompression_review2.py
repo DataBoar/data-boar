@@ -131,6 +131,7 @@ def _make_realistic_xlsx(tmp_path: Path) -> Path:
     xlsx_path = tmp_path / "realistic.xlsx"
     wb = openpyxl.Workbook()
     ws = wb.active
+    assert ws is not None
     ws.title = "Sheet1"
     ws.append(["CPF", "Name", "Value"])
     for i in range(2000):
@@ -149,7 +150,7 @@ def _make_realistic_docx(tmp_path: Path) -> Path:
     doc.add_paragraph("CPF 529.982.247-25")
     for i in range(100):
         doc.add_paragraph(f"Paragraph {i}")
-    doc.save(docx_path)
+    doc.save(str(docx_path))
     return docx_path
 
 

@@ -333,11 +333,12 @@ def _read_password_protected_odf14(
     # Check start-key-generation-name (must be SHA-256 per ODF 1.4 spec)
     # The attribute is on the manifest:start-key-generation element
     start_key_gen_elem = enc.find("manifest:start-key-generation", ns)
-    start_key_gen = (
+    start_key_gen_raw = (
         mf(start_key_gen_elem, "start-key-generation-name")
         if start_key_gen_elem is not None
-        else ""
+        else None
     )
+    start_key_gen: str = start_key_gen_raw if start_key_gen_raw is not None else ""
     if not start_key_gen.endswith("#sha256"):
         return fail(
             "decrypt_error",

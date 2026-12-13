@@ -71,9 +71,7 @@ def _make_tar_with_inner_tar(tmp_path: Path, inner_name: str = "inner.tar") -> P
         info = tarfile.TarInfo(name="secret.txt")
         data = b"CPF 529.982.247-25"
         info.size = len(data)
-        t.addfile(
-            info, fileobj=type("obj", (object,), {"read": lambda self, n: data})()
-        )
+        t.addfile(info, fileobj=BytesIO(data))
 
     # Create outer tar containing the inner tar
     with tarfile.open(outer, "w") as t:
@@ -112,9 +110,7 @@ def _make_tar_false_header(tmp_path: Path) -> Path:
         info.size = 50  # Declare only 50 bytes
         # Actual data is much larger
         data = b"X" * 100_000
-        t.addfile(
-            info, fileobj=type("obj", (object,), {"read": lambda self, n: data})()
-        )
+        t.addfile(info, fileobj=BytesIO(data))
     return tar_path
 
 
