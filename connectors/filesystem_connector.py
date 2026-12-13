@@ -330,6 +330,33 @@ def _read_password_protected_odf14(
     if not alg_name.endswith("#aes256-gcm"):
         return fail("decrypt_error", f"unsupported cipher: {alg_name}")
 
+    # Check start-key-generation-name (must be SHA-256 per ODF 1.4 spec)
+    # The attribute is on the manifest:start-key-generation element
+    start_key_gen_elem = enc.find("manifest:start-key-generation", ns)
+    start_key_gen = (
+        mf(start_key_gen_elem, "start-key-generation-name")
+        if start_key_gen_elem is not None
+        else ""
+    )
+    if not start_key_gen.endswith("#sha256"):
+        return fail(
+            "decrypt_error",
+            f"unsupported start-key-generation: {start_key_gen}",
+        )
+
+    # Check key-derivation-name (must be Argon2id per ODF 1.4 spec with LibreOffice extension)
+    # The attribute is on the manifest:key-derivation element (loext namespace for parameters)
+    # LibreOffice uses urn:org:documentfoundation:names:experimental:office:manifest:argon2id
+    key_derivation_name = mf(kdf, "key-derivation-name") or ""
+    if not (
+        key_derivation_name.endswith("#argon2id")
+        or key_derivation_name.endswith(":argon2id")
+    ):
+        return fail(
+            "decrypt_error",
+            f"unsupported key-derivation: {key_derivation_name}",
+        )
+
     # Parse Argon2id parameters with bounds checking
     try:
         iterations = int(lx(kdf, "argon2-iterations") or "0")
@@ -360,6 +387,8 @@ def _read_password_protected_odf14(
         return fail("encrypted_no_password", "no password")
 
     # Derive key using Argon2id
+    # The ODF 1.4 manifest (manifest:start-key-generation-name="…#sha256" +
+    # manifest:key-derivation-name="…#argon2id") declares this key derivation.
     try:
         start_key = hashlib.sha256(password.encode("utf-8")).digest()
         key = Argon2id(
@@ -444,6 +473,8 @@ def _read_password_protected_odf14(
 
 # Default cap for total uncompressed bytes per member when scanning inside archives.
 DEFAULT_MAX_INNER_SIZE = 10_000_000
+# Default cap for document parts (OOXML/ODF) — larger to allow legitimate large documents.
+DEFAULT_MAX_DOC_INNER_SIZE = 200 * 1024 * 1024  # 200 MiB
 # Clamp range for max_inner_size (config may be validated in loader; this is defense-in-depth).
 MIN_MAX_INNER_SIZE = 1_000_000  # 1 MB
 MAX_MAX_INNER_SIZE = 500_000_000  # 500 MB
@@ -467,6 +498,7 @@ def _check_ooxml_archive_limits(
     max_total_uncompressed: int | None,
     max_expansion_ratio: float | int | None,
     on_read_barrier: Callable[[str, str], None] | None,
+    is_document: bool = False,
 ) -> bool:
     """
     Check an OOXML file (zip-based) against archive limits before document reader opens it.
@@ -474,6 +506,11 @@ def _check_ooxml_archive_limits(
     Returns True if limits are OK, False if a budget was exceeded (failure recorded).
     """
     import zipfile
+
+    # For documents (docx, xlsx, pptx), use larger default per-part limit (200 MiB)
+    inner_size_limit = max_inner_size or (
+        DEFAULT_MAX_DOC_INNER_SIZE if is_document else DEFAULT_MAX_INNER_SIZE
+    )
 
     try:
         compressed_size = max(int(path.stat().st_size), 0)
@@ -501,10 +538,10 @@ def _check_ooxml_archive_limits(
                 except KeyError:
                     continue
                 declared = info.file_size
-                if declared > (max_inner_size or DEFAULT_MAX_INNER_SIZE):
+                if declared > inner_size_limit:
                     if _budget_exceeded(
                         name,
-                        f"max_inner_size exceeded (size={declared} > {max_inner_size or DEFAULT_MAX_INNER_SIZE})",
+                        f"max_inner_size exceeded (size={declared} > {inner_size_limit})",
                     ):
                         return False
                 examined += 1
@@ -969,11 +1006,14 @@ def _read_text_sample(
             from pypdf import PdfReader
             from pypdf import Configuration, apply_configuration
             from pypdf.errors import LimitReachedError
+            from pypdf.generic import NameObject, StreamObject
+            import zlib
 
             inner_size_limit = max_inner_size or DEFAULT_MAX_INNER_SIZE
 
             # Configure pypdf's built-in stream limits based on max_inner_size
             # pypdf 7.1.0 bounds every filter via Configuration attributes
+            # Use min() with pypdf defaults so we never loosen the built-in guards
             config = Configuration(
                 zlib_maximum_output_length=inner_size_limit,
                 lzw_maximum_output_length=inner_size_limit,
@@ -982,8 +1022,8 @@ def _read_text_sample(
                 brotli_maximum_output_length=inner_size_limit,
                 array_based_stream_maximum_output_length=inner_size_limit,
                 maximum_declared_stream_length=inner_size_limit,
-                flate_maximum_row_length=inner_size_limit,
-                flate_maximum_columns=inner_size_limit,
+                flate_maximum_row_length=min(inner_size_limit, 4_000_000),
+                flate_maximum_columns=min(inner_size_limit, 250_000),
             )
 
             try:
@@ -1005,6 +1045,63 @@ def _read_text_sample(
                                     SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD, str(path)
                                 )
                             return finalize("")
+
+                    # Check Form XObject streams for size limit before extracting text
+                    # Iterate through page resources and check /XObject entries of subtype /Form
+                    for page in reader.pages[:5]:
+                        resources = page.get("/Resources")
+                        if not resources:
+                            continue
+                        xobjects = resources.get("/XObject")
+                        if not xobjects:
+                            continue
+                        for xobj_name, xobj in xobjects.items():
+                            if not isinstance(xobj, StreamObject):
+                                continue
+                            subtype = xobj.get("/Subtype")
+                            if subtype != NameObject("/Form"):
+                                continue
+                            # Check declared stream length
+                            length = xobj.get("/Length")
+                            if length is not None:
+                                try:
+                                    declared_len = int(length)
+                                    if declared_len > inner_size_limit:
+                                        if on_read_barrier is not None:
+                                            on_read_barrier(
+                                                SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                                f"{path.name}|form_xobject:{xobj_name}: declared length {declared_len} exceeds max_inner_size {inner_size_limit}",
+                                            )
+                                        return finalize("")
+                                except (ValueError, TypeError):
+                                    pass
+                            # Also check decoded stream size if we can access it
+                            # Try to decode the stream data
+                            if hasattr(xobj, "_data") and xobj._data:
+                                filters = xobj.get("/Filter")
+                                if filters:
+                                    # Attempt to decode to check actual size
+                                    try:
+                                        data = xobj._data
+                                        if isinstance(filters, list):
+                                            for f in filters:
+                                                fname = str(f)
+                                                if fname == "/FlateDecode":
+                                                    data = zlib.decompress(data)
+                                                # Other filters not handled
+                                        elif str(filters) == "/FlateDecode":
+                                            data = zlib.decompress(data)
+                                        if len(data) > inner_size_limit:
+                                            if on_read_barrier is not None:
+                                                on_read_barrier(
+                                                    SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                                    f"{path.name}|form_xobject:{xobj_name}: decoded size {len(data)} exceeds max_inner_size {inner_size_limit}",
+                                                )
+                                            return finalize("")
+                                    except Exception:
+                                        # If we can't decode, skip the check
+                                        pass
+
                     return finalize(
                         " ".join(p.extract_text() or "" for p in reader.pages[:5])[
                             :max_chars
@@ -1035,6 +1132,7 @@ def _read_text_sample(
                 max_total_uncompressed,
                 max_expansion_ratio,
                 on_read_barrier,
+                is_document=True,
             ):
                 return finalize("")
             # Try password-protected Office file first
@@ -1112,6 +1210,7 @@ def _read_text_sample(
                 max_total_uncompressed,
                 max_expansion_ratio,
                 on_read_barrier,
+                is_document=True,
             ):
                 return finalize("")
             # Try password-protected Office file first
@@ -1142,6 +1241,7 @@ def _read_text_sample(
                 max_total_uncompressed,
                 max_expansion_ratio,
                 on_read_barrier,
+                is_document=True,
             ):
                 return finalize("")
             # Try password-protected Office file first
@@ -1355,11 +1455,12 @@ class FilesystemConnector:
         self.max_total_uncompressed = fs_opts.get("max_total_uncompressed")
         self.max_expansion_ratio = fs_opts.get("max_expansion_ratio")
         # Clamp max_depth to a reasonable maximum (10) to prevent excessive recursion
+        # Allow 0 to disable nested archive scanning entirely
         try:
             raw_max_depth = int(fs_opts.get("max_depth", 3))
         except (TypeError, ValueError):
             raw_max_depth = 3
-        self.max_depth = max(1, min(10, raw_max_depth))
+        self.max_depth = max(0, min(10, raw_max_depth))
         self.compressed_extensions = normalize_compressed_extensions(
             fs_opts.get("compressed_extensions") or default_compressed_extensions()
         )
@@ -1598,9 +1699,10 @@ class FilesystemConnector:
             sink.save_failure(target_name, "permission_denied", str(file_path))
             return
         # When scan_compressed is enabled, open archive and scan inner members.
-        # OOXML files (.docx, .xlsx, .xlsm, .pptx) and PDF files are handled
-        # by the document reader path, not the archive scanner, so they can apply
-        # archive limits and password decryption before text extraction.
+        # OOXML files (.docx, .xlsx, .xlsm, .pptx), ODF files (.odt, .ods, .odp)
+        # and PDF files are handled by the document reader path, not the archive
+        # scanner, so they can apply archive limits and password decryption
+        # before text extraction.
         DOCUMENT_READER_EXTENSIONS = {
             ".docx",
             ".xlsx",
@@ -1608,6 +1710,9 @@ class FilesystemConnector:
             ".pptx",
             ".xls",
             ".pdf",
+            ".odt",
+            ".ods",
+            ".odp",
         }
         if has_archive_ext and ext not in DOCUMENT_READER_EXTENSIONS:
             if is_supported_archive(file_path, exts=self.compressed_extensions):

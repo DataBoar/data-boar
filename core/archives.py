@@ -437,6 +437,7 @@ def iter_archive_members(
     _cumulative_examined: list[int] | None = None,
     _cumulative_total_uncompressed: list[int] | None = None,
     _root_archive_name: str | None = None,
+    _root_compressed_size: int | None = None,
 ) -> Iterator[tuple[str, bytes]]:
     """
     Yield (member_name, content_bytes) for each file inside the archive whose
@@ -455,28 +456,10 @@ def iter_archive_members(
     Cumulative budgets are tracked across all nesting levels via
     ``_cumulative_examined`` and ``_cumulative_total_uncompressed``.
     """
-    if current_depth > max_depth:
-        # Beyond max_depth: record failure and yield as opaque file
-        if on_member_read_failure is not None and current_depth == max_depth + 1:
-            root_name = _root_archive_name or path.name
-            on_member_read_failure(
-                SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                path.name,
-                f"{root_name}|{path.name}: max_depth exceeded (depth={current_depth} > {max_depth})",
-            )
-        # Yield as opaque file (no further recursion)
-        yield (path.name, b"")
-        return
-
     allowed = _norm_content_extensions(allowed_extensions)
     if not allowed:
         return
     pw = file_passwords or {}
-
-    try:
-        compressed_size = max(int(path.stat().st_size), 0)
-    except OSError:
-        compressed_size = 0
 
     # Initialize or use shared cumulative counters
     if _cumulative_examined is None:
@@ -485,6 +468,11 @@ def iter_archive_members(
         _cumulative_total_uncompressed = [0]
     if _root_archive_name is None:
         _root_archive_name = path.name
+    if _root_compressed_size is None:
+        try:
+            _root_compressed_size = max(int(path.stat().st_size), 0)
+        except OSError:
+            _root_compressed_size = 0
 
     def _budget_exceeded(member_label: str, detail: str) -> bool:
         """True when a budget was hit; caller must stop iteration without materializing."""
@@ -520,11 +508,13 @@ def iter_archive_members(
             )
         if (
             max_expansion_ratio is not None
-            and compressed_size > 0
+            and _root_compressed_size is not None
+            and _root_compressed_size > 0
             and math.isfinite(float(max_expansion_ratio))
-            and (total_uncompressed / compressed_size) > float(max_expansion_ratio)
+            and (total_uncompressed / _root_compressed_size)
+            > float(max_expansion_ratio)
         ):
-            ratio = total_uncompressed / compressed_size
+            ratio = total_uncompressed / _root_compressed_size
             return _budget_exceeded(
                 member_label,
                 (
@@ -610,20 +600,25 @@ def iter_archive_members(
                                         _cumulative_examined=_cumulative_examined,
                                         _cumulative_total_uncompressed=_cumulative_total_uncompressed,
                                         _root_archive_name=_root_archive_name,
+                                        _root_compressed_size=_root_compressed_size,
                                     ):
                                         yield (f"{name}|{nested_name}", nested_data)
                                 finally:
                                     tmp_path.unlink(missing_ok=True)
                                 continue
                     else:
-                        # At max_depth: if this member is a nested archive, record a failure
+                        # At max_depth: if this member is a nested archive, record a failure and yield as opaque
                         nested_type = detect_archive_type_from_data(data)
-                        if nested_type and on_member_read_failure is not None:
-                            on_member_read_failure(
-                                SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                                name,
-                                f"{_root_archive_name}|{name}: max_depth exceeded (depth={current_depth + 1} > {max_depth})",
-                            )
+                        if nested_type:
+                            if on_member_read_failure is not None:
+                                on_member_read_failure(
+                                    SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                    name,
+                                    f"{_root_archive_name}|{name}: max_depth exceeded (depth={current_depth + 1} > {max_depth})",
+                                )
+                            # Yield as opaque file (empty data) to prevent re-scanning
+                            yield (name, b"")
+                            continue
                     yield (name, data)
         except (zipfile.BadZipFile, OSError):
             return
@@ -828,20 +823,25 @@ def iter_archive_members(
                                         _cumulative_examined=_cumulative_examined,
                                         _cumulative_total_uncompressed=_cumulative_total_uncompressed,
                                         _root_archive_name=_root_archive_name,
+                                        _root_compressed_size=_root_compressed_size,
                                     ):
                                         yield (f"{name}|{nested_name}", nested_data)
                                 finally:
                                     tmp_path.unlink(missing_ok=True)
                                 continue
                     else:
-                        # At max_depth: if this member is a nested archive, record a failure
+                        # At max_depth: if this member is a nested archive, record a failure and yield as opaque
                         nested_type = detect_archive_type_from_data(data)
-                        if nested_type and on_member_read_failure is not None:
-                            on_member_read_failure(
-                                SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                                name,
-                                f"{_root_archive_name}|{name}: max_depth exceeded (depth={current_depth + 1} > {max_depth})",
-                            )
+                        if nested_type:
+                            if on_member_read_failure is not None:
+                                on_member_read_failure(
+                                    SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                    name,
+                                    f"{_root_archive_name}|{name}: max_depth exceeded (depth={current_depth + 1} > {max_depth})",
+                                )
+                            # Yield as opaque file (empty data) to prevent re-scanning
+                            yield (name, b"")
+                            continue
                     yield (name, data)
         except PasswordRequired as e:
             if on_member_read_failure is not None:
@@ -887,7 +887,7 @@ def iter_archive_members(
             else:  # xz
                 with lzma.open(path, "rb") as f:
                     data = f.read(max_inner_size + 1)
-        except (OSError, gzip.BadGzipFile, bz2.BZ2Error, lzma.LZMAError) as e:
+        except (OSError, gzip.BadGzipFile, lzma.LZMAError, EOFError) as e:
             if on_member_read_failure is not None:
                 on_member_read_failure(
                     SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
@@ -920,15 +920,19 @@ def iter_archive_members(
                     )
                 return
 
-        if max_expansion_ratio is not None and compressed_size > 0:
+        if (
+            max_expansion_ratio is not None
+            and _root_compressed_size is not None
+            and _root_compressed_size > 0
+        ):
             if _cumulative_total_uncompressed is None:
                 _cumulative_total_uncompressed = [0]
-            # Use cumulative total for ratio check
+            # Use cumulative total for ratio check against root archive size
             total_for_ratio = _cumulative_total_uncompressed[0]
             if math.isfinite(float(max_expansion_ratio)) and (
-                total_for_ratio / compressed_size
+                total_for_ratio / _root_compressed_size
             ) > float(max_expansion_ratio):
-                ratio = total_for_ratio / compressed_size
+                ratio = total_for_ratio / _root_compressed_size
                 if on_member_read_failure is not None:
                     on_member_read_failure(
                         SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
