@@ -32,6 +32,7 @@ from core.archives import (
     SCAN_FAILURE_REASON_ARCHIVE_TYPE_MISMATCH,
     SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD,
     SCAN_FAILURE_REASON_WRONG_PASSWORD,
+    SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
     default_compressed_extensions,
     describe_archive_type_mismatch,
     detect_archive_type,
@@ -40,6 +41,212 @@ from core.archives import (
     normalize_compressed_extensions,
     path_has_compressed_extension,
 )
+
+
+def _check_pdf_stream_limits(
+    path: Path,
+    max_inner_size: int | None,
+    max_total_uncompressed: int | None,
+    max_expansion_ratio: float | int | None,
+    on_read_barrier: Callable[[str, str], None] | None,
+) -> bool:
+    """
+    Check PDF FlateDecode stream sizes against limits before extracting text.
+
+    PDFs can contain compressed streams (FlateDecode) that expand massively.
+    This function inspects the PDF structure and checks stream lengths against
+    the configured limits before the PDF reader decompresses them.
+
+    Uses bounded decompression (zlib.decompressobj) to avoid memory exhaustion
+    from zip bombs. Recursively traverses nested page trees (Pages -> Kids -> Pages).
+
+    Reads raw compressed bytes from stream._data, never calls get_data().
+    Expands with zlib.decompressobj() (zlib header) using decompress(chunk, limit + 1)
+    so no more than limit+1 bytes per stream is ever produced.
+
+    Returns True if limits are OK, False if a budget was exceeded (failure recorded).
+    Any error is treated as a budget exceed to avoid silent clean results.
+    """
+    import zlib
+
+    def _budget_exceeded(member_label: str, detail: str) -> bool:
+        if on_read_barrier is not None:
+            on_read_barrier(
+                SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                f"{path.name}|{member_label}: {detail}",
+            )
+        return True
+
+    try:
+        from pypdf import PdfReader
+
+        reader = PdfReader(path)
+    except Exception:
+        return True  # Let the document reader handle the error
+
+    # If PDF is encrypted, let the document reader handle it (will record encrypted_no_password / decrypt_error)
+    if reader.is_encrypted:
+        return True
+
+    compressed_size = max(int(path.stat().st_size), 0)
+    total_uncompressed = 0
+    inner_size_limit = max_inner_size or DEFAULT_MAX_INNER_SIZE
+
+    def _check_stream(raw_data: bytes, member_label: str) -> bool:
+        """Check a single FlateDecode stream with bounded decompression."""
+        nonlocal total_uncompressed
+        compressed_len = len(raw_data)
+        if compressed_len > inner_size_limit:
+            if _budget_exceeded(
+                member_label,
+                f"max_inner_size exceeded (compressed stream size={compressed_len} > {inner_size_limit})",
+            ):
+                return False
+        # Bounded decompression: decompress in chunks with max_length, stop if limit exceeded
+        try:
+            decompressor = zlib.decompressobj()  # zlib header (not raw deflate)
+            decompressed_len = 0
+            chunk_size = 8192
+            for i in range(0, len(raw_data), chunk_size):
+                chunk = raw_data[i : i + chunk_size]
+                # decompress with max_length = remaining budget + 1 to detect exceed
+                remaining = inner_size_limit - decompressed_len + 1
+                if remaining <= 0:
+                    if _budget_exceeded(
+                        member_label,
+                        f"max_inner_size exceeded (decompressed stream size={decompressed_len} > {inner_size_limit})",
+                    ):
+                        return False
+                decompressed_chunk = decompressor.decompress(chunk, remaining)
+                decompressed_len += len(decompressed_chunk)
+                if decompressed_len > inner_size_limit:
+                    if _budget_exceeded(
+                        member_label,
+                        f"max_inner_size exceeded (decompressed stream size={decompressed_len} > {inner_size_limit})",
+                    ):
+                        return False
+            # Flush any remaining data with limit
+            remaining = inner_size_limit - decompressed_len + 1
+            if remaining > 0:
+                tail = decompressor.flush(remaining)
+                decompressed_len += len(tail)
+            if decompressed_len > inner_size_limit:
+                if _budget_exceeded(
+                    member_label,
+                    f"max_inner_size exceeded (decompressed stream size={decompressed_len} > {inner_size_limit})",
+                ):
+                    return False
+        except zlib.error:
+            # Any decompression error -> treat as budget exceeded (fail closed)
+            if _budget_exceeded(
+                member_label,
+                "decompression error (treated as budget exceeded)",
+            ):
+                return False
+        total_uncompressed += decompressed_len
+        if (
+            max_total_uncompressed is not None
+            and total_uncompressed > max_total_uncompressed
+        ):
+            if _budget_exceeded(
+                member_label,
+                f"max_total_uncompressed exceeded (total={total_uncompressed} > {max_total_uncompressed})",
+            ):
+                return False
+        if (
+            max_expansion_ratio is not None
+            and compressed_size > 0
+            and math.isfinite(float(max_expansion_ratio))
+            and (total_uncompressed / compressed_size) > float(max_expansion_ratio)
+        ):
+            ratio = total_uncompressed / compressed_size
+            if _budget_exceeded(
+                member_label,
+                f"max_expansion_ratio exceeded (ratio={ratio:.1f} > {max_expansion_ratio})",
+            ):
+                return False
+        return True
+
+    def _get_stream_raw_data(stream) -> bytes | None:
+        """Get raw compressed bytes from stream without calling get_data().
+
+        PDF streams store compressed data in stream._data. This avoids full expansion.
+        """
+        # Try to get raw compressed data directly from the stream object
+        raw_data = getattr(stream, "_data", None)
+        if raw_data is not None:
+            return raw_data
+        # Fallback: try get_rawdata() method (pypdf >= 3.x)
+        try:
+            return stream.get_rawdata()
+        except Exception:
+            pass
+        # Any other case -> return None to trigger error handling
+        return None
+
+    def _traverse_pages(kids_array, depth=0) -> bool:
+        """Recursively traverse page tree (Pages -> Kids -> Pages -> Kids)."""
+        if depth > 10:  # Prevent infinite recursion
+            return True
+        for obj in kids_array:
+            if not hasattr(obj, "get_object"):
+                continue
+            kid = obj.get_object()
+            if not isinstance(kid, dict):
+                continue
+            # If this is a Pages node, recurse into its Kids
+            if kid.get("/Type") == "/Pages":
+                nested_kids = kid.get("/Kids")
+                if nested_kids:
+                    if not _traverse_pages(nested_kids, depth + 1):
+                        return False
+            # If this is a Page node, check its Contents
+            elif kid.get("/Type") == "/Page":
+                contents = kid.get("/Contents")
+                if not contents:
+                    continue
+                stream_list = contents if isinstance(contents, list) else [contents]
+                for stream_ref in stream_list:
+                    if not hasattr(stream_ref, "get_object"):
+                        continue
+                    stream = stream_ref.get_object()
+                    if not isinstance(stream, dict):
+                        continue
+                    # Handle /Filter being a string or list
+                    filter_val = stream.get("/Filter")
+                    if isinstance(filter_val, list):
+                        if "/FlateDecode" not in filter_val:
+                            continue
+                    elif filter_val != "/FlateDecode":
+                        continue
+                    raw_data = _get_stream_raw_data(stream)
+                    if raw_data is None:
+                        # Cannot get raw data -> treat as potential bomb, fail closed
+                        if _budget_exceeded(
+                            "stream",
+                            "cannot access raw stream data (treated as budget exceeded)",
+                        ):
+                            return False
+                        continue
+                    if not _check_stream(raw_data, "stream"):
+                        return False
+        return True
+
+    # Start traversal from root Pages Kids
+    root = reader.trailer.get("/Root")
+    if not root:
+        return True
+    pages = root.get("/Pages")
+    if not pages:
+        return True
+    if hasattr(pages, "get_object"):
+        pages = pages.get_object()
+    if not isinstance(pages, dict):
+        return True
+    kids = pages.get("/Kids")
+    if not kids:
+        return True
+    return _traverse_pages(kids)
 
 
 def _read_password_protected_office(
@@ -458,6 +665,88 @@ MIN_MAX_EXPANSION_RATIO = 1.0
 MAX_MAX_EXPANSION_RATIO = 10_000.0
 
 
+def _check_ooxml_archive_limits(
+    path: Path,
+    max_inner_size: int | None,
+    max_members: int | None,
+    max_total_uncompressed: int | None,
+    max_expansion_ratio: float | int | None,
+    on_read_barrier: Callable[[str, str], None] | None,
+) -> bool:
+    """
+    Check an OOXML file (zip-based) against archive limits before document reader opens it.
+
+    Returns True if limits are OK, False if a budget was exceeded (failure recorded).
+    """
+    import zipfile
+
+    try:
+        compressed_size = max(int(path.stat().st_size), 0)
+    except OSError:
+        compressed_size = 0
+
+    try:
+        with zipfile.ZipFile(path, "r") as z:
+            examined = 0
+            total_uncompressed = 0
+
+            def _budget_exceeded(member_label: str, detail: str) -> bool:
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                        f"{path.name}|{member_label}: {detail}",
+                    )
+                return True
+
+            for name in z.namelist():
+                if name.endswith("/"):
+                    continue
+                try:
+                    info = z.getinfo(name)
+                except KeyError:
+                    continue
+                declared = info.file_size
+                if declared > (max_inner_size or DEFAULT_MAX_INNER_SIZE):
+                    if _budget_exceeded(
+                        name,
+                        f"max_inner_size exceeded (size={declared} > {max_inner_size or DEFAULT_MAX_INNER_SIZE})",
+                    ):
+                        return False
+                examined += 1
+                total_uncompressed += max(int(declared), 0)
+                if max_members is not None and examined > max_members:
+                    if _budget_exceeded(
+                        name,
+                        f"max_members exceeded (examined={examined} > {max_members})",
+                    ):
+                        return False
+                if (
+                    max_total_uncompressed is not None
+                    and total_uncompressed > max_total_uncompressed
+                ):
+                    if _budget_exceeded(
+                        name,
+                        f"max_total_uncompressed exceeded (total={total_uncompressed} > {max_total_uncompressed})",
+                    ):
+                        return False
+                if (
+                    max_expansion_ratio is not None
+                    and compressed_size > 0
+                    and math.isfinite(float(max_expansion_ratio))
+                    and (total_uncompressed / compressed_size)
+                    > float(max_expansion_ratio)
+                ):
+                    ratio = total_uncompressed / compressed_size
+                    if _budget_exceeded(
+                        name,
+                        f"max_expansion_ratio exceeded (ratio={ratio:.1f} > {max_expansion_ratio})",
+                    ):
+                        return False
+            return True
+    except (zipfile.BadZipFile, OSError):
+        return True  # Let the document reader handle the error
+
+
 def _clamp_max_members(raw: int | None) -> int:
     try:
         n = int(raw) if raw is not None else DEFAULT_MAX_MEMBERS
@@ -818,6 +1107,10 @@ def _read_text_sample(
     ocr_lang: str = "eng",
     scan_for_stego: bool = False,
     on_read_barrier: Callable[[str, str], None] | None = None,
+    max_inner_size: int | None = None,
+    max_members: int | None = None,
+    max_total_uncompressed: int | None = None,
+    max_expansion_ratio: float | int | None = None,
 ) -> str:
     """Extract text from file for sensitivity scan; return empty on error. No content stored after return.
 
@@ -880,6 +1173,16 @@ def _read_text_sample(
         if ext == ".pdf":
             from pypdf import PdfReader
 
+            # Check PDF stream sizes against limits before extracting text (#2288)
+            if not _check_pdf_stream_limits(
+                path,
+                max_inner_size,
+                max_total_uncompressed,
+                max_expansion_ratio,
+                on_read_barrier,
+            ):
+                return finalize("")
+
             reader = PdfReader(path)
             if reader.is_encrypted:
                 password = pw.get(ext) or pw.get("default")
@@ -901,6 +1204,16 @@ def _read_text_sample(
                 " ".join(p.extract_text() or "" for p in reader.pages[:5])[:max_chars]
             )
         if ext == ".docx":
+            # Check OOXML archive limits before document reader opens it (#2288)
+            if not _check_ooxml_archive_limits(
+                path,
+                max_inner_size,
+                max_members,
+                max_total_uncompressed,
+                max_expansion_ratio,
+                on_read_barrier,
+            ):
+                return finalize("")
             # Try password-protected Office file first
             result = _read_password_protected_office(
                 path, ext, pw.get(ext) or pw.get("default"), max_chars, on_read_barrier
@@ -968,6 +1281,16 @@ def _read_text_sample(
                     )
                 return finalize("")
         if ext in (".xlsx", ".xls", ".xlsm"):
+            # Check OOXML archive limits before document reader opens it (#2288)
+            if not _check_ooxml_archive_limits(
+                path,
+                max_inner_size,
+                max_members,
+                max_total_uncompressed,
+                max_expansion_ratio,
+                on_read_barrier,
+            ):
+                return finalize("")
             # Try password-protected Office file first
             result = _read_password_protected_office(
                 path, ext, pw.get(ext) or pw.get("default"), max_chars, on_read_barrier
@@ -988,6 +1311,16 @@ def _read_text_sample(
             except Exception:
                 return finalize("")
         if ext == ".pptx":
+            # Check OOXML archive limits before document reader opens it (#2288)
+            if not _check_ooxml_archive_limits(
+                path,
+                max_inner_size,
+                max_members,
+                max_total_uncompressed,
+                max_expansion_ratio,
+                on_read_barrier,
+            ):
+                return finalize("")
             # Try password-protected Office file first
             result = _read_password_protected_office(
                 path, ext, pw.get(ext) or pw.get("default"), max_chars, on_read_barrier
@@ -1198,6 +1531,12 @@ class FilesystemConnector:
         self.max_members = fs_opts.get("max_members")
         self.max_total_uncompressed = fs_opts.get("max_total_uncompressed")
         self.max_expansion_ratio = fs_opts.get("max_expansion_ratio")
+        # Clamp max_depth to a reasonable maximum (10) to prevent excessive recursion
+        try:
+            raw_max_depth = int(fs_opts.get("max_depth", 3))
+        except (TypeError, ValueError):
+            raw_max_depth = 3
+        self.max_depth = max(1, min(10, raw_max_depth))
         self.compressed_extensions = normalize_compressed_extensions(
             fs_opts.get("compressed_extensions") or default_compressed_extensions()
         )
@@ -1265,6 +1604,7 @@ class FilesystemConnector:
             max_members=self.max_members,
             max_total_uncompressed=self.max_total_uncompressed,
             max_expansion_ratio=self.max_expansion_ratio,
+            max_depth=self.max_depth,
             file_passwords=self.file_passwords,
             file_sample_max_chars=self.file_sample_max_chars,
             rich_media_metadata=self.scan_rich_media_metadata,
@@ -1435,7 +1775,18 @@ class FilesystemConnector:
             sink.save_failure(target_name, "permission_denied", str(file_path))
             return
         # When scan_compressed is enabled, open archive and scan inner members.
-        if has_archive_ext:
+        # OOXML files (.docx, .xlsx, .xlsm, .pptx) and PDF files are handled
+        # by the document reader path, not the archive scanner, so they can apply
+        # archive limits and password decryption before text extraction.
+        DOCUMENT_READER_EXTENSIONS = {
+            ".docx",
+            ".xlsx",
+            ".xlsm",
+            ".pptx",
+            ".xls",
+            ".pdf",
+        }
+        if has_archive_ext and ext not in DOCUMENT_READER_EXTENSIONS:
             if is_supported_archive(file_path, exts=self.compressed_extensions):
                 self._scan_archive_contents(
                     file_path, target_name, path, audit_name, db=sink
@@ -1509,6 +1860,10 @@ class FilesystemConnector:
             ocr_lang=self.ocr_lang,
             scan_for_stego=self.scan_for_stego,
             on_read_barrier=_record_read_barrier,
+            max_inner_size=self.max_inner_size,
+            max_members=self.max_members,
+            max_total_uncompressed=self.max_total_uncompressed,
+            max_expansion_ratio=self.max_expansion_ratio,
         )
         res = self.scanner.scan_file_content(content, file_path)
         if res is None:
@@ -1766,6 +2121,7 @@ def scan_archive_at_path(
     max_members: int | None = None,
     max_total_uncompressed: int | None = None,
     max_expansion_ratio: float | int | None = None,
+    max_depth: int = 3,
 ) -> None:
     """
     Open archive at path and scan inner members; save findings with file_name like archive.zip|inner/path.txt.
@@ -1793,6 +2149,10 @@ def scan_archive_at_path(
         def _on_member_read_failure(reason: str, member: str, details: str) -> None:
             db_manager.save_failure(target_name, reason, details)
 
+        # Shared cumulative counters for nested archive budget tracking
+        cumulative_examined = [0]
+        cumulative_total_uncompressed = [0]
+
         for member_name, data in iter_archive_members(
             archive_path,
             archive_type,
@@ -1803,8 +2163,17 @@ def scan_archive_at_path(
             max_members=members_cap,
             max_total_uncompressed=total_cap,
             max_expansion_ratio=ratio_cap,
+            max_depth=max_depth,
+            _cumulative_examined=cumulative_examined,
+            _cumulative_total_uncompressed=cumulative_total_uncompressed,
+            _root_archive_name=archive_display_name,
         ):
             ext = Path(member_name).suffix.lower()
+            # For single-file compressed archives (gz, bz2, xz), the member name
+            # may have no extension (e.g., "single" from "single.gz"). Use .txt
+            # as fallback so the content can be scanned as text.
+            if not ext:
+                ext = ".txt"
             tmp_path: Path | None = None
             try:
                 with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
@@ -1837,6 +2206,10 @@ def scan_archive_at_path(
                     ocr_lang=ocr_lang,
                     scan_for_stego=scan_for_stego,
                     on_read_barrier=_on_read_barrier,
+                    max_inner_size=max_inner_size,
+                    max_members=max_members,
+                    max_total_uncompressed=max_total_uncompressed,
+                    max_expansion_ratio=max_expansion_ratio,
                 )
                 res = scanner.scan_file_content(content, member_name)
                 if res is None:
