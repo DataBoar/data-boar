@@ -501,16 +501,25 @@ def _check_ooxml_archive_limits(
     is_document: bool = False,
 ) -> bool:
     """
-    Check an OOXML file (zip-based) against archive limits before document reader opens it.
+    Check an OOXML/ODF file (zip-based) against archive limits before document reader opens it.
 
     Returns True if limits are OK, False if a budget was exceeded (failure recorded).
     """
     import zipfile
 
-    # For documents (docx, xlsx, pptx), use larger default per-part limit (200 MiB)
+    # For documents (docx, xlsx, pptx, odt, ods, odp), use larger default per-part limit (200 MiB)
     inner_size_limit = max_inner_size or (
         DEFAULT_MAX_DOC_INNER_SIZE if is_document else DEFAULT_MAX_INNER_SIZE
     )
+
+    # For documents, apply defaults when caller omits aggregate budgets
+    if is_document:
+        if max_members is None:
+            max_members = DEFAULT_MAX_MEMBERS
+        if max_total_uncompressed is None:
+            max_total_uncompressed = DEFAULT_MAX_DOC_INNER_SIZE  # 200 MiB total
+        if max_expansion_ratio is None:
+            max_expansion_ratio = DEFAULT_MAX_EXPANSION_RATIO
 
     try:
         compressed_size = max(int(path.stat().st_size), 0)
@@ -1007,7 +1016,6 @@ def _read_text_sample(
             from pypdf import Configuration, apply_configuration
             from pypdf.errors import LimitReachedError
             from pypdf.generic import NameObject, StreamObject
-            import zlib
 
             inner_size_limit = max_inner_size or DEFAULT_MAX_INNER_SIZE
 
@@ -1077,30 +1085,17 @@ def _read_text_sample(
                                     pass
                             # Also check decoded stream size if we can access it
                             # Try to decode the stream data
-                            if hasattr(xobj, "_data") and xobj._data:
-                                filters = xobj.get("/Filter")
-                                if filters:
-                                    # Attempt to decode to check actual size
-                                    try:
-                                        data = xobj._data
-                                        if isinstance(filters, list):
-                                            for f in filters:
-                                                fname = str(f)
-                                                if fname == "/FlateDecode":
-                                                    data = zlib.decompress(data)
-                                                # Other filters not handled
-                                        elif str(filters) == "/FlateDecode":
-                                            data = zlib.decompress(data)
-                                        if len(data) > inner_size_limit:
-                                            if on_read_barrier is not None:
-                                                on_read_barrier(
-                                                    SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                                                    f"{path.name}|form_xobject:{xobj_name}: decoded size {len(data)} exceeds max_inner_size {inner_size_limit}",
-                                                )
-                                            return finalize("")
-                                    except Exception:
-                                        # If we can't decode, skip the check
-                                        pass
+                            # Use pypdf's own decoding under configured limits (get_data() respects Configuration limits)
+                            # If decoding fails or exceeds limit, LimitReachedError is raised and caught below
+                            try:
+                                _ = xobj.get_data()
+                            except Exception as e:
+                                if on_read_barrier is not None:
+                                    on_read_barrier(
+                                        SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                        f"{path.name}|form_xobject:{xobj_name}: {type(e).__name__}: {e}",
+                                    )
+                                return finalize("")
 
                     return finalize(
                         " ".join(p.extract_text() or "" for p in reader.pages[:5])[
@@ -1161,6 +1156,19 @@ def _read_text_sample(
                 return finalize("")
             return finalize(raw)
         if ext in (".odt", ".ods", ".odp"):
+            # Check ODF archive limits before document reader opens it (#2288)
+            # ODF files are ZIP-based; apply same limits as OOXML documents
+            if not _check_ooxml_archive_limits(
+                path,
+                max_inner_size,
+                max_members,
+                max_total_uncompressed,
+                max_expansion_ratio,
+                on_read_barrier,
+                is_document=True,
+            ):
+                return finalize("")
+
             # First, try ODF 1.4 encrypted-package decryption (#2513).
             # If the file is an ODF 1.4 encrypted-package, this will decrypt
             # and extract text in memory. It returns None if not an ODF 1.4
