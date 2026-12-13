@@ -1311,6 +1311,22 @@ Use `driver: s3_compatible` and `endpoint_url` (often `addressing_style: path`).
 
 **Not tested against real MinIO or other vendor appliances** unless you run your own proof. Local operator evidence used **SeaweedFS 4.54** (S3-compatible API), not MinIO.
 
+**Internal endpoint over plain HTTP** (`s3_compatible` only): `allow_private_networks: true` lets the target reach a private address; `allow_insecure_http: true` additionally accepts an `http://` `endpoint_url`. Credentials and object data then travel unencrypted, the scan warns, and the inventory records `transport_security: none`.
+
+```yaml
+- name: "internal-s3-http"
+  type: object_storage
+  driver: s3_compatible
+  bucket: audit-bucket
+  region: us-east-1
+  endpoint_url: http://s3.internal.example:9000
+  allow_insecure_http: true
+  allow_private_networks: true
+  auth: {access_key_id_from_env: DATA_BOAR_S3_ACCESS_KEY_ID, secret_access_key_from_env: DATA_BOAR_S3_SECRET_ACCESS_KEY}
+```
+
+**Still refused:** `http://` without both flags; over HTTP, any host resolving to a non-private (including public) address; link-local and cloud metadata addresses, even with both flags; redirects (never followed); and `allow_insecure_http` on `driver: s3`.
+
 ### Example — Cloudflare R2 (not tested against the real R2 service)
 
 ```yaml
@@ -1535,7 +1551,7 @@ Supported formats:
 Failure states recorded in `scan_failures` (filesystem and NFS targets only):
 - **`encrypted_no_password`** — file is encrypted but no password was provided in `file_passwords`
 - **`wrong_password`** — the supplied password is incorrect for the encrypted file
-- **`decrypt_error`** — other decryption failures (e.g. file corruption, unsupported encryption variant)
+- **`decrypt_error`** — other decryption failures (e.g. file corruption, truncated or unreadable package or manifest, unsupported encryption variant)
 
 Use environment variables or a secrets manager for production so passwords are not stored in the config file.
 
@@ -1543,7 +1559,7 @@ Use environment variables or a secrets manager for production so passwords are n
 
 **Extension `.doc` (optional `legacy-doc` extra):** Body sampling uses **`mammoth`** when you install **`pip install -e ".[legacy-doc]"`** (or `uv sync --extra legacy-doc`). Mammoth targets **ZIP-based OOXML** (same family as `.docx`); classic **Word 97-2003 binary** `.doc` often still yields an **empty** content sample — only path/filename analysis applies. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) (*Legacy `.doc` files*).
 
-**Encrypted OpenDocument files (`.odt`, `.ods`, `.odp`):** the scanner does not decrypt them, with or without a configured password. Filesystem and NFS targets record `encrypted_no_password` in `scan_failures`.
+**Encrypted OpenDocument files (`.odt`, `.ods`, `.odp`):** password-protected ODF files are **not decrypted**. Any encrypted ODF file records **`decrypt_error`** (unsupported encryption) in `scan_failures` — never a clean result. This applies to all ODF encryption variants (ODF 1.2 per-entry AES-256-CBC / Blowfish CFB, and ODF 1.4 `encrypted-package` AES-256-GCM + Argon2id). To scan them, remove the password before scanning. Filesystem and NFS targets record these failures.
 
 **Jurisdiction hints (`report.jurisdiction_hints`, `--jurisdiction-hint`):** Optional **DPO / counsel**-oriented notes on the **Report info** sheet when **finding metadata** (column/table/file/path names, norm tags — not raw cell dumps) suggests possible relevance to **US-CA (CCPA/CPRA)**, **Colorado**-style privacy expectations, or **Japan (APPI)**. This is **heuristic only** (high false-positive/negative rate) and **not** a legal conclusion; prefer **counsel review** before relying on scope. Enable with **`report.jurisdiction_hints.enabled: true`**, CLI **`--jurisdiction-hint`**, dashboard checkbox, or **`POST /scan`** with **`"jurisdiction_hint": true`**. Sub-keys: **`us_ca`**, **`us_co`**, **`jp`** (booleans), and optional **`min_score_us_ca`**, **`min_score_us_co`**, **`min_score_jp`** (integers, defaults in code). Does **not** change sensitivity levels or findings.
 

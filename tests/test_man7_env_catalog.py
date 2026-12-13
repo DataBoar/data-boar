@@ -39,6 +39,7 @@ SKIP_DIRS = {
     "node_modules",
     "__pycache__",
     ".git",
+    ".claude",
     "build",
     "dist",
     "target",
@@ -282,3 +283,42 @@ def test_internal_variables_are_marked_do_not_set(man7_text: str) -> None:
         "DATA_BOAR_TLS_POSTURE",
     ):
         assert name in section, f"{name} must sit in the do-not-set section"
+
+
+def test_claude_dir_is_skipped(tmp_path: Path) -> None:
+    """Files under .claude/ must be skipped (they contain snapshots from other SHAs)."""
+    import ast
+
+    # Create a file under .claude/ with an env var read
+    claude_dir = tmp_path / ".claude"
+    claude_dir.mkdir(parents=True, exist_ok=True)
+    test_file = claude_dir / "test_snapshot" / "config" / "loader.py"
+    test_file.parent.mkdir(parents=True, exist_ok=True)
+    test_file.write_text(
+        'import os\nos.environ.get("RATE_LIMIT_SCAN_TEXT_PER_MINUTE")\n'
+    )
+
+    # Verify the file contains an env var read by the scanner
+    src = test_file.read_text()
+    tree = ast.parse(src)
+
+    found_environ_get = False
+    for n in ast.walk(tree):
+        # os.environ.get(...) matches this structure
+        if isinstance(n, ast.Call):
+            if isinstance(n.func, ast.Attribute):
+                if n.func.attr == "get":
+                    # Check if it's os.environ.get
+                    value = n.func.value
+                    if isinstance(value, ast.Attribute) and value.attr == "environ":
+                        if isinstance(value.value, ast.Name) and value.value.id == "os":
+                            found_environ_get = True
+                            break
+
+    assert found_environ_get, "test file should contain os.environ.get call"
+
+    # Run the scanner and verify it doesn't find this variable
+    used, _ = scan_env_inventory(tmp_path)
+    assert "RATE_LIMIT_SCAN_TEXT_PER_MINUTE" not in used, (
+        ".claude directory should be skipped by scan_env_inventory"
+    )

@@ -142,6 +142,21 @@ Parceiro enterprise (WeAI, plataforma tipo Cortex: Postgres + pgvector, S3 compa
 | T19.9 | O2489: opt-in `allow_insecure_http` + `allow_private_networks` para endpoint S3-compatible privado em HTTP (lab) | #2489 | não | backend |
 | T19.10 | pre-LLM text/stream scan via stdin e API (`--scan-stdin`, `POST /scan-text`), so classes de achado, sem valores | #2490 | sim | backend |
 
+Itens abertos depois desta tabela (acrescentados em 12/dez/2026):
+
+| ID | Tarefa | Issue | Demo | Área |
+| --- | --- | --- | --- | --- |
+| T19.11 | `/scan-text`: limitador de requisições próprio e limite de corpo coerente (fechada) | #2498 | não | backend |
+| T19.12 | Office/vetor: tipagem (pyright zero) e testes de fingerprint e decifração | #2499 | não | backend |
+| T19.13 | Teste do man7 não varre `.claude/` | #2504 | não | qa |
+| T19.14 | `test_d2259_8` determinístico com requisição de fora | #2507 | não | qa |
+| T19.15 | `/scan-text`: follow-ups da revisão do PR #2503 | #2509 | não | backend |
+| T19.16 | ODF 1.4 cifrado (AES-GCM + Argon2id) | #2513 | não | backend |
+| T19.17 | Testes do `SET LOCAL statement_timeout` | #2517 | não | backend |
+| 5.20 | `test_D2306_0a` determinístico com requisição de fora | #2479 | não | qa |
+| T20.1 | NIST AI RMF 1.0 por subcategoria no primer | #2497 | não | gestão |
+| T21.1 | Auditoria de utilidade dos testes e gates (parada até ordem) | #2500 | não | qa |
+
 Ordem: T19.5 → desenhos (S1, V1, V2) → testes do QA → T19.1 → T19.2 → T19.3 → T19.4; depois T19.6, T19.7, T19.8; T19.9 com a mesma PR épica. Perguntas ao cliente: P18 e P19 (seção 8).
 
 | ID | Tarefa | Issue / fase | Demo | Área |

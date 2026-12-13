@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import socket
 import threading
 import traceback
 from collections.abc import Iterator
@@ -105,7 +106,8 @@ KEYS_40 = [f"corpus/k{i}{s}x.txt" for i, s in enumerate(_SPECIALS)]
 class _Recorder(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         server: Any = self.server
-        server.seen.append((self.path, {k.lower(): v for k, v in self.headers.items()}))
+        headers = {k.lower(): v for k, v in self.headers.items()}
+        server.seen.append((self.path, headers, self.client_address[1]))
         body = b"ok"
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
@@ -136,13 +138,26 @@ def _send_raw(server: Any, target: str) -> tuple[str, dict[str, str]]:
     client = build_pinned_httpx_client(
         host_to_ips={"fake.test": ["127.0.0.1"]}, follow_redirects=False
     )
-    try:
-        resp = client.get(f"http://fake.test:{port}{target}")
-        assert resp.status_code == 200
-    finally:
-        client.close()
-    assert server.seen, "server saw no request"
-    return server.seen.pop()
+    # A local daemon may send `GET /` to any new loopback port (#2479): keep only the
+    # requests that arrived from the source ports this client opened.
+    mine: set[int] = set()
+    real_connect = socket.socket.connect
+
+    def _connect(sock: socket.socket, address: Any) -> None:
+        real_connect(sock, address)
+        mine.add(sock.getsockname()[1])
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(socket.socket, "connect", _connect)
+        try:
+            resp = client.get(f"http://fake.test:{port}{target}")
+            assert resp.status_code == 200
+        finally:
+            client.close()
+    seen = [e for e in server.seen if e[2] in mine]
+    server.seen.clear()
+    assert len(seen) == 1, f"expected one request from the client, got {seen}"
+    return seen[0][0], seen[0][1]
 
 
 # ----------------------------------------------------------------------------

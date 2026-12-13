@@ -183,18 +183,11 @@ def _is_odf_encrypted(path: Path) -> bool:
             # Namespace for OpenDocument manifest
             ns = {"manifest": "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"}
             # Look for encryption-data elements
+            # Any encrypted entry counts: LibreOffice encrypts content.xml,
+            # styles.xml, ... (media-type text/xml), never the "/" root entry.
             for file_entry in root.findall(".//manifest:file-entry", ns):
-                if file_entry.get(
-                    "{urn:oasis:names:tc:opendocument:xmlns:manifest:1.0}media-type"
-                ) in (
-                    "application/vnd.oasis.opendocument.text",
-                    "application/vnd.oasis.opendocument.spreadsheet",
-                    "application/vnd.oasis.opendocument.presentation",
-                ):
-                    # Check if this entry has encryption-data child
-                    enc_data = file_entry.find("manifest:encryption-data", ns)
-                    if enc_data is not None:
-                        return True
+                if file_entry.find("manifest:encryption-data", ns) is not None:
+                    return True
             return False
     except (DefusedXmlException, ParseError, zipfile.BadZipFile, OSError):
         # If we can't read the manifest, assume not encrypted
@@ -687,26 +680,17 @@ def _read_text_sample(
             except Exception:
                 return finalize("")
             return finalize(raw)
-        if ext == ".odt":
-            try:
-                from odf.opendocument import load
-                from odf import text as odf_text, teletype
-
-                doc = load(path)
-                parts = [
-                    teletype.extractText(el) for el in doc.getElementsByType(odf_text.P)
-                ]
-                return finalize(" ".join(parts)[:max_chars])
-            except Exception:
-                # Only report as encrypted if the file is actually encrypted
-                if _is_odf_encrypted(path):
-                    if on_read_barrier is not None:
-                        on_read_barrier(
-                            "encrypted_no_password",
-                            f"{path}: ODF password-protected (no password provided)",
-                        )
+        if ext in (".odt", ".ods", ".odp"):
+            # Encrypted ODF is not supported for decryption (#2459).
+            # If the file is encrypted, record a scan failure and return empty.
+            if _is_odf_encrypted(path):
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        "decrypt_error",
+                        f"{path}: ODF password-protected: unsupported encryption layout (content.xml not encrypted per entry, e.g. ODF 1.4 encrypted-package)",
+                    )
                 return finalize("")
-        if ext == ".ods":
+            # Not encrypted: use the plain ODF reader.
             try:
                 from odf.opendocument import load
                 from odf import text as odf_text, teletype
@@ -716,33 +700,13 @@ def _read_text_sample(
                     teletype.extractText(el) for el in doc.getElementsByType(odf_text.P)
                 ]
                 return finalize(" ".join(parts)[:max_chars])
-            except Exception:
-                # Only report as encrypted if the file is actually encrypted
-                if _is_odf_encrypted(path):
-                    if on_read_barrier is not None:
-                        on_read_barrier(
-                            "encrypted_no_password",
-                            f"{path}: ODF password-protected (no password provided)",
-                        )
-                return finalize("")
-        if ext == ".odp":
-            try:
-                from odf.opendocument import load
-                from odf import text as odf_text, teletype
-
-                doc = load(path)
-                parts = [
-                    teletype.extractText(el) for el in doc.getElementsByType(odf_text.P)
-                ]
-                return finalize(" ".join(parts)[:max_chars])
-            except Exception:
-                # Only report as encrypted if the file is actually encrypted
-                if _is_odf_encrypted(path):
-                    if on_read_barrier is not None:
-                        on_read_barrier(
-                            "encrypted_no_password",
-                            f"{path}: ODF password-protected (no password provided)",
-                        )
+            except Exception as exc:
+                # Unreadable ODF: never a clean sample.
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        "decrypt_error",
+                        f"{path}: unreadable ODF content ({type(exc).__name__})",
+                    )
                 return finalize("")
         if ext in (".xlsx", ".xls", ".xlsm"):
             # Try password-protected Office file first
