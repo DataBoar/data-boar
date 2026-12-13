@@ -1016,7 +1016,12 @@ def _read_text_sample(
             from pypdf import PdfReader
             from pypdf import Configuration, apply_configuration
             from pypdf.errors import LimitReachedError
-            from pypdf.generic import NameObject, StreamObject
+            from pypdf.generic import (
+                NameObject,
+                StreamObject,
+                IndirectObject,
+                DictionaryObject,
+            )
 
             inner_size_limit = max_inner_size or DEFAULT_MAX_INNER_SIZE
 
@@ -1057,14 +1062,24 @@ def _read_text_sample(
 
                     # Check Form XObject streams for size limit before extracting text
                     # Iterate through page resources and check /XObject entries of subtype /Form
-                    for page in reader.pages[:5]:
-                        resources = page.get("/Resources")
-                        if not resources:
-                            continue
-                        xobjects = resources.get("/XObject")
+                    # Resolve indirect objects and recursively check nested form resources.
+
+                    def _check_form_xobjects(
+                        resources_dict: DictionaryObject, path_prefix: str
+                    ) -> bool:
+                        """Recursively check Form XObjects in resources.
+                        Returns True if a limit was exceeded and scan should stop.
+                        """
+                        xobjects = resources_dict.get("/XObject")
                         if not xobjects:
-                            continue
+                            return False
                         for xobj_name, xobj in xobjects.items():
+                            # Resolve indirect object (pypdf 7.1.0 returns IndirectObject)
+                            if isinstance(xobj, IndirectObject):
+                                try:
+                                    xobj = xobj.get_object()
+                                except Exception:
+                                    continue
                             if not isinstance(xobj, StreamObject):
                                 continue
                             subtype = xobj.get("/Subtype")
@@ -1079,24 +1094,45 @@ def _read_text_sample(
                                         if on_read_barrier is not None:
                                             on_read_barrier(
                                                 SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                                                f"{path.name}|form_xobject:{xobj_name}: declared length {declared_len} exceeds max_inner_size {inner_size_limit}",
+                                                f"{path.name}|form_xobject:{path_prefix}{xobj_name}: declared length {declared_len} exceeds max_inner_size {inner_size_limit}",
                                             )
-                                        return finalize("")
+                                        return True
                                 except (ValueError, TypeError):
                                     pass
                             # Also check decoded stream size if we can access it
-                            # Try to decode the stream data
                             # Use pypdf's own decoding under configured limits (get_data() respects Configuration limits)
-                            # If decoding fails or exceeds limit, LimitReachedError is raised and caught below
+                            # If decoding fails or exceeds limit, LimitReachedError is raised
                             try:
                                 _ = xobj.get_data()
-                            except Exception as e:
+                            except LimitReachedError:
                                 if on_read_barrier is not None:
                                     on_read_barrier(
                                         SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                                        f"{path.name}|form_xobject:{xobj_name}: {type(e).__name__}: {e}",
+                                        f"{path.name}|form_xobject:{path_prefix}{xobj_name}: decoded stream exceeds limit",
                                     )
-                                return finalize("")
+                                return True
+                            # Recursively check nested Resources in this form
+                            form_resources = xobj.get("/Resources")
+                            if isinstance(form_resources, DictionaryObject):
+                                if _check_form_xobjects(
+                                    form_resources, f"{path_prefix}{xobj_name}/"
+                                ):
+                                    return True
+                        return False
+
+                    for page in reader.pages[:5]:
+                        resources = page.get("/Resources")
+                        if not resources:
+                            continue
+                        if isinstance(resources, IndirectObject):
+                            try:
+                                resources = resources.get_object()
+                            except Exception:
+                                continue
+                        if not isinstance(resources, DictionaryObject):
+                            continue
+                        if _check_form_xobjects(resources, ""):
+                            return finalize("")
 
                     return finalize(
                         " ".join(p.extract_text() or "" for p in reader.pages[:5])[

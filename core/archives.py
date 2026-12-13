@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import math
 import zipfile
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Iterable, Iterator
@@ -541,9 +542,6 @@ def iter_archive_members(
                         return
                     if info.file_size > max_inner_size:
                         continue
-                    ext = Path(name).suffix.lower()
-                    if ext not in allowed:
-                        continue
                     try:
                         data = z.read(name)
                     except (RuntimeError, zipfile.BadZipFile) as e:
@@ -563,6 +561,7 @@ def iter_archive_members(
                     # Recursively scan nested archives, but skip document formats
                     # that have dedicated readers (OOXML, ODF, PDF). These should
                     # be yielded as opaque files for the document reader to process.
+                    # Also detect nested archives by magic bytes before filtering by extension.
                     if current_depth < max_depth:
                         nested_ext = Path(name).suffix.lower()
                         if nested_ext in _DOCUMENT_READER_EXTENSIONS:
@@ -607,8 +606,14 @@ def iter_archive_members(
                                     tmp_path.unlink(missing_ok=True)
                                 continue
                     else:
-                        # At max_depth: if this member is a nested archive, record a failure and yield as opaque
+                        # At max_depth: if this member is a document format, yield it
+                        # with actual data for the document reader. Only yield empty
+                        # for nested archives to prevent re-scanning.
+                        nested_ext = Path(name).suffix.lower()
                         nested_type = detect_archive_type_from_data(data)
+                        if nested_ext in _DOCUMENT_READER_EXTENSIONS:
+                            yield (name, data)
+                            continue
                         if nested_type:
                             if on_member_read_failure is not None:
                                 on_member_read_failure(
@@ -619,6 +624,10 @@ def iter_archive_members(
                             # Yield as opaque file (empty data) to prevent re-scanning
                             yield (name, b"")
                             continue
+                    # Filter by allowed extensions for regular content files
+                    ext = Path(name).suffix.lower()
+                    if ext not in allowed:
+                        continue
                     yield (name, data)
         except (zipfile.BadZipFile, OSError):
             return
@@ -641,14 +650,12 @@ def iter_archive_members(
                         return
                     if declared > max_inner_size:
                         continue
-                    ext = Path(member.name).suffix.lower()
-                    if ext not in allowed:
-                        continue
                     f = tar.extractfile(member)
                     data = f.read() if f else b""
                     # Recursively scan nested archives, but skip document formats
                     # that have dedicated readers (OOXML, ODF, PDF). These should
                     # be yielded as opaque files for the document reader to process.
+                    # Also detect nested archives by magic bytes (or extension for tar) before filtering by extension.
                     if current_depth < max_depth:
                         nested_ext = Path(member.name).suffix.lower()
                         if nested_ext in _DOCUMENT_READER_EXTENSIONS:
@@ -657,6 +664,24 @@ def iter_archive_members(
                             continue
                         else:
                             nested_type = detect_archive_type_from_data(data)
+                            # tar has no magic bytes; also check by extension
+                            if not nested_type and nested_ext in {
+                                ".tar",
+                                ".tgz",
+                                ".tar.gz",
+                                ".tbz2",
+                                ".tar.bz2",
+                                ".txz",
+                                ".tar.xz",
+                            }:
+                                nested_type = "tar"
+                                # Determine compression from extension
+                                if nested_ext in {".tgz", ".tar.gz"}:
+                                    nested_type = "tar.gz"
+                                elif nested_ext in {".tbz2", ".tar.bz2"}:
+                                    nested_type = "tar.bz2"
+                                elif nested_ext in {".txz", ".tar.xz"}:
+                                    nested_type = "tar.xz"
                             if nested_type:
                                 import tempfile
 
@@ -684,6 +709,7 @@ def iter_archive_members(
                                         _cumulative_examined=_cumulative_examined,
                                         _cumulative_total_uncompressed=_cumulative_total_uncompressed,
                                         _root_archive_name=_root_archive_name,
+                                        _root_compressed_size=_root_compressed_size,
                                     ):
                                         yield (
                                             f"{member.name}|{nested_name}",
@@ -693,14 +719,45 @@ def iter_archive_members(
                                     tmp_path.unlink(missing_ok=True)
                                 continue
                     else:
-                        # At max_depth: if this member is a nested archive, record a failure
+                        # At max_depth: if this member is a document format, yield it
+                        # with actual data for the document reader. Only yield empty
+                        # for nested archives to prevent re-scanning.
+                        nested_ext = Path(member.name).suffix.lower()
                         nested_type = detect_archive_type_from_data(data)
-                        if nested_type and on_member_read_failure is not None:
-                            on_member_read_failure(
-                                SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                                member.name,
-                                f"{_root_archive_name}|{member.name}: max_depth exceeded (depth={current_depth + 1} > {max_depth})",
-                            )
+                        # tar has no magic bytes; also check by extension
+                        if not nested_type and nested_ext in {
+                            ".tar",
+                            ".tgz",
+                            ".tar.gz",
+                            ".tbz2",
+                            ".tar.bz2",
+                            ".txz",
+                            ".tar.xz",
+                        }:
+                            nested_type = "tar"
+                            if nested_ext in {".tgz", ".tar.gz"}:
+                                nested_type = "tar.gz"
+                            elif nested_ext in {".tbz2", ".tar.bz2"}:
+                                nested_type = "tar.bz2"
+                            elif nested_ext in {".txz", ".tar.xz"}:
+                                nested_type = "tar.xz"
+                        if nested_ext in _DOCUMENT_READER_EXTENSIONS:
+                            yield (member.name, data)
+                            continue
+                        if nested_type:
+                            if on_member_read_failure is not None:
+                                on_member_read_failure(
+                                    SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                    member.name,
+                                    f"{_root_archive_name}|{member.name}: max_depth exceeded (depth={current_depth + 1} > {max_depth})",
+                                )
+                            # Yield as opaque file (empty data) to prevent re-scanning
+                            yield (member.name, b"")
+                            continue
+                    # Filter by allowed extensions for regular content files
+                    ext = Path(member.name).suffix.lower()
+                    if ext not in allowed:
+                        continue
                     yield (member.name, data)
         except (tarfile.ReadError, OSError):
             return
@@ -723,6 +780,8 @@ def iter_archive_members(
                 # py7zr >= 0.22: use list(); older docs used files_list (removed in 1.x).
                 # Collect desired members first, then ONE extract() — solid archives
                 # re-decompress per extract call (#1250 / #1248).
+                # Don't filter by extension here; we'll filter after extraction
+                # to allow nested archive detection by magic bytes.
                 desired: list[str] = []
                 for member in archive.list():
                     if member.is_directory:
@@ -733,9 +792,6 @@ def iter_archive_members(
                         # (ZIP/TAR parity — do not discard the pre-budget queue).
                         break
                     if size > max_inner_size:
-                        continue
-                    ext = Path(member.filename).suffix.lower()
-                    if ext not in allowed:
                         continue
                     desired.append(member.filename)
 
@@ -788,6 +844,7 @@ def iter_archive_members(
                     # Recursively scan nested archives, but skip document formats
                     # that have dedicated readers (OOXML, ODF, PDF). These should
                     # be yielded as opaque files for the document reader to process.
+                    # Also detect nested archives by magic bytes before filtering by extension.
                     if current_depth < max_depth:
                         nested_ext = Path(name).suffix.lower()
                         if nested_ext in _DOCUMENT_READER_EXTENSIONS:
@@ -830,8 +887,14 @@ def iter_archive_members(
                                     tmp_path.unlink(missing_ok=True)
                                 continue
                     else:
-                        # At max_depth: if this member is a nested archive, record a failure and yield as opaque
+                        # At max_depth: if this member is a document format, yield it
+                        # with actual data for the document reader. Only yield empty
+                        # for nested archives to prevent re-scanning.
+                        nested_ext = Path(name).suffix.lower()
                         nested_type = detect_archive_type_from_data(data)
+                        if nested_ext in _DOCUMENT_READER_EXTENSIONS:
+                            yield (name, data)
+                            continue
                         if nested_type:
                             if on_member_read_failure is not None:
                                 on_member_read_failure(
@@ -842,6 +905,10 @@ def iter_archive_members(
                             # Yield as opaque file (empty data) to prevent re-scanning
                             yield (name, b"")
                             continue
+                    # Filter by allowed extensions for regular content files
+                    ext = Path(name).suffix.lower()
+                    if ext not in allowed:
+                        continue
                     yield (name, data)
         except PasswordRequired as e:
             if on_member_read_failure is not None:
@@ -887,7 +954,7 @@ def iter_archive_members(
             else:  # xz
                 with lzma.open(path, "rb") as f:
                     data = f.read(max_inner_size + 1)
-        except (OSError, gzip.BadGzipFile, lzma.LZMAError, EOFError) as e:
+        except (OSError, gzip.BadGzipFile, lzma.LZMAError, EOFError, zlib.error) as e:
             if on_member_read_failure is not None:
                 on_member_read_failure(
                     SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
