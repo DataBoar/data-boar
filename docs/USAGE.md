@@ -1559,8 +1559,6 @@ Use environment variables or a secrets manager for production so passwords are n
 
 **Extension `.xls` (legacy binary, not OOXML):** The `.xls` extension is **not** Office Open XML — it is the classic Word 97-2003 / Excel 97-2003 binary format (OLE2). The archive pre-check attempts to open it as a ZIP (OOXML) and, on `BadZipFile`, skips the limit check and lets the document reader attempt sampling. Binary `.xls` files typically yield empty content; only path/filename analysis applies. For encrypted `.xls` files, password handling is not supported.
 
-**Extension `.doc` (optional `legacy-doc` extra):** Body sampling uses **`mammoth`** when you install **`pip install -e ".[legacy-doc]"`** (or `uv sync --extra legacy-doc`). Mammoth targets **ZIP-based OOXML** (same family as `.docx`); classic **Word 97-2003 binary** `.doc` often still yields an **empty** content sample — only path/filename analysis applies. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) (*Legacy `.doc` files*).
-
 **Password-protected archives:** `file_passwords` also applies to ZIP and 7z archives when `scan_compressed` is enabled. ZIP support is limited to **ZipCrypto** (Python `zipfile`); **AES-encrypted ZIP** files are not supported. 7z archives need the optional extra `pip install -e ".[compressed]"`.
 
 **Extension `.doc` (optional `legacy-doc` extra):** Body sampling uses **`mammoth`** when you install **`pip install -e ".[legacy-doc]"`** (or `uv sync --extra legacy-doc`). Mammoth targets **ZIP-based OOXML** (same family as `.docx`); classic **Word 97-2003 binary** `.doc` often still yields an **empty** content sample — only path/filename analysis applies. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) (*Legacy `.doc` files*).
