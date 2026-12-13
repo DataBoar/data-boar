@@ -24,15 +24,15 @@ Legenda: [V] verificado (GitHub ou execução) · [H] hipótese ou não verifica
 | v1.8.0 | 222 | 238 |
 | **Total entregue** | **249 (100%)** | 279 |
 
-### 1.3 Fase atual (v1.8.1 a v1.8.5): 53 de 389 issues fechadas (13,6%), em 30/nov
+### 1.3 Fase atual (v1.8.1 a v1.8.5): 57 de 453 fechadas (12,6%), em 13/dez (contagem dos marcos no GitHub)
 
 | Milestone | Fechadas | Abertas | Pronto | Foco |
 |---|---:|---:|---:|---|
-| v1.8.1 | 42 | 22 | 65,6% | Release 1.8.1 e demo na VPS; a imagem 1.8.1 já roda na demo |
-| v1.8.2 | 5 | 124 | 3,9% | Conector Microsoft 365, empacotamento e segurança de integridade |
-| v1.8.3 | 4 | 37 | 9,8% | Desempenho do estágio Rust e licenciamento |
-| v1.8.4 | 0 | 74 | 0% | SDK de plugins |
-| v1.8.5 | 2 | 79 | 2,5% | Observabilidade, portabilidade (wheelhouse) e autoauditoria |
+| v1.8.1 | 44 | 57 | 43,6% | Release 1.8.1 e demo na VPS; a imagem 1.8.1 já roda na demo |
+| v1.8.2 | 7 | 139 | 4,8% | Conector Microsoft 365, empacotamento e segurança de integridade |
+| v1.8.3 | 4 | 41 | 8,9% | Desempenho do estágio Rust e licenciamento |
+| v1.8.4 | 0 | 76 | 0,0% | SDK de plugins |
+| v1.8.5 | 2 | 83 | 2,4% | Observabilidade, portabilidade (wheelhouse) e autoauditoria |
 
 ### 1.4 Fora de versão
 
@@ -40,6 +40,10 @@ Legenda: [V] verificado (GitHub ou execução) · [H] hipótese ou não verifica
 - **Milestone `backlog`:** 11 fechadas, 22 abertas.
 
 Conferência (30/nov): 249 + 53 + 11 + 470 = 783 fechadas; 336 + 22 + 32 = 390 abertas; total 1.173.
+
+**[2280.12] #2560 (P1, 13/dez):** membro de ZIP/TAR/7z acima do limite é pulado sem aviso; fazer antes de aceitar ZIP no upload.
+
+**Fora deste plano até 12/dez, abertas no marco v1.8.1 (P1):** #2544 (`docker run … demo` não funciona) e #2545 (`POST /scan_pdf` responde 202 e não gera PDF). Alinhamento dos documentos de marcos: #2542.
 
 ## Fila atual do v1.8.1: recorte tático (30/nov/2026)
 
