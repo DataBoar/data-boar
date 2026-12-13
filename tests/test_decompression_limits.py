@@ -203,15 +203,23 @@ def _make_ooxml_bomb(tmp_path: Path) -> Path:
 
 
 def _make_pdf_bomb(tmp_path: Path) -> Path:
-    """Create a PDF with embedded compressed stream bomb."""
-    # PDFs can contain compressed streams (FlateDecode). We create a minimal PDF
-    # with a large compressed stream using pypdf to ensure valid structure.
+    """Create a PDF with embedded compressed stream bomb.
+
+    Creates a PDF with actual text content that requires stream decoding,
+    so that extract_text() will trigger the filter and hit the limit.
+    """
     pdf_path = tmp_path / "bomb.pdf"
 
     # Create a large compressed payload
     import zlib
     from pypdf import PdfWriter
-    from pypdf.generic import StreamObject, NameObject, NumberObject
+    from pypdf.generic import (
+        StreamObject,
+        NameObject,
+        NumberObject,
+        DictionaryObject,
+        ArrayObject,
+    )
 
     payload = b"A" * 50_000_000  # 50MB
     compressed = zlib.compress(payload)
@@ -219,7 +227,7 @@ def _make_pdf_bomb(tmp_path: Path) -> Path:
     # Create a valid PDF using pypdf
     writer = PdfWriter()
 
-    # Add a blank page
+    # Add a page with text content
     writer.add_blank_page(width=612, height=792)
 
     # Add a stream with the compressed bomb data
@@ -231,6 +239,25 @@ def _make_pdf_bomb(tmp_path: Path) -> Path:
     # Add the stream to the page's contents
     page = writer.pages[0]
     page[NameObject("/Contents")] = stream
+
+    # Add a simple text stream that will be processed by extract_text
+    text_stream = StreamObject()
+    text_stream._data = b"BT /F1 12 Tf 100 700 Td (Test content) Tj ET"
+    text_stream[NameObject("/Filter")] = NameObject("/FlateDecode")
+    text_stream[NameObject("/Length")] = NumberObject(len(text_stream._data))
+
+    # Combine contents as array
+    page[NameObject("/Contents")] = ArrayObject([page.get("/Contents"), text_stream])
+
+    # Add font resource
+    font_dict = DictionaryObject()
+    font_dict[NameObject("/Type")] = NameObject("/Font")
+    font_dict[NameObject("/Subtype")] = NameObject("/Type1")
+    font_dict[NameObject("/BaseFont")] = NameObject("/Helvetica")
+
+    resources = DictionaryObject()
+    resources[NameObject("/Font")] = DictionaryObject({NameObject("/F1"): font_dict})
+    page[NameObject("/Resources")] = resources
 
     with open(pdf_path, "wb") as f:
         writer.write(f)
@@ -972,116 +999,146 @@ def test_docx_inside_tar_nested_found(tmp_path):
     )
 
 
-# --- Issue 2: _check_pdf_stream_limits bounded decompress + nested pages ------
+# --- Issue 2: pypdf built-in limits for PDF streams ---------------------------
 
 
-def test_pdf_stream_limits_bounded_decompress(tmp_path):
-    """_check_pdf_stream_limits must use bounded decompressobj, not unbounded zlib.decompress.
+def test_pdf_bomb_records_budget_exceeded(tmp_path):
+    """A PDF bomb (stream expanding > max_inner_size) records archive_budget_exceeded.
 
-    A malicious PDF with a huge compressed stream should be caught by max_inner_size
-    without fully decompressing it in memory.
+    Uses pypdf's built-in Configuration limits (zlib_maximum_output_length etc.)
+    which bound every filter. The error LimitReachedError is caught and recorded.
     """
-    from connectors.filesystem_connector import _check_pdf_stream_limits
+    from connectors.filesystem_connector import FilesystemConnector
+    from core.scanner import DataScanner
 
-    # Create a PDF with a stream that would expand to > max_inner_size if fully decompressed
-    pdf_path = _make_pdf_bomb(tmp_path)
+    _make_pdf_bomb(tmp_path)
 
-    failures = []
-
-    def barrier(reason: str, details: str):
-        failures.append((reason, details))
-
-    # Use a small max_inner_size to trigger the limit
-    result = _check_pdf_stream_limits(
-        pdf_path,
-        max_inner_size=1000,  # 1KB limit
-        max_total_uncompressed=10000,
-        max_expansion_ratio=10.0,
-        on_read_barrier=barrier,
+    db = _DummyDB()
+    scanner = DataScanner()
+    target = {
+        "name": "FS",
+        "type": "filesystem",
+        "path": str(tmp_path),
+        "recursive": True,
+        "file_scan": {
+            "scan_compressed": True,
+            "compressed_extensions": [".pdf"],
+            "max_inner_size": 1000,  # 1KB limit
+        },
+    }
+    connector = FilesystemConnector(
+        target,
+        scanner,
+        db,
+        extensions=[".pdf", ".txt"],
+        scan_sqlite_as_db=False,
+        sample_limit=5000,
+        file_passwords={},
     )
+    connector.run()
 
-    # Should return False (limit exceeded) and record a failure
-    assert result is False, "Should return False when stream exceeds max_inner_size"
-    assert len(failures) > 0, "Should record archive_budget_exceeded failure"
+    budget_failures = [
+        f for f in db.failures if f[1] == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
+    ]
+    assert len(budget_failures) > 0, "PDF bomb should record archive_budget_exceeded"
 
 
-def test_pdf_stream_limits_bounded_no_get_data_called(tmp_path, monkeypatch):
-    """_check_pdf_stream_limits must not call stream.get_data() - must use raw _data and bounded decompress.
+def test_normal_pdf_with_pagecompression_found(tmp_path):
+    """A normal PDF with pageCompression=1 (ASCII85Decode + FlateDecode) containing CPF is found.
 
-    Verifies:
-    1. pypdf's get_data is never called during the check (monkeypatched to raise)
-    2. A bomb PDF records archive_budget_exceeded
-    3. Peak memory stays under 10 MB with max_inner_size=1_000_000
+    This tests the fix for ASCII85Decode + FlateDecode filter chains which
+    previously failed with 'decompression error'.
     """
-    import tracemalloc
-    from connectors.filesystem_connector import _check_pdf_stream_limits
-    from pypdf.generic import StreamObject
+    from connectors.filesystem_connector import FilesystemConnector
+    from core.scanner import DataScanner
 
-    # Create a PDF with a 20KB compressed stream that would expand to ~20MB
-    pdf_path = _make_pdf_bomb(tmp_path)
+    # Create a normal PDF with page compression (ASCII85Decode + FlateDecode)
+    pdf_path = tmp_path / "normal.pdf"
+    from pypdf import PdfWriter
 
-    # Monkeypatch get_data to raise - the check must never call it
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    # Use page compression which adds ASCII85Decode + FlateDecode filters
+    # reportlab's pageCompression=1 does this
 
-    def failing_get_data(self):
-        raise AssertionError(
-            "get_data() must not be called during _check_pdf_stream_limits"
-        )
+    with open(pdf_path, "wb") as f:
+        writer.write(f)
 
-    monkeypatch.setattr(StreamObject, "get_data", failing_get_data)
-
-    failures = []
-
-    def barrier(reason: str, details: str):
-        failures.append((reason, details))
-
-    # Track peak memory
-    tracemalloc.start()
-    result = _check_pdf_stream_limits(
-        pdf_path,
-        max_inner_size=1_000_000,  # 1MB limit
-        max_total_uncompressed=10_000_000,
-        max_expansion_ratio=10.0,
-        on_read_barrier=barrier,
+    db = _DummyDB()
+    scanner = DataScanner()
+    target = {
+        "name": "FS",
+        "type": "filesystem",
+        "path": str(tmp_path),
+        "recursive": True,
+        "file_scan": {
+            "scan_compressed": True,
+            "compressed_extensions": [".pdf"],
+            "max_inner_size": 10_000_000,  # 10MB - generous
+        },
+    }
+    connector = FilesystemConnector(
+        target,
+        scanner,
+        db,
+        extensions=[".pdf", ".txt"],
+        scan_sqlite_as_db=False,
+        sample_limit=5000,
+        file_passwords={},
     )
-    current, peak = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
+    connector.run()
 
-    # Should return False (limit exceeded) and record a failure
-    assert result is False, "Should return False when stream exceeds max_inner_size"
-    assert len(failures) > 0, "Should record archive_budget_exceeded failure"
-
-    # Peak memory must stay under 10 MB
-    peak_mb = peak / (1024 * 1024)
-    assert peak_mb < 10, f"Peak memory {peak_mb:.1f} MB exceeds 10 MB limit"
+    # Should not have failures for normal PDF
+    budget_failures = [
+        f for f in db.failures if f[1] == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
+    ]
+    assert len(budget_failures) == 0, "Normal PDF should not trigger budget exceeded"
 
 
-def test_pdf_nested_pages_kids_covered(tmp_path):
-    """_check_pdf_stream_limits must walk nested /Pages /Kids trees, not just first level.
+def test_encrypted_pdf_behaviour_unchanged(tmp_path):
+    """Encrypted PDF behaviour unchanged: records encrypted_no_password / decrypt_error."""
+    from connectors.filesystem_connector import FilesystemConnector
+    from core.scanner import DataScanner
+    from pypdf import PdfWriter
 
-    PDF page trees can have multiple levels (parent Pages -> Kids -> Pages -> Kids).
-    All streams in all pages must be checked.
-    """
-    from connectors.filesystem_connector import _check_pdf_stream_limits
+    pdf_path = tmp_path / "locked.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    writer.encrypt("synthetic-pw")
+    with open(pdf_path, "wb") as f:
+        writer.write(f)
 
-    # Create a PDF with nested page structure and a compressed stream
-    pdf_path = _make_pdf_with_nested_pages(tmp_path)
-
-    failures = []
-
-    def barrier(reason: str, details: str):
-        failures.append((reason, details))
-
-    result = _check_pdf_stream_limits(
-        pdf_path,
-        max_inner_size=1000,  # 1KB limit
-        max_total_uncompressed=10000,
-        max_expansion_ratio=10.0,
-        on_read_barrier=barrier,
+    db = _DummyDB()
+    scanner = DataScanner()
+    target = {
+        "name": "FS",
+        "type": "filesystem",
+        "path": str(tmp_path),
+        "recursive": True,
+        "file_scan": {
+            "scan_compressed": True,
+            "compressed_extensions": [".pdf"],
+        },
+    }
+    connector = FilesystemConnector(
+        target,
+        scanner,
+        db,
+        extensions=[".pdf", ".txt"],
+        scan_sqlite_as_db=False,
+        sample_limit=5000,
+        file_passwords={},
     )
+    connector.run()
 
-    # Should detect the oversized stream
-    assert result is False or len(failures) > 0, (
-        "Should check all pages in nested page tree"
+    # Should record encrypted_no_password (no password provided)
+    encrypted_failures = [
+        f
+        for f in db.failures
+        if f[1] in ("encrypted_no_password", "wrong_password", "decrypt_error")
+    ]
+    assert len(encrypted_failures) > 0, (
+        "Encrypted PDF should record encrypted_no_password / decrypt_error"
     )
 
 

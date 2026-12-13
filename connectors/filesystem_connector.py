@@ -33,6 +33,7 @@ from core.archives import (
     SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD,
     SCAN_FAILURE_REASON_WRONG_PASSWORD,
     SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+    SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
     default_compressed_extensions,
     describe_archive_type_mismatch,
     detect_archive_type,
@@ -41,212 +42,6 @@ from core.archives import (
     normalize_compressed_extensions,
     path_has_compressed_extension,
 )
-
-
-def _check_pdf_stream_limits(
-    path: Path,
-    max_inner_size: int | None,
-    max_total_uncompressed: int | None,
-    max_expansion_ratio: float | int | None,
-    on_read_barrier: Callable[[str, str], None] | None,
-) -> bool:
-    """
-    Check PDF FlateDecode stream sizes against limits before extracting text.
-
-    PDFs can contain compressed streams (FlateDecode) that expand massively.
-    This function inspects the PDF structure and checks stream lengths against
-    the configured limits before the PDF reader decompresses them.
-
-    Uses bounded decompression (zlib.decompressobj) to avoid memory exhaustion
-    from zip bombs. Recursively traverses nested page trees (Pages -> Kids -> Pages).
-
-    Reads raw compressed bytes from stream._data, never calls get_data().
-    Expands with zlib.decompressobj() (zlib header) using decompress(chunk, limit + 1)
-    so no more than limit+1 bytes per stream is ever produced.
-
-    Returns True if limits are OK, False if a budget was exceeded (failure recorded).
-    Any error is treated as a budget exceed to avoid silent clean results.
-    """
-    import zlib
-
-    def _budget_exceeded(member_label: str, detail: str) -> bool:
-        if on_read_barrier is not None:
-            on_read_barrier(
-                SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                f"{path.name}|{member_label}: {detail}",
-            )
-        return True
-
-    try:
-        from pypdf import PdfReader
-
-        reader = PdfReader(path)
-    except Exception:
-        return True  # Let the document reader handle the error
-
-    # If PDF is encrypted, let the document reader handle it (will record encrypted_no_password / decrypt_error)
-    if reader.is_encrypted:
-        return True
-
-    compressed_size = max(int(path.stat().st_size), 0)
-    total_uncompressed = 0
-    inner_size_limit = max_inner_size or DEFAULT_MAX_INNER_SIZE
-
-    def _check_stream(raw_data: bytes, member_label: str) -> bool:
-        """Check a single FlateDecode stream with bounded decompression."""
-        nonlocal total_uncompressed
-        compressed_len = len(raw_data)
-        if compressed_len > inner_size_limit:
-            if _budget_exceeded(
-                member_label,
-                f"max_inner_size exceeded (compressed stream size={compressed_len} > {inner_size_limit})",
-            ):
-                return False
-        # Bounded decompression: decompress in chunks with max_length, stop if limit exceeded
-        try:
-            decompressor = zlib.decompressobj()  # zlib header (not raw deflate)
-            decompressed_len = 0
-            chunk_size = 8192
-            for i in range(0, len(raw_data), chunk_size):
-                chunk = raw_data[i : i + chunk_size]
-                # decompress with max_length = remaining budget + 1 to detect exceed
-                remaining = inner_size_limit - decompressed_len + 1
-                if remaining <= 0:
-                    if _budget_exceeded(
-                        member_label,
-                        f"max_inner_size exceeded (decompressed stream size={decompressed_len} > {inner_size_limit})",
-                    ):
-                        return False
-                decompressed_chunk = decompressor.decompress(chunk, remaining)
-                decompressed_len += len(decompressed_chunk)
-                if decompressed_len > inner_size_limit:
-                    if _budget_exceeded(
-                        member_label,
-                        f"max_inner_size exceeded (decompressed stream size={decompressed_len} > {inner_size_limit})",
-                    ):
-                        return False
-            # Flush any remaining data with limit
-            remaining = inner_size_limit - decompressed_len + 1
-            if remaining > 0:
-                tail = decompressor.flush(remaining)
-                decompressed_len += len(tail)
-            if decompressed_len > inner_size_limit:
-                if _budget_exceeded(
-                    member_label,
-                    f"max_inner_size exceeded (decompressed stream size={decompressed_len} > {inner_size_limit})",
-                ):
-                    return False
-        except zlib.error:
-            # Any decompression error -> treat as budget exceeded (fail closed)
-            if _budget_exceeded(
-                member_label,
-                "decompression error (treated as budget exceeded)",
-            ):
-                return False
-        total_uncompressed += decompressed_len
-        if (
-            max_total_uncompressed is not None
-            and total_uncompressed > max_total_uncompressed
-        ):
-            if _budget_exceeded(
-                member_label,
-                f"max_total_uncompressed exceeded (total={total_uncompressed} > {max_total_uncompressed})",
-            ):
-                return False
-        if (
-            max_expansion_ratio is not None
-            and compressed_size > 0
-            and math.isfinite(float(max_expansion_ratio))
-            and (total_uncompressed / compressed_size) > float(max_expansion_ratio)
-        ):
-            ratio = total_uncompressed / compressed_size
-            if _budget_exceeded(
-                member_label,
-                f"max_expansion_ratio exceeded (ratio={ratio:.1f} > {max_expansion_ratio})",
-            ):
-                return False
-        return True
-
-    def _get_stream_raw_data(stream) -> bytes | None:
-        """Get raw compressed bytes from stream without calling get_data().
-
-        PDF streams store compressed data in stream._data. This avoids full expansion.
-        """
-        # Try to get raw compressed data directly from the stream object
-        raw_data = getattr(stream, "_data", None)
-        if raw_data is not None:
-            return raw_data
-        # Fallback: try get_rawdata() method (pypdf >= 3.x)
-        try:
-            return stream.get_rawdata()
-        except Exception:
-            pass
-        # Any other case -> return None to trigger error handling
-        return None
-
-    def _traverse_pages(kids_array, depth=0) -> bool:
-        """Recursively traverse page tree (Pages -> Kids -> Pages -> Kids)."""
-        if depth > 10:  # Prevent infinite recursion
-            return True
-        for obj in kids_array:
-            if not hasattr(obj, "get_object"):
-                continue
-            kid = obj.get_object()
-            if not isinstance(kid, dict):
-                continue
-            # If this is a Pages node, recurse into its Kids
-            if kid.get("/Type") == "/Pages":
-                nested_kids = kid.get("/Kids")
-                if nested_kids:
-                    if not _traverse_pages(nested_kids, depth + 1):
-                        return False
-            # If this is a Page node, check its Contents
-            elif kid.get("/Type") == "/Page":
-                contents = kid.get("/Contents")
-                if not contents:
-                    continue
-                stream_list = contents if isinstance(contents, list) else [contents]
-                for stream_ref in stream_list:
-                    if not hasattr(stream_ref, "get_object"):
-                        continue
-                    stream = stream_ref.get_object()
-                    if not isinstance(stream, dict):
-                        continue
-                    # Handle /Filter being a string or list
-                    filter_val = stream.get("/Filter")
-                    if isinstance(filter_val, list):
-                        if "/FlateDecode" not in filter_val:
-                            continue
-                    elif filter_val != "/FlateDecode":
-                        continue
-                    raw_data = _get_stream_raw_data(stream)
-                    if raw_data is None:
-                        # Cannot get raw data -> treat as potential bomb, fail closed
-                        if _budget_exceeded(
-                            "stream",
-                            "cannot access raw stream data (treated as budget exceeded)",
-                        ):
-                            return False
-                        continue
-                    if not _check_stream(raw_data, "stream"):
-                        return False
-        return True
-
-    # Start traversal from root Pages Kids
-    root = reader.trailer.get("/Root")
-    if not root:
-        return True
-    pages = root.get("/Pages")
-    if not pages:
-        return True
-    if hasattr(pages, "get_object"):
-        pages = pages.get_object()
-    if not isinstance(pages, dict):
-        return True
-    kids = pages.get("/Kids")
-    if not kids:
-        return True
-    return _traverse_pages(kids)
 
 
 def _read_password_protected_office(
@@ -1172,37 +967,65 @@ def _read_text_sample(
 
         if ext == ".pdf":
             from pypdf import PdfReader
+            from pypdf import Configuration, apply_configuration
+            from pypdf.errors import LimitReachedError
 
-            # Check PDF stream sizes against limits before extracting text (#2288)
-            if not _check_pdf_stream_limits(
-                path,
-                max_inner_size,
-                max_total_uncompressed,
-                max_expansion_ratio,
-                on_read_barrier,
-            ):
-                return finalize("")
+            inner_size_limit = max_inner_size or DEFAULT_MAX_INNER_SIZE
 
-            reader = PdfReader(path)
-            if reader.is_encrypted:
-                password = pw.get(ext) or pw.get("default")
-                if password:
-                    decrypt_status = reader.decrypt(password)
-                    if decrypt_status == 0:
-                        if on_read_barrier is not None:
-                            on_read_barrier(
-                                SCAN_FAILURE_REASON_WRONG_PASSWORD, str(path)
-                            )
-                        return finalize("")
-                else:
-                    if on_read_barrier is not None:
-                        on_read_barrier(
-                            SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD, str(path)
-                        )
-                    return finalize("")
-            return finalize(
-                " ".join(p.extract_text() or "" for p in reader.pages[:5])[:max_chars]
+            # Configure pypdf's built-in stream limits based on max_inner_size
+            # pypdf 7.1.0 bounds every filter via Configuration attributes
+            config = Configuration(
+                zlib_maximum_output_length=inner_size_limit,
+                lzw_maximum_output_length=inner_size_limit,
+                run_length_maximum_output_length=inner_size_limit,
+                jbig2_maximum_output_length=inner_size_limit,
+                brotli_maximum_output_length=inner_size_limit,
+                array_based_stream_maximum_output_length=inner_size_limit,
+                maximum_declared_stream_length=inner_size_limit,
+                flate_maximum_row_length=inner_size_limit,
+                flate_maximum_columns=inner_size_limit,
             )
+
+            try:
+                with apply_configuration(config):
+                    reader = PdfReader(path)
+                    if reader.is_encrypted:
+                        password = pw.get(ext) or pw.get("default")
+                        if password:
+                            decrypt_status = reader.decrypt(password)
+                            if decrypt_status == 0:
+                                if on_read_barrier is not None:
+                                    on_read_barrier(
+                                        SCAN_FAILURE_REASON_WRONG_PASSWORD, str(path)
+                                    )
+                                return finalize("")
+                        else:
+                            if on_read_barrier is not None:
+                                on_read_barrier(
+                                    SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD, str(path)
+                                )
+                            return finalize("")
+                    return finalize(
+                        " ".join(p.extract_text() or "" for p in reader.pages[:5])[
+                            :max_chars
+                        ]
+                    )
+            except LimitReachedError as e:
+                # pypdf's built-in limit was exceeded -> record budget exceeded
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                        f"{path.name}|stream: {e}",
+                    )
+                return finalize("")
+            except Exception as e:
+                # Any other error is an unreadable file: record it, never report clean
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
+                        f"{path.name}|stream: {type(e).__name__}: {e}",
+                    )
+                return finalize("")
         if ext == ".docx":
             # Check OOXML archive limits before document reader opens it (#2288)
             if not _check_ooxml_archive_limits(
