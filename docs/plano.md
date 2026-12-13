@@ -266,3 +266,20 @@ Itens P1 abertos [V]:
 | P19 | Modelo e dimensão do embedding (classe bge-m3?) e endpoint TEI acessível à sonda V2 | A sonda usa um stub na demo; o modelo real depende do endpoint do parceiro. | T19.3 |
 
 — project-manager
+
+## Épica WeAi, bloco 2 (ordem do operador, 12/dez/2026): demo de integração
+
+Prioridade: a apresentação com a integração WeAi; o restante da 1.8.1 é desejável. Uma PR (`epica/weai-bloco2`).
+
+| Ordem | Tarefa | Issue |
+| --- | --- | --- |
+| 1 | Ensaio ponta a ponta com dados sintéticos (pgvector, sonda, S3, push, varredura de texto, Redis) | #2487, #2488, #2490 |
+| 2 | Prova do S3 contra MinIO real, HTTPS e HTTP interno | #2519 |
+| 3 | Redis pela pasta `/extras`, sem engordar a imagem | #2518 |
+| 4 | T19.18 e T19.19: ODF com senha, começando pelo estudo de desenho, e o teste | #2523, #2535 |
+| 5 | Demo com upload de pastas e zips por prospecto, mesmo limitada (entra na apresentação) | #2280, #2288, #2289, #2290 |
+| 6 | NDA, DPA e postura de tratamento de dados para a demo com dados de prospecto | #2324 |
+| 7 | 2280.11: upload protegido contra injeção e envenenamento | #2540 |
+| 8 | T19.20: ensaio e roteiro da demo de integração | #2541 |
+
+Exigências do operador para o upload (13/dez): efêmero, destruição de tudo, limite de disco, proteção contra envenenamento (poisoning) e injeção, NDA e DPA. O desenho da 2280.8 cobre cada uma.
