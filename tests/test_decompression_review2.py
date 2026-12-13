@@ -202,7 +202,7 @@ def test_pdf_form_xobject_100mb_peak_memory_under_10mb(tmp_path):
     _make_pdf_form_xobject_100mb(tmp_path)
 
     tracemalloc.start()
-    snapshot1 = tracemalloc.take_snapshot()
+    tracemalloc.reset_peak()  # measure PEAK from the scan, not from the fixture
 
     db = _DummyDB()
     scanner = DataScanner()
@@ -227,12 +227,10 @@ def test_pdf_form_xobject_100mb_peak_memory_under_10mb(tmp_path):
     )
     connector.run()
 
-    snapshot2 = tracemalloc.take_snapshot()
+    _, peak = tracemalloc.get_traced_memory()  # PEAK, not retained-diff
     tracemalloc.stop()
 
-    top_stats = snapshot2.compare_to(snapshot1, "lineno")
-    total_diff = sum(stat.size_diff for stat in top_stats if stat.size_diff > 0)
-    peak_mb = total_diff / (1024 * 1024)
+    peak_mb = peak / (1024 * 1024)
 
     assert peak_mb < 10, f"Peak memory {peak_mb:.2f} MB exceeds 10 MB limit"
     budget_failures = [

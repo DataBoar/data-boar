@@ -4,8 +4,9 @@ Black-box tests exercising the archive scanning path through the filesystem conn
 with scan_compressed enabled. Each test uses small generated fixtures in tmp_path.
 Memory/disk per test stays well under ~200 MiB.
 
-Tests that expose a missing product protection are marked xfail(strict=True) with
-the reason and the file:line of the missing limit.
+All product protections described here are implemented; no test in this file is
+marked xfail. (Historical note: the *_missing tests below were xfail(strict=True)
+until 2280.7 closed the gaps they exposed.)
 """
 
 import gzip
@@ -46,36 +47,49 @@ class _DummyDB:
 
 
 def _make_zip_with_inner_zip(tmp_path: Path, inner_name: str = "inner.zip") -> Path:
-    """Create a zip containing another zip (nested archive)."""
-    outer = tmp_path / "outer.zip"
-    inner = tmp_path / inner_name
+    """Create a zip containing another zip (nested archive), inner built in memory.
 
-    # Create inner zip with a text file (valid CPF with checksum)
-    with zipfile.ZipFile(inner, "w", zipfile.ZIP_DEFLATED) as z:
+    The inner archive is built with BytesIO and written straight into the outer
+    zip: nothing is left loose in tmp_path, so the finding can only come from
+    nested-archive recursion (a loose inner.zip would be scanned directly and
+    the test would pass even with recursion disabled).
+    """
+    outer = tmp_path / "outer.zip"
+
+    # Create inner zip with a text file (valid CPF with checksum), in memory
+    inner_buf = BytesIO()
+    with zipfile.ZipFile(inner_buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("secret.txt", "CPF 529.982.247-25")
 
-    # Create outer zip containing the inner zip
+    # Create outer zip containing the inner zip bytes
     with zipfile.ZipFile(outer, "w", zipfile.ZIP_DEFLATED) as z:
-        z.write(inner, arcname=inner_name)
+        z.writestr(inner_name, inner_buf.getvalue())
 
     return outer
 
 
-def _make_tar_with_inner_tar(tmp_path: Path, inner_name: str = "inner.tar") -> Path:
-    """Create a tar containing another tar (nested archive)."""
+def _make_tar_with_inner_zip(tmp_path: Path, inner_name: str = "inner.zip") -> Path:
+    """Create a tar containing a nested zip, inner built in memory.
+
+    The nested member is a zip (detected by magic bytes via
+    ``detect_archive_type_from_data``) so the recursion exercised here is the
+    magic-byte path: disabling that detection makes this test fail. A nested
+    tar-family member inside a tar is detected by filename extension instead
+    (tar has no magic bytes) and is covered by
+    tests/test_blockers_fix.py::test_nested_tar_archive_recursion_with_in_memory_fixture.
+    """
     outer = tmp_path / "outer.tar"
-    inner = tmp_path / inner_name
 
-    # Create inner tar with a text file (valid CPF with checksum)
-    with tarfile.open(inner, "w") as t:
-        info = tarfile.TarInfo(name="secret.txt")
-        data = b"CPF 529.982.247-25"
-        info.size = len(data)
-        t.addfile(info, fileobj=BytesIO(data))
+    # Create inner zip with a text file (valid CPF with checksum), in memory
+    inner_buf = BytesIO()
+    with zipfile.ZipFile(inner_buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("secret.txt", "CPF 529.982.247-25")
 
-    # Create outer tar containing the inner tar
+    # Create outer tar containing the inner zip bytes
     with tarfile.open(outer, "w") as t:
-        t.add(inner, arcname=inner_name)
+        info = tarfile.TarInfo(name=inner_name)
+        info.size = len(inner_buf.getvalue())
+        t.addfile(info, fileobj=BytesIO(inner_buf.getvalue()))
 
     return outer
 
@@ -419,10 +433,13 @@ def _make_high_ratio_single_gz(tmp_path: Path) -> Path:
 
 
 def test_nested_zip_archive_not_reopened(tmp_path):
-    """Nested zip inside zip: inner archive should NOT be re-opened automatically.
+    """Nested zip inside zip: inner archive IS re-opened automatically.
 
-    The product currently does not recursively open nested archives.
-    This test confirms the inner archive is treated as a regular file.
+    The name is historical: it guarded the old no-recursion behaviour. Since
+    2280.7 the product recursively opens nested archives up to ``max_depth``.
+    The inner archive is generated in memory and the finding is required to
+    carry the full nested ``file_name`` "outer.zip|inner.zip|secret.txt", so
+    this test fails when nested-archive detection is disabled.
     """
     _make_zip_with_inner_zip(tmp_path)
 
@@ -449,17 +466,29 @@ def test_nested_zip_archive_not_reopened(tmp_path):
     )
     connector.run()
 
-    # The inner.zip is now recursively scanned and secret.txt inside it
-    # IS found. Nested archive recursion is enabled up to max_depth (default 3).
     cpf_findings = [
-        f for f in db.findings if "LGPD_CPF" in str(f.get("pattern_detected", ""))
+        f
+        for f in db.findings
+        if f.get("file_name") == "outer.zip|inner.zip|secret.txt"
+        and "LGPD_CPF" in str(f.get("pattern_detected", ""))
     ]
-    assert len(cpf_findings) > 0, "Nested archive should be recursively scanned"
+    assert len(cpf_findings) > 0, (
+        "Nested archive should be recursively scanned and file_name must be "
+        "'outer.zip|inner.zip|secret.txt'"
+    )
 
 
 def test_nested_tar_archive_not_reopened(tmp_path):
-    """Nested tar inside tar: inner archive IS now re-opened automatically."""
-    _make_tar_with_inner_tar(tmp_path)
+    """Nested archive inside tar: inner member IS re-opened automatically.
+
+    The name is historical: it guarded the old no-recursion behaviour. Since
+    2280.7 the product recursively opens nested archives up to ``max_depth``.
+    The inner member is a zip generated in memory (detected by magic bytes) and
+    the finding is required to carry the full nested ``file_name``
+    "outer.tar|inner.zip|secret.txt", so this test fails when nested-archive
+    detection is disabled.
+    """
+    _make_tar_with_inner_zip(tmp_path)
 
     db = _DummyDB()
     scanner = DataScanner()
@@ -477,7 +506,7 @@ def test_nested_tar_archive_not_reopened(tmp_path):
         target,
         scanner,
         db,
-        extensions=[".tar", ".txt"],
+        extensions=[".zip", ".txt"],
         scan_sqlite_as_db=False,
         sample_limit=5000,
         file_passwords={},
@@ -485,9 +514,15 @@ def test_nested_tar_archive_not_reopened(tmp_path):
     connector.run()
 
     cpf_findings = [
-        f for f in db.findings if "LGPD_CPF" in str(f.get("pattern_detected", ""))
+        f
+        for f in db.findings
+        if f.get("file_name") == "outer.tar|inner.zip|secret.txt"
+        and "LGPD_CPF" in str(f.get("pattern_detected", ""))
     ]
-    assert len(cpf_findings) > 0, "Nested tar should be recursively scanned"
+    assert len(cpf_findings) > 0, (
+        "Nested archive inside tar should be recursively scanned and file_name "
+        "must be 'outer.tar|inner.zip|secret.txt'"
+    )
 
 
 def test_zip_false_header_declares_less(tmp_path):
@@ -743,17 +778,20 @@ def test_max_inner_size_limit_enforced(tmp_path):
     assert len(huge_findings) == 0, "Oversized member should be skipped"
 
 
-# --- Missing protection tests (xfail) ---------------------------------------
+# --- Nested recursion (former xfail gaps, closed by 2280.7) -----------------
 
 
 def test_nested_archive_recursion_depth_limit_missing(tmp_path):
-    """NESTED ARCHIVE RECURSION: No limit on recursion depth for nested archives.
+    """NESTED ARCHIVE RECURSION: recursion is bounded by max_depth.
 
-    The product does not recursively open archives inside archives.
-    A malicious archive could contain multiple levels of nesting to evade detection.
-    Missing limit: no MAX_NESTING_DEPTH parameter or check.
+    Name is historical (``_missing``): until 2280.7 the product did not open
+    nested archives at all and this test was xfail(strict=True). Recursion is
+    now implemented up to ``max_depth`` (default 3) and this test passes.
+    The inner archive is generated in memory and the finding is required to
+    carry the full nested ``file_name`` "outer.zip|inner.zip|secret.txt", so
+    this test fails when nested-archive detection is disabled. It is the
+    design criterion for releasing ``.zip`` upload (docs/desenho/2280.8.md).
     """
-    # This test is expected to fail (xfail strict) because the protection is missing
     _make_zip_with_inner_zip(tmp_path, "inner.zip")
 
     db = _DummyDB()
@@ -779,16 +817,16 @@ def test_nested_archive_recursion_depth_limit_missing(tmp_path):
     )
     connector.run()
 
-    # If protection existed, inner.zip would be opened and secret.txt found
-    # Currently: inner.zip is NOT opened, so no finding
-    # The xfail will pass (test fails as expected) because protection is missing
     inner_findings = [
         f
         for f in db.findings
-        if "secret.txt" in f.get("file_name", "")
+        if f.get("file_name") == "outer.zip|inner.zip|secret.txt"
         and "LGPD_CPF" in str(f.get("pattern_detected", ""))
     ]
-    assert len(inner_findings) > 0, "Nested archive should be recursively scanned"
+    assert len(inner_findings) > 0, (
+        "Nested archive should be recursively scanned and file_name must be "
+        "'outer.zip|inner.zip|secret.txt'"
+    )
 
 
 def test_single_gz_decompression_missing(tmp_path):

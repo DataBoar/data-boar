@@ -583,7 +583,7 @@ def test_nested_archive_not_left_loose_when_recursion_off(tmp_path):
 def test_pdf_bomb_peak_memory_under_10mb(tmp_path):
     _make_pdf_bomb(tmp_path)
     tracemalloc.start()
-    snapshot1 = tracemalloc.take_snapshot()
+    tracemalloc.reset_peak()  # measure PEAK from the scan, not from the fixture
     db = _DummyDB()
     scanner = DataScanner()
     connector = FilesystemConnector(
@@ -606,18 +606,22 @@ def test_pdf_bomb_peak_memory_under_10mb(tmp_path):
         file_passwords={},
     )
     connector.run()
-    snapshot2 = tracemalloc.take_snapshot()
+    _, peak = tracemalloc.get_traced_memory()  # PEAK, not retained-diff
     tracemalloc.stop()
-    top_stats = snapshot2.compare_to(snapshot1, "lineno")
-    total_diff = sum(stat.size_diff for stat in top_stats if stat.size_diff > 0)
-    peak_mb = total_diff / (1024 * 1024)
+    peak_mb = peak / (1024 * 1024)
     assert peak_mb < 10, f"Peak memory {peak_mb:.2f} MB exceeds 10 MB limit"
+    budget_failures = [
+        f for f in db.failures if f[1] == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
+    ]
+    assert len(budget_failures) > 0, (
+        "PDF bomb above limit should record archive_budget_exceeded in scan_failures"
+    )
 
 
 def test_pdf_nested_pages_kids_peak_memory_under_10mb(tmp_path):
     _make_pdf_nested_pages_kids(tmp_path)
     tracemalloc.start()
-    snapshot1 = tracemalloc.take_snapshot()
+    tracemalloc.reset_peak()  # measure PEAK from the scan, not from the fixture
     db = _DummyDB()
     scanner = DataScanner()
     connector = FilesystemConnector(
@@ -640,12 +644,13 @@ def test_pdf_nested_pages_kids_peak_memory_under_10mb(tmp_path):
         file_passwords={},
     )
     connector.run()
-    snapshot2 = tracemalloc.take_snapshot()
+    _, peak = tracemalloc.get_traced_memory()  # PEAK, not retained-diff
     tracemalloc.stop()
-    top_stats = snapshot2.compare_to(snapshot1, "lineno")
-    total_diff = sum(stat.size_diff for stat in top_stats if stat.size_diff > 0)
-    peak_mb = total_diff / (1024 * 1024)
+    peak_mb = peak / (1024 * 1024)
     assert peak_mb < 10, f"Peak memory {peak_mb:.2f} MB exceeds 10 MB limit"
+    assert len(db.failures) > 0, (
+        "Nested /Pages /Kids PDF above limit should record a scan failure"
+    )
 
 
 # --- Blocking issue 7: ODF 1.4 different start-key records decrypt_error ---
