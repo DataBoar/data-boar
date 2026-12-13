@@ -30,12 +30,12 @@ Use these tags in headings to keep priorities explicit and machine-countable:
 
 Do not edit this block manually; refresh with `python scripts/plans-stats.py --write`.
 
-- **Status rows counted:** 334  (Done: 201 | Incomplete: 133)
-- **Incomplete breakdown:** Pending `⬜`=107, Tracked `🔄` / `Tracked (partially done)`=26, Under consideration=0, Backlog-marked rows=0
+- **Status rows counted:** 334  (Done: 202 | Incomplete: 132)
+- **Incomplete breakdown:** Pending `⬜`=106, Tracked `🔄` / `Tracked (partially done)`=26, Under consideration=0, Backlog-marked rows=0
 
 | Horizon | Total rows | Done | Incomplete |
 | ------- | ----------: | ----: | ----------: |
-| `H0` | 69 | 43 | 26 |
+| `H0` | 69 | 44 | 25 |
 | `H1` | 87 | 56 | 31 |
 | `H2` | 4 | 4 | 0 |
 | `H3` | 157 | 84 | 73 |
@@ -510,8 +510,8 @@ Doc-first wave 1 shipped; **v1.8.0 wave 2 ([#1056](https://github.com/DataBoar/d
 | # | To-do | Status |
 | - | ----- | ------ |
 | 1 | OOXML via `msoffcrypto` | ✅ Done |
-| 2 | ODF AES-256-CBC / Blowfish CFB decrypted in memory (real LibreOffice fixtures) | ✅ Done |
-| 3 | ODF 1.4 `encrypted-package` (AES-GCM + Argon2id, recent LibreOffice default) | ⬜ Pending (design decision) |
+| 2 | ODF decryption removed; encrypted ODF records `decrypt_error` | ✅ Done |
+| 3 | ODF 1.4 `encrypted-package` (AES-GCM + Argon2id) — NOT supported, records `decrypt_error` | ✅ Done |
 
 ## [H1] Commercial / Enterprise subscription docs
 
