@@ -215,6 +215,24 @@ def _make_pdf_nested_form_indirect_resources(data_dir: Path) -> Path:
     )
 
 
+def _make_pdf_indirect_xobject_dict_over_limit(data_dir: Path) -> Path:
+    """Page /Resources and its /XObject dict are both indirect; the form is 11 MB."""
+    from pypdf.generic import NameObject
+
+    writer = _new_writer()
+    form_ref = writer._add_object(_form(b"A" * 11_000_000))
+    pdf_path = _write_pdf_with_cpf_page(
+        data_dir / "indirect_xobject.pdf", writer, {"/Big": form_ref}
+    )
+    page = writer.pages[0]
+    resources = page["/Resources"]
+    resources[NameObject("/XObject")] = writer._add_object(resources["/XObject"])
+    page[NameObject("/Resources")] = writer._add_object(resources)
+    with open(pdf_path, "wb") as f:
+        writer.write(f)
+    return pdf_path
+
+
 # --- Blocker 12: Form XObject cycle / exponential graph ---------------------
 
 
@@ -308,6 +326,10 @@ _INNER = {
     "inner.tar": lambda: _tar_bytes("w"),
     "inner.tar.gz": lambda: _tar_bytes("w:gz"),
     "inner.tgz": lambda: _tar_bytes("w:gz"),
+    "inner.tar.bz2": lambda: _tar_bytes("w:bz2"),
+    "inner.tbz2": lambda: _tar_bytes("w:bz2"),
+    "inner.tar.xz": lambda: _tar_bytes("w:xz"),
+    "inner.txz": lambda: _tar_bytes("w:xz"),
 }
 
 
@@ -431,3 +453,17 @@ def test_corrupted_zip_member_records_failure_and_continues(tmp_path, extensions
         if r == SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR and "blob.bin" in d
     ]
     assert read_errors, db.failures
+
+
+def test_pdf_indirect_xobject_dict_over_limit_records_failure(tmp_path):
+    """Blocker 4 (USAGE claim): indirect page /Resources and /XObject are resolved."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    _make_pdf_indirect_xobject_dict_over_limit(data_dir)
+    out = _scan_pdf_dir_with_timeout(data_dir, timeout=60.0)
+    budget = [
+        d
+        for r, d in out["failures"]
+        if r == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED and "form_xobject:/Big" in d
+    ]
+    assert budget, out
