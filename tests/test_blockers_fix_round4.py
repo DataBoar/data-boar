@@ -167,7 +167,7 @@ def _build_zip(path: Path, entries: list[dict]) -> Path:
         name = e["name"].encode()
         visible = e["data"]
         method = e.get("method", zipfile.ZIP_DEFLATED)
-        payload = _compress(method, visible, e.get("zeros", 0))
+        payload = e.get("raw_payload") or _compress(method, visible, e.get("zeros", 0))
         crc = zlib.crc32(visible) & 0xFFFFFFFF
         flags = 0
         password = e.get("password")
@@ -460,3 +460,75 @@ def test_nested_single_stream_bomb_is_bounded_and_recorded(tmp_path):
     _write_outer(data_dir, "zip", {"data.csv.gz": buf.getvalue()})
     db, peak = _run_with_peak(tmp_path, data_dir, "  scan_compressed: true\n")
     _assert_bounded_with_failure(db, peak, "data.csv.gz")
+
+
+# --- Security review follow-up: fail-open paths in core.archives ---------------
+
+
+def test_gzip_member_without_gz_suffix_is_scanned_by_outer_name(tmp_path):
+    """Magic bytes say gzip, the name says .csv: scan it, never skip silently."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    payload = f"nome;cpf\nFulano;{_CPF}\n".encode()
+    _write_outer(data_dir, "zip", {"report.csv": gzip.compress(payload)})
+    db = _run_from_config(tmp_path, data_dir, "  scan_compressed: true\n")
+    hits = [
+        f
+        for f in db.findings
+        if str(f.get("file_name", "")).startswith("outer.zip|report.csv")
+        and f.get("pattern_detected") == "LGPD_CPF"
+    ]
+    assert hits, ([f.get("file_name") for f in db.findings], db.failures)
+
+
+def test_compressed_member_out_of_scope_records_failure(tmp_path):
+    """x.zip.gz: the inner name is outside extensions; the skip is recorded."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    inner = BytesIO()
+    with zipfile.ZipFile(inner, "w") as z:
+        z.writestr("a.csv", f"cpf;{_CPF}\n")
+    _write_outer(data_dir, "zip", {"x.zip.gz": gzip.compress(inner.getvalue())})
+    db = _run_from_config(tmp_path, data_dir, "  scan_compressed: true\n")
+    assert any("x.zip.gz" in d for _, _, d in db.failures), db.failures
+
+
+@pytest.mark.parametrize("psize,props", [(2, b"\x5d\x00"), (5, b"\x5d")])
+def test_zip_lzma_short_properties_record_failure_and_continue(tmp_path, psize, props):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    bad = struct.pack("<BBH", 9, 20, psize) + props
+    _build_zip(
+        data_dir / "outer.zip",
+        [
+            {
+                "name": "bad.txt",
+                "data": b"x",
+                "method": zipfile.ZIP_LZMA,
+                "raw_payload": bad,
+            },
+            {"name": "good.txt", "data": _CPF.encode()},
+        ],
+    )
+    db = _run_from_config(tmp_path, data_dir, "  scan_compressed: true\n")
+    assert any("bad.txt" in d for _, _, d in db.failures), db.failures
+    names = [f.get("file_name") for f in db.findings]
+    assert "outer.zip|good.txt" in names, (names, db.failures)
+
+
+def test_pptx_fallback_bad_slide_records_failure(tmp_path):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    _build_zip(
+        data_dir / "deck.pptx",
+        [
+            {
+                "name": "ppt/slides/slide1.xml",
+                "data": b"x",
+                "method": zipfile.ZIP_LZMA,
+                "raw_payload": struct.pack("<BBH", 9, 20, 2) + b"\x5d\x00",
+            }
+        ],
+    )
+    db = _run_from_config(tmp_path, data_dir, '  extensions: [".pptx"]\n')
+    assert any("ppt/slides/slide1.xml" in d for _, _, d in db.failures), db.failures
