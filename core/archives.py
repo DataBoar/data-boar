@@ -257,6 +257,26 @@ def classify_nested_member(name: str, data: bytes) -> str | None:
     return magic_type
 
 
+def _compressed_stream_error(path: Path, archive_type: str) -> BaseException | None:
+    """Decompress a ``tar.gz``/``tar.bz2``/``tar.xz`` stream to the end in chunks.
+
+    Returns the decoding error (truncation, bad data, checksum) or None.
+    """
+    import bz2
+    import gzip
+
+    opener = {"tar.gz": gzip.open, "tar.bz2": bz2.open, "tar.xz": lzma.open}[
+        archive_type
+    ]
+    try:
+        with opener(path, "rb") as f:
+            while f.read(1024 * 1024):
+                pass
+    except (OSError, EOFError, zlib.error, lzma.LZMAError) as e:
+        return e
+    return None
+
+
 def path_has_compressed_extension(
     path: Path, exts: Iterable[str] | None = None
 ) -> bool:
@@ -671,6 +691,23 @@ def iter_archive_members(
             mode = "r:bz2"
         elif archive_type == "tar.xz":
             mode = "r:xz"
+
+        def _tar_read_error(e: BaseException) -> None:
+            if on_member_read_failure is not None:
+                on_member_read_failure(
+                    SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
+                    path.name,
+                    f"{path.name}: {type(e).__name__}: {e}",
+                )
+
+        if archive_type != "tar":
+            # tarfile stops silently at a garbled header and never reaches the
+            # stream checksum, so verify the compressed stream end to end first
+            # (bounded chunks, nothing kept).
+            stream_error = _compressed_stream_error(path, archive_type)
+            if stream_error is not None:
+                _tar_read_error(stream_error)
+                return
         try:
             with tarfile.open(path, mode) as tar:
                 for member in tar.getmembers():
@@ -684,6 +721,9 @@ def iter_archive_members(
                     f = tar.extractfile(member)
                     data = f.read() if f else b""
                     yield from _emit_member(member.name, data)
+        except (EOFError, zlib.error, lzma.LZMAError) as e:
+            _tar_read_error(e)
+            return
         except (tarfile.ReadError, OSError):
             return
 
