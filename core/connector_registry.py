@@ -108,6 +108,7 @@ _CONNECTOR_TIER_FEATURES: dict[str, str] = {
     # Managed corporate infrastructure (Pro)
     "powerbi": "connector_powerbi",
     "hubspot": "connector_hubspot",
+    "datadog": "connector_datadog",
     "sharepoint": "connector_sharepoint",
     # Microsoft Graph reader (2206.1, #2261): Enterprise until validated.
     "sharepoint_online": "connector_sharepoint_online",
@@ -238,6 +239,8 @@ def connector_for_target(target: dict[str, Any]) -> tuple[Type[Any], list[str]] 
         return _try_get_connector("object_storage")
     if t == "hubspot":
         return _try_get_connector("hubspot")
+    if t == "datadog":
+        return _try_get_connector("datadog")
     if t == "database":
         return _resolve_database_connector(target)
     return None

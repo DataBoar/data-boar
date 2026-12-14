@@ -271,6 +271,8 @@ def _credential_destination_groups(cfg: dict[str, Any]) -> list[set[str]] | None
 
     if kind == "hubspot":
         return None
+    if kind == "datadog":
+        return None
     if kind == "sharepoint_online":
         # Login and Graph hosts come from the target YAML (2206.1, #2261); the
         # operator list approves them (see _vendor_fixed_destination_groups).
@@ -456,6 +458,9 @@ def _vendor_fixed_destination_groups(cfg: dict[str, Any]) -> list[set[str]]:
     auth = raw_auth if isinstance(raw_auth, dict) else {}
     if kind == "hubspot":
         raw = str(cfg.get("base_url") or "https://api.hubapi.com")
+        return [{_operator_host_key(raw)}]
+    if kind == "datadog":
+        raw = str(cfg.get("base_url") or "https://api.datadoghq.com")
         return [{_operator_host_key(raw)}]
     if kind == "powerbi" and not str(auth.get("token_url") or "").strip():
         return [{"login.microsoftonline.com"}]
@@ -2049,6 +2054,10 @@ def _normalize_config_body(
                     or auth.get("client_secret")
                     or ""
                 )
+            for key in ("api_key_from_env", "app_key_from_env"):
+                env_name = (auth.get(key) or "").strip()
+                if env_name:
+                    _gate_non_rest_env_credential(t, env_name, f"auth.{key}")
             _reject_reserved_interpolation(
                 auth.get("client_secret"), "auth.client_secret"
             )

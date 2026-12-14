@@ -111,6 +111,10 @@ try:
 except ImportError:
     pass  # optional connector not installed
 try:
+    import connectors.datadog_connector
+except ImportError:
+    pass  # optional connector not installed
+try:
     import connectors.hubspot_connector  # noqa: F401
 except ImportError:
     pass  # optional connector not installed
