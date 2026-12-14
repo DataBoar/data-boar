@@ -479,6 +479,10 @@ DEFAULT_MAX_DOC_INNER_SIZE = 200 * 1024 * 1024  # 200 MiB
 # Clamp range for max_inner_size (config may be validated in loader; this is defense-in-depth).
 MIN_MAX_INNER_SIZE = 1_000_000  # 1 MB
 MAX_MAX_INNER_SIZE = 500_000_000  # 500 MB
+# PDF Form XObject walk (#2288): each form is checked once; nesting depth and the
+# number of distinct forms are capped so a hostile PDF cannot hang the scan.
+_PDF_MAX_FORM_XOBJECT_DEPTH = 32
+_PDF_MAX_FORM_XOBJECTS = 1000
 
 # Aggregate archive budgets (#1233) — anti zip-bomb / DoS; applied even when caller omits kwargs.
 DEFAULT_MAX_MEMBERS = 1000
@@ -1060,78 +1064,110 @@ def _read_text_sample(
                                 )
                             return finalize("")
 
-                    # Check Form XObject streams for size limit before extracting text
-                    # Iterate through page resources and check /XObject entries of subtype /Form
-                    # Resolve indirect objects and recursively check nested form resources.
+                    # Check Form XObject streams for size limit before extracting text.
+                    # Walk page resources -> /XObject -> /Form -> /Resources with an
+                    # explicit stack: every form is visited once (cycles and shared
+                    # forms), depth and form count are capped, and indirect objects are
+                    # resolved at every level.
+
+                    def _resolve(obj: Any) -> Any:
+                        if isinstance(obj, IndirectObject):
+                            try:
+                                return obj.get_object()
+                            except RecursionError:
+                                raise
+                            except Exception:
+                                return None
+                        return obj
+
+                    def _budget(detail: str) -> bool:
+                        if on_read_barrier is not None:
+                            on_read_barrier(
+                                SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                f"{path.name}|{detail}",
+                            )
+                        return True
+
+                    visited_forms: set[tuple[int, int] | int] = set()
 
                     def _check_form_xobjects(
-                        resources_dict: DictionaryObject, path_prefix: str
+                        page_resources: DictionaryObject,
                     ) -> bool:
-                        """Recursively check Form XObjects in resources.
+                        """Check Form XObjects reachable from *page_resources*.
                         Returns True if a limit was exceeded and scan should stop.
                         """
-                        xobjects = resources_dict.get("/XObject")
-                        if not xobjects:
-                            return False
-                        for xobj_name, xobj in xobjects.items():
-                            # Resolve indirect object (pypdf 7.1.0 returns IndirectObject)
-                            if isinstance(xobj, IndirectObject):
-                                try:
-                                    xobj = xobj.get_object()
-                                except Exception:
-                                    continue
-                            if not isinstance(xobj, StreamObject):
+                        stack: list[tuple[Any, str, int]] = [(page_resources, "", 0)]
+                        while stack:
+                            resources_obj, path_prefix, depth = stack.pop()
+                            resources_dict = _resolve(resources_obj)
+                            if not isinstance(resources_dict, DictionaryObject):
                                 continue
-                            subtype = xobj.get("/Subtype")
-                            if subtype != NameObject("/Form"):
+                            xobjects = _resolve(resources_dict.get("/XObject"))
+                            if not isinstance(xobjects, DictionaryObject):
                                 continue
-                            # Check declared stream length
-                            length = xobj.get("/Length")
-                            if length is not None:
-                                try:
-                                    declared_len = int(length)
-                                    if declared_len > inner_size_limit:
-                                        if on_read_barrier is not None:
-                                            on_read_barrier(
-                                                SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                                                f"{path.name}|form_xobject:{path_prefix}{xobj_name}: declared length {declared_len} exceeds max_inner_size {inner_size_limit}",
-                                            )
-                                        return True
-                                except (ValueError, TypeError):
-                                    pass
-                            # Also check decoded stream size if we can access it
-                            # Use pypdf's own decoding under configured limits (get_data() respects Configuration limits)
-                            # If decoding fails or exceeds limit, LimitReachedError is raised
-                            try:
-                                _ = xobj.get_data()
-                            except LimitReachedError:
-                                if on_read_barrier is not None:
-                                    on_read_barrier(
-                                        SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                                        f"{path.name}|form_xobject:{path_prefix}{xobj_name}: decoded stream exceeds limit",
+                            for xobj_name, xobj_ref in xobjects.items():
+                                if isinstance(xobj_ref, IndirectObject):
+                                    key: tuple[int, int] | int = (
+                                        xobj_ref.idnum,
+                                        xobj_ref.generation,
                                     )
-                                return True
-                            # Recursively check nested Resources in this form
-                            form_resources = xobj.get("/Resources")
-                            if isinstance(form_resources, DictionaryObject):
-                                if _check_form_xobjects(
-                                    form_resources, f"{path_prefix}{xobj_name}/"
-                                ):
-                                    return True
+                                else:
+                                    key = id(xobj_ref)
+                                if key in visited_forms:
+                                    continue
+                                xobj = _resolve(xobj_ref)
+                                if not isinstance(xobj, StreamObject):
+                                    continue
+                                if xobj.get("/Subtype") != NameObject("/Form"):
+                                    continue
+                                visited_forms.add(key)
+                                label = f"form_xobject:{path_prefix}{xobj_name}"
+                                if len(visited_forms) > _PDF_MAX_FORM_XOBJECTS:
+                                    return _budget(
+                                        f"{label}: form XObject count exceeds "
+                                        f"{_PDF_MAX_FORM_XOBJECTS}"
+                                    )
+                                if depth + 1 > _PDF_MAX_FORM_XOBJECT_DEPTH:
+                                    return _budget(
+                                        f"{label}: form XObject nesting depth exceeds "
+                                        f"{_PDF_MAX_FORM_XOBJECT_DEPTH}"
+                                    )
+                                # Check declared stream length
+                                length = xobj.get("/Length")
+                                if length is not None:
+                                    try:
+                                        declared_len = int(length)
+                                    except (ValueError, TypeError):
+                                        declared_len = 0
+                                    if declared_len > inner_size_limit:
+                                        return _budget(
+                                            f"{label}: declared length {declared_len} "
+                                            f"exceeds max_inner_size {inner_size_limit}"
+                                        )
+                                # Decode under the configured pypdf limits; over the
+                                # limit, LimitReachedError is raised.
+                                try:
+                                    _ = xobj.get_data()
+                                except LimitReachedError:
+                                    return _budget(
+                                        f"{label}: decoded stream exceeds limit"
+                                    )
+                                form_resources = xobj.get("/Resources")
+                                if form_resources is not None:
+                                    stack.append(
+                                        (
+                                            form_resources,
+                                            f"{path_prefix}{xobj_name}",
+                                            depth + 1,
+                                        )
+                                    )
                         return False
 
                     for page in reader.pages[:5]:
                         resources = page.get("/Resources")
                         if not resources:
                             continue
-                        if isinstance(resources, IndirectObject):
-                            try:
-                                resources = resources.get_object()
-                            except Exception:
-                                continue
-                        if not isinstance(resources, DictionaryObject):
-                            continue
-                        if _check_form_xobjects(resources, ""):
+                        if _check_form_xobjects(resources):
                             return finalize("")
 
                     return finalize(
