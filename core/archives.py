@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import lzma
 import math
+import struct
 import tempfile
 import zipfile
 import zlib
@@ -255,6 +256,215 @@ def classify_nested_member(name: str, data: bytes) -> str | None:
     if magic_type is None and suffixes and suffixes[-1] == ".tar":
         return "tar"
     return magic_type
+
+
+# Bounded ZIP member reads (#2288): zipfile.read() inflates a member in one call
+# and only then truncates to the declared file_size, so a member that lies about
+# its size can allocate hundreds of MiB. These helpers inflate in small chunks
+# straight from the compressed bytes and count what really comes out.
+_ZIP_CHUNK = 64 * 1024
+_ZIP_COMPRESSED_CHUNK = 64 * 1024
+
+
+class ZipMemberBudgetExceeded(Exception):
+    """A ZIP member inflated past its declared size or the read budget."""
+
+
+def iter_zip_member_chunks(
+    z: zipfile.ZipFile, info: zipfile.ZipInfo, pwd: bytes | None = None
+) -> Iterator[bytes]:
+    """Yield the inflated bytes of one ZIP member in chunks of at most 64 KiB.
+
+    Reads the compressed bytes from the local header on, decrypts traditional
+    PKWARE (ZipCrypto) members with *pwd*, and never trusts ``file_size``.
+    Supports stored, deflate, bzip2 and LZMA members.
+    """
+    import bz2
+
+    # Same refusal order and exception types as zipfile.ZipFile.open, so the
+    # existing failure classification (#828) does not change.
+    if info.flag_bits & 0x40:
+        raise NotImplementedError("strong encryption (flag bit 6)")
+    if info.flag_bits & 0x1 and not pwd:
+        raise RuntimeError(
+            f"File {info.filename!r} is encrypted, password required for extraction"
+        )
+    if info.compress_type not in (
+        zipfile.ZIP_STORED,
+        zipfile.ZIP_DEFLATED,
+        zipfile.ZIP_BZIP2,
+        zipfile.ZIP_LZMA,
+    ):
+        raise NotImplementedError("That compression method is not supported")
+    fp = z.fp
+    if fp is None:
+        raise zipfile.BadZipFile("archive is closed")
+    fp.seek(info.header_offset)
+    head = fp.read(30)
+    if len(head) < 30 or head[:4] != b"PK\x03\x04":
+        raise zipfile.BadZipFile("bad local file header")
+    name_len, extra_len = struct.unpack_from("<HH", head, 26)
+    fp.seek(info.header_offset + 30 + name_len + extra_len)
+    remaining = int(info.compress_size or 0)
+
+    decrypter = None
+    if info.flag_bits & 0x1 and pwd:
+        decrypter = getattr(zipfile, "_ZipDecrypter")(pwd)
+        header = fp.read(12)
+        remaining -= 12
+        if len(header) < 12:
+            raise zipfile.BadZipFile("truncated encryption header")
+        plain_header = decrypter(header)
+        if info.flag_bits & 0x8:
+            check_byte = (getattr(info, "_raw_time", 0) >> 8) & 0xFF
+        else:
+            check_byte = (info.CRC >> 24) & 0xFF
+        if plain_header[11] != check_byte:
+            raise RuntimeError(f"Bad password for file {info.filename!r}")
+
+    def compressed_chunks() -> Iterator[bytes]:
+        nonlocal remaining
+        while remaining > 0:
+            raw = fp.read(min(_ZIP_COMPRESSED_CHUNK, remaining))
+            if not raw:
+                return
+            remaining -= len(raw)
+            yield decrypter(raw) if decrypter is not None else raw
+
+    if info.compress_type == zipfile.ZIP_STORED:
+        for raw in compressed_chunks():
+            for i in range(0, len(raw), _ZIP_CHUNK):
+                yield raw[i : i + _ZIP_CHUNK]
+        return
+
+    if info.compress_type == zipfile.ZIP_DEFLATED:
+        dec = zlib.decompressobj(-zlib.MAX_WBITS)
+        for raw in compressed_chunks():
+            data = raw
+            while data:
+                out = dec.decompress(data, _ZIP_CHUNK)
+                data = dec.unconsumed_tail
+                if out:
+                    yield out
+                if dec.eof:
+                    return
+        tail = dec.flush(_ZIP_CHUNK)
+        if tail:
+            yield tail
+        return
+
+    if info.compress_type == zipfile.ZIP_BZIP2:
+        bdec = bz2.BZ2Decompressor()
+        for raw in compressed_chunks():
+            data = raw
+            while True:
+                out = bdec.decompress(data, max_length=_ZIP_CHUNK)
+                data = b""
+                if out:
+                    yield out
+                if bdec.eof:
+                    return
+                if bdec.needs_input:
+                    break
+        return
+
+    if info.compress_type == zipfile.ZIP_LZMA:
+        # ZIP-LZMA stores raw LZMA1 properties in a 4-byte header; same decoder
+        # as zipfile.LZMADecompressor, but with max_length from the first byte.
+        ldec = None
+        pending = b""
+        for raw in compressed_chunks():
+            pending += raw
+            if ldec is None:
+                if len(pending) < 4:
+                    continue
+                psize = struct.unpack_from("<H", pending, 2)[0]
+                if len(pending) < 4 + psize:
+                    continue
+                props = pending[4 : 4 + psize]
+                pending = pending[4 + psize :]
+                prop = props[0]
+                dict_size = struct.unpack_from("<I", props, 1)[0]
+                ldec = lzma.LZMADecompressor(
+                    lzma.FORMAT_RAW,
+                    filters=[
+                        {
+                            "id": lzma.FILTER_LZMA1,
+                            "dict_size": dict_size,
+                            "lc": prop % 9,
+                            "lp": (prop // 9) % 5,
+                            "pb": prop // 45,
+                        }
+                    ],
+                )
+            while True:
+                out = ldec.decompress(pending, max_length=_ZIP_CHUNK)
+                pending = b""
+                if out:
+                    yield out
+                if ldec.eof:
+                    return
+                if ldec.needs_input:
+                    break
+        return
+
+    raise NotImplementedError("That compression method is not supported")
+
+
+def _consume_zip_member(
+    z: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    limit: int,
+    pwd: bytes | None,
+    keep: bool,
+) -> bytes:
+    cap = min(int(limit), int(info.file_size))
+    parts: list[bytes] = []
+    total = 0
+    crc = 0
+    for chunk in iter_zip_member_chunks(z, info, pwd):
+        total += len(chunk)
+        if total > cap:
+            raise ZipMemberBudgetExceeded(
+                f"inflated more than {cap} bytes "
+                f"(declared file_size={info.file_size}, limit={limit})"
+            )
+        crc = zlib.crc32(chunk, crc)
+        if keep:
+            parts.append(chunk)
+    if total != info.file_size:
+        raise zipfile.BadZipFile(
+            f"member ended at {total} bytes, declared {info.file_size}"
+        )
+    if crc != info.CRC:
+        raise zipfile.BadZipFile(f"Bad CRC-32 for file {info.filename!r}")
+    return b"".join(parts)
+
+
+def read_zip_member_bounded(
+    z: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int, pwd: bytes | None = None
+) -> bytes:
+    """Return a member's bytes, inflating at most min(limit, declared size).
+
+    Raises ZipMemberBudgetExceeded when the stream holds more than that, and
+    zipfile.BadZipFile when it holds less or the CRC does not match.
+    """
+    return _consume_zip_member(z, info, limit, pwd, keep=True)
+
+
+def check_zip_member_bounded(
+    z: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int, pwd: bytes | None = None
+) -> None:
+    """Like read_zip_member_bounded, without keeping the bytes."""
+    _consume_zip_member(z, info, limit, pwd, keep=False)
+
+
+def _single_stream_inner_name(name: str, archive_type: str) -> str:
+    """Inner name of a single-stream file: ``data.csv.gz`` -> ``data.csv``."""
+    suffix = {"gz": ".gz", "bz2": ".bz2", "xz": ".xz"}.get(archive_type, "")
+    if suffix and name.lower().endswith(suffix):
+        return name[: -len(suffix)]
+    return name.rsplit(".", 1)[0] if "." in name else name
 
 
 def _compressed_stream_error(
@@ -508,6 +718,7 @@ def iter_archive_members(
     _cumulative_total_uncompressed: list[int] | None = None,
     _root_archive_name: str | None = None,
     _root_compressed_size: int | None = None,
+    _logical_name: str | None = None,
 ) -> Iterator[tuple[str, bytes]]:
     """
     Yield (member_name, content_bytes) for each file inside the archive whose
@@ -530,6 +741,9 @@ def iter_archive_members(
     if not allowed:
         return
     pw = file_passwords or {}
+    # Name shown in failures and used for single-stream inner names: the member
+    # name for nested archives (written to an anonymous temp file), else the file.
+    display_name = _logical_name or path.name
 
     # Initialize or use shared cumulative counters
     if _cumulative_examined is None:
@@ -537,7 +751,7 @@ def iter_archive_members(
     if _cumulative_total_uncompressed is None:
         _cumulative_total_uncompressed = [0]
     if _root_archive_name is None:
-        _root_archive_name = path.name
+        _root_archive_name = display_name
     if _root_compressed_size is None:
         try:
             _root_compressed_size = max(int(path.stat().st_size), 0)
@@ -622,6 +836,12 @@ def iter_archive_members(
                 # Opaque empty member so the caller does not re-scan the archive.
                 yield (name, b"")
                 return
+            if nested_type in ("gz", "bz2", "xz"):
+                # data.csv.gz is read as data.csv: same extension scope as any
+                # other member (out-of-scope inner files are skipped).
+                inner_ext = Path(_single_stream_inner_name(name, nested_type)).suffix
+                if inner_ext.lower() not in allowed:
+                    return
             with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
                 tmp.write(data)
                 tmp_path = Path(tmp.name)
@@ -642,6 +862,7 @@ def iter_archive_members(
                     _cumulative_total_uncompressed=_cumulative_total_uncompressed,
                     _root_archive_name=_root_archive_name,
                     _root_compressed_size=_root_compressed_size,
+                    _logical_name=name,
                 ):
                     yield (f"{name}|{nested_name}", nested_data)
             finally:
@@ -668,7 +889,20 @@ def iter_archive_members(
                     if info.file_size > max_inner_size:
                         continue
                     try:
-                        data = z.read(name)
+                        data = read_zip_member_bounded(
+                            z,
+                            info,
+                            max_inner_size,
+                            pwd if info.flag_bits & 0x1 else None,
+                        )
+                    except ZipMemberBudgetExceeded as e:
+                        if on_member_read_failure is not None:
+                            on_member_read_failure(
+                                SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                name,
+                                f"{display_name}|{name}: {e}",
+                            )
+                        continue
                     except (
                         RuntimeError,
                         zipfile.BadZipFile,
@@ -687,7 +921,7 @@ def iter_archive_members(
                             on_member_read_failure(
                                 reason,
                                 name,
-                                f"{path.name}|{name}: {type(e).__name__}: {e}",
+                                f"{display_name}|{name}: {type(e).__name__}: {e}",
                             )
                         continue
                     yield from _emit_member(name, data)
@@ -707,8 +941,8 @@ def iter_archive_members(
             if on_member_read_failure is not None:
                 on_member_read_failure(
                     SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
-                    path.name,
-                    f"{path.name}: {type(e).__name__}: {e}",
+                    display_name,
+                    f"{display_name}: {type(e).__name__}: {e}",
                 )
 
         if archive_type != "tar":
@@ -737,8 +971,8 @@ def iter_archive_members(
                 if on_member_read_failure is not None:
                     on_member_read_failure(
                         reason,
-                        path.name,
-                        f"{path.name}: {detail}",
+                        display_name,
+                        f"{display_name}: {detail}",
                     )
                 return
         try:
@@ -817,7 +1051,7 @@ def iter_archive_members(
                             on_member_read_failure(
                                 reason,
                                 name,
-                                f"{path.name}|{name}: {type(e).__name__}: {clean_error(e)}",
+                                f"{display_name}|{name}: {type(e).__name__}: {clean_error(e)}",
                             )
                     return
 
@@ -836,7 +1070,7 @@ def iter_archive_members(
                             on_member_read_failure(
                                 reason,
                                 name,
-                                f"{path.name}|{name}: {type(e).__name__}: {clean_error(e)}",
+                                f"{display_name}|{name}: {type(e).__name__}: {clean_error(e)}",
                             )
                         continue
                     yield from _emit_member(name, data)
@@ -844,8 +1078,8 @@ def iter_archive_members(
             if on_member_read_failure is not None:
                 on_member_read_failure(
                     SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD,
-                    path.name,
-                    f"{path.name}: {type(e).__name__}: {e}",
+                    display_name,
+                    f"{display_name}: {type(e).__name__}: {e}",
                 )
             return
         except (py7zr.Bad7zFile, OSError):
@@ -861,14 +1095,14 @@ def iter_archive_members(
             declared = int(path.stat().st_size)
         except OSError:
             declared = 0
-        if _after_examine(path.name, declared):
+        if _after_examine(display_name, declared):
             return
         if declared > max_inner_size:
             if on_member_read_failure is not None:
                 on_member_read_failure(
                     SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                    path.name,
-                    f"{path.name}: max_inner_size exceeded (size={declared} > {max_inner_size})",
+                    display_name,
+                    f"{display_name}: max_inner_size exceeded (size={declared} > {max_inner_size})",
                 )
             return
 
@@ -887,8 +1121,8 @@ def iter_archive_members(
             if on_member_read_failure is not None:
                 on_member_read_failure(
                     SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
-                    path.name,
-                    f"{path.name}: {type(e).__name__}: {e}",
+                    display_name,
+                    f"{display_name}: {type(e).__name__}: {e}",
                 )
             return
 
@@ -896,8 +1130,8 @@ def iter_archive_members(
             if on_member_read_failure is not None:
                 on_member_read_failure(
                     SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                    path.name,
-                    f"{path.name}: decompressed size {len(data)} exceeds max_inner_size {max_inner_size}",
+                    display_name,
+                    f"{display_name}: decompressed size {len(data)} exceeds max_inner_size {max_inner_size}",
                 )
             return
 
@@ -911,8 +1145,8 @@ def iter_archive_members(
                 if on_member_read_failure is not None:
                     on_member_read_failure(
                         SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                        path.name,
-                        f"{_root_archive_name or path.name}: max_total_uncompressed exceeded (total={_cumulative_total_uncompressed[0]} > {max_total_uncompressed})",
+                        display_name,
+                        f"{_root_archive_name or display_name}: max_total_uncompressed exceeded (total={_cumulative_total_uncompressed[0]} > {max_total_uncompressed})",
                     )
                 return
 
@@ -932,20 +1166,10 @@ def iter_archive_members(
                 if on_member_read_failure is not None:
                     on_member_read_failure(
                         SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                        path.name,
-                        f"{_root_archive_name or path.name}: max_expansion_ratio exceeded (ratio={ratio:.1f} > {max_expansion_ratio})",
+                        display_name,
+                        f"{_root_archive_name or display_name}: max_expansion_ratio exceeded (ratio={ratio:.1f} > {max_expansion_ratio})",
                     )
                 return
 
-        # Yield as single member, keeping the inner extension (e.g., data.csv.gz -> data.csv)
-        # Remove only the compression suffix (.gz, .bz2, .xz)
-        if archive_type == "gz" and path.name.endswith(".gz"):
-            base_name = path.name[:-3]
-        elif archive_type == "bz2" and path.name.endswith(".bz2"):
-            base_name = path.name[:-4]
-        elif archive_type == "xz" and path.name.endswith(".xz"):
-            base_name = path.name[:-3]
-        else:
-            base_name = path.name.rsplit(".", 1)[0] if "." in path.name else path.name
-        member_name = base_name
+        member_name = _single_stream_inner_name(Path(display_name).name, archive_type)
         yield (member_name, data)

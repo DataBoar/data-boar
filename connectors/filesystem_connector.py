@@ -38,8 +38,12 @@ from core.archives import (
     describe_archive_type_mismatch,
     detect_archive_type,
     iter_archive_members,
+    ZipMemberBudgetExceeded,
+    check_zip_member_bounded,
     is_supported_archive,
+    iter_zip_member_chunks,
     normalize_compressed_extensions,
+    read_zip_member_bounded,
     path_has_compressed_extension,
 )
 
@@ -198,8 +202,8 @@ def _is_odf_encrypted(path: Path) -> bool:
 # hands compressed bytes to BZ2/LZMA decompressors WITHOUT max_length, so a
 # member whose declared file_size lies (100) but really holds hundreds of MiB
 # inflates the whole stream in one allocation before truncating to the lie.
-_ODF_ZIP_CHUNK = 64 * 1024
-_ODF_COMPRESSED_CHUNK = 64 * 1024
+# The chunked reader lives in core.archives and is shared with the zip branch
+# and the OOXML/ODF pre-check (#2288).
 
 
 class _ODFZipBudgetExceeded(Exception):
@@ -207,110 +211,8 @@ class _ODFZipBudgetExceeded(Exception):
 
 
 def _iter_odf_zip_member_chunks(z, info):
-    """Yield inflated chunks of one ZIP member, each bounded by _ODF_ZIP_CHUNK."""
-    import bz2
-    import struct
-    import zipfile
-    import zlib
-
-    fp = z.fp
-    if fp is None:
-        raise zipfile.BadZipFile("archive is closed")
-    fp.seek(info.header_offset)
-    head = fp.read(30)
-    if len(head) < 30 or head[:4] != b"PK\x03\x04":
-        raise zipfile.BadZipFile("bad local file header")
-    name_len, extra_len = struct.unpack_from("<HH", head, 26)
-    fp.seek(info.header_offset + 30 + name_len + extra_len)
-    remaining = int(info.compress_size or 0)
-
-    def compressed_chunks():
-        nonlocal remaining
-        while remaining > 0:
-            raw = fp.read(min(_ODF_COMPRESSED_CHUNK, remaining))
-            if not raw:
-                return
-            remaining -= len(raw)
-            yield raw
-
-    if info.compress_type == zipfile.ZIP_STORED:
-        for raw in compressed_chunks():
-            for i in range(0, len(raw), _ODF_ZIP_CHUNK):
-                yield raw[i : i + _ODF_ZIP_CHUNK]
-        return
-
-    if info.compress_type == zipfile.ZIP_DEFLATED:
-        dec = zlib.decompressobj(-zlib.MAX_WBITS)
-        for raw in compressed_chunks():
-            data = raw
-            while data:
-                out = dec.decompress(data, _ODF_ZIP_CHUNK)
-                data = dec.unconsumed_tail
-                if out:
-                    yield out
-                if dec.eof:
-                    return
-        tail = dec.flush(_ODF_ZIP_CHUNK)
-        if tail:
-            yield tail
-        return
-
-    if info.compress_type == zipfile.ZIP_BZIP2:
-        dec = bz2.BZ2Decompressor()
-        for raw in compressed_chunks():
-            data = raw
-            while True:
-                out = dec.decompress(data, max_length=_ODF_ZIP_CHUNK)
-                data = b""
-                if out:
-                    yield out
-                if dec.eof or dec.needs_input:
-                    break
-        return
-
-    if info.compress_type == zipfile.ZIP_LZMA:
-        import lzma
-
-        # ZIP-LZMA stores raw LZMA1 properties in a 4-byte header; this is the
-        # same decoder zipfile.LZMADecompressor uses, but we keep max_length
-        # from the very first payload byte (zipfile drops it).
-        dec = None
-        pending = b""
-        for raw in compressed_chunks():
-            pending += raw
-            if dec is None:
-                if len(pending) < 4:
-                    continue
-                psize = struct.unpack_from("<H", pending, 2)[0]
-                if len(pending) < 4 + psize:
-                    continue
-                props = pending[4 : 4 + psize]
-                pending = pending[4 + psize :]
-                # LZMA1 properties: prop byte (lc/lp/pb) + uint32 dict_size.
-                prop = props[0]
-                dict_size = struct.unpack_from("<I", props, 1)[0]
-                dec = lzma.LZMADecompressor(
-                    lzma.FORMAT_RAW,
-                    filters=[
-                        {
-                            "id": lzma.FILTER_LZMA1,
-                            "dict_size": dict_size,
-                            "lc": prop % 9,
-                            "lp": (prop // 9) % 5,
-                            "pb": prop // 45,
-                        }
-                    ],
-                )
-            while True:
-                out = dec.decompress(pending, max_length=_ODF_ZIP_CHUNK)
-                pending = b""
-                if out:
-                    yield out
-                if dec.eof or dec.needs_input:
-                    break
-        return
-
-    raise zipfile.BadZipFile("unsupported ZIP compression")
+    """Yield inflated chunks of one ZIP member, each bounded to 64 KiB."""
+    return iter_zip_member_chunks(z, info)
 
 
 def _read_odf_zip_members(z, wanted, caps, total_cap, on_budget_exceeded):
@@ -672,7 +574,9 @@ def _check_ooxml_archive_limits(
 
     Returns True if limits are OK, False if a budget was exceeded (failure recorded).
     """
+    import lzma
     import zipfile
+    import zlib
 
     # For documents (docx, xlsx, pptx, odt, ods, odp), use larger default per-part limit (200 MiB)
     inner_size_limit = max_inner_size or (
@@ -750,6 +654,27 @@ def _check_ooxml_archive_limits(
                         f"max_expansion_ratio exceeded (ratio={ratio:.1f} > {max_expansion_ratio})",
                     ):
                         return False
+            # The declared sizes passed; now inflate each member in bounded
+            # chunks and count the real bytes, because the reader library calls
+            # z.read() and trusts file_size (#2288). Only an overrun is a budget
+            # failure; other read errors stay with the reader, as before.
+            for info in z.infolist():
+                if info.is_dir() or info.flag_bits & 0x1:
+                    continue
+                try:
+                    check_zip_member_bounded(z, info, inner_size_limit)
+                except ZipMemberBudgetExceeded as e:
+                    _budget_exceeded(info.filename, str(e))
+                    return False
+                except (
+                    zipfile.BadZipFile,
+                    NotImplementedError,
+                    RuntimeError,
+                    EOFError,
+                    zlib.error,
+                    lzma.LZMAError,
+                ):
+                    continue
             return True
     except (zipfile.BadZipFile, OSError):
         return True  # Let the document reader handle the error
@@ -1503,12 +1428,34 @@ def _read_text_sample(
                             if isinstance(password, str)
                             else password
                         )
+                    pwd_bytes = (
+                        (
+                            password.encode("utf-8")
+                            if isinstance(password, str)
+                            else password
+                        )
+                        if password
+                        else None
+                    )
+                    slide_limit = max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE
                     parts = []
-                    for name in z.namelist():
+                    for info in z.infolist():
+                        name = info.filename
                         if name.startswith("ppt/slides/slide") and name.endswith(
                             ".xml"
                         ):
-                            data = z.read(name).decode("utf-8", errors="replace")
+                            try:
+                                raw = read_zip_member_bounded(
+                                    z, info, slide_limit, pwd_bytes
+                                )
+                            except ZipMemberBudgetExceeded as e:
+                                if on_read_barrier is not None:
+                                    on_read_barrier(
+                                        SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                        f"{path.name}|{name}: {e}",
+                                    )
+                                return finalize("")
+                            data = raw.decode("utf-8", errors="replace")
                             import re
 
                             parts.append(re.sub(r"<[^>]+>", " ", data))
