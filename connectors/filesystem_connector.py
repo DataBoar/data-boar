@@ -663,8 +663,13 @@ def _check_ooxml_archive_limits(
                     continue
                 try:
                     check_zip_member_bounded(z, info, inner_size_limit)
-                except ZipMemberBudgetExceeded as e:
-                    _budget_exceeded(info.filename, str(e))
+                except ZipMemberBudgetExceeded:
+                    _budget_exceeded(
+                        info.filename,
+                        "inflated past its declared size or max_inner_size "
+                        f"(declared file_size={info.file_size}, "
+                        f"limit={inner_size_limit})",
+                    )
                     return False
                 except (
                     zipfile.BadZipFile,
