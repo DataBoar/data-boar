@@ -59,6 +59,24 @@ Recorte operacional, subordinado a `docs/plans/PLANS_TODO.md` (fonte única de s
 | 10 | Corrigir contagem de skips do CI: remover 30 casos vacuos e separar os 7 `xfail` pendentes do teto — destrava testes TDD antes do código (#2400) | [5.2] #2401 | PR #2402 mesclada em 30/nov; falta conferir o aceite e fechar a #2401 | dev externo (opencode) |
 | 11 | Gate: o passo Rust Build do `check-all.sh` busca as crates travadas antes de ficar offline (sem isso o pré-voo falha em cache frio) | #2417 | Feita: PR #2421 mesclada em 01/dez/2026 (590e1c86), issue fechada. A PR levou também o rascunho não revisado do desenho da #2367 | dev externo (opencode) |
 
+### Ordem da v1.8.1 (14/dez/2026, comentários da #2520)
+
+Vale sobre a tabela de 30/nov acima, que fica como histórico.
+
+| Ordem | Entrega | Issues |
+|---:|---|---|
+| 1 | ODF 1.4 cifrado e limites de descompressão | PR #2569 |
+| 2 | Segurança: advisory GHSA-pqjm-vwqp-w7q3 (correção pequena na 1.8.1; detalhe só no advisory) e demais advisories em rascunho; política de host nos envios autenticados | #2578 |
+| 3 | Integração: MinIO real, demo pelo Docker, drivers NoSQL pelo `/extras` (imagem continua leve) e Datadog | #2519, #2544, #2518, #2521 |
+| 4 | Demo com upload, como já priorizada | #2280, #2288, #2324, #2540 |
+| 5 | O relatório diz o que não leu | #2524, #2570, #2560 |
+| 6 | O que se anuncia e o que se instala | #2579, #2525, #2526 |
+| 7 | Texto das recomendações do relatório (veio da v1.8.3) | #2527 |
+| 8 | Ensaio, empacotamento e publicação | #2541, #2189, #2156, #2520 |
+| Se couber | Senão vai para a v1.8.2 | #2583 |
+
+#2537 espera decisão do titular.
+
 ### Item à parte (aberto em 30/nov, fora da ordem acima)
 
 | ID | Entrega | Issue | Estado | Quem |
@@ -127,7 +145,7 @@ A tabela de trilhas dá a T1 e a T2 o escopo que o épico #2410 e o `PLANS_TODO.
 
 ## Épica da POC enterprise: integrações de saída e sonda de vetores (T19, ordem do operador, 09/dez/2026)
 
-Parceiro enterprise (WeAI, plataforma tipo Cortex: Postgres + pgvector, S3 compatível). **Uma PR épica** (`Closes #2487` e `Closes #2488`), sem draft, `check-all` 0 no SHA exato, revisão só pré-PR e pós-PR. Executor da implementação: **Cursor composer-2.5**, por ordem do operador de 09/dez (velocidade, como na #2436); justificativa por tarefa na issue. Signal e WhatsApp ficam fora. Demo: Postgres+pgvector sintético (`kb`, `memory`) varrido ponta a ponta, com tabela RAG achada, PII no texto, flag de derivada de PII, sonda V2 com score e push S1 a um endpoint de teste. Opt-in desligado por padrão e nenhum valor de PII em log.
+Parceiro enterprise (plataforma: Postgres + pgvector, S3 compatível). **Uma PR épica** (`Closes #2487` e `Closes #2488`), sem draft, `check-all` 0 no SHA exato, revisão só pré-PR e pós-PR. Executor da implementação: **Cursor composer-2.5**, por ordem do operador de 09/dez (velocidade, como na #2436); justificativa por tarefa na issue. Signal e WhatsApp ficam fora. Demo: Postgres+pgvector sintético (`kb`, `memory`) varrido ponta a ponta, com tabela RAG achada, PII no texto, flag de derivada de PII, sonda V2 com score e push S1 a um endpoint de teste. Opt-in desligado por padrão e nenhum valor de PII em log.
 
 | ID | Tarefa | Issue | Demo | Área |
 | --- | --- | --- | --- | --- |
