@@ -1419,6 +1419,9 @@ def _read_text_sample(
             if result is not None:
                 return finalize(result)
             # Fallback to ZIP-based password (legacy)
+            import lzma
+            import zlib
+
             try:
                 with zipfile.ZipFile(path, "r") as z:
                     password = pw.get(ext) or pw.get("default")
@@ -1455,6 +1458,20 @@ def _read_text_sample(
                                         f"{path.name}|{name}: {e}",
                                     )
                                 return finalize("")
+                            except (
+                                zipfile.BadZipFile,
+                                NotImplementedError,
+                                RuntimeError,
+                                EOFError,
+                                zlib.error,
+                                lzma.LZMAError,
+                            ) as e:
+                                if on_read_barrier is not None:
+                                    on_read_barrier(
+                                        SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
+                                        f"{path.name}|{name}: {type(e).__name__}: {e}",
+                                    )
+                                continue
                             data = raw.decode("utf-8", errors="replace")
                             import re
 

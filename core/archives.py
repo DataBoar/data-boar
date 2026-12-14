@@ -379,6 +379,10 @@ def iter_zip_member_chunks(
                 if len(pending) < 4:
                     continue
                 psize = struct.unpack_from("<H", pending, 2)[0]
+                if psize < 5:
+                    raise zipfile.BadZipFile(
+                        f"invalid LZMA properties size {psize} for {info.filename!r}"
+                    )
                 if len(pending) < 4 + psize:
                     continue
                 props = pending[4 : 4 + psize]
@@ -457,6 +461,11 @@ def check_zip_member_bounded(
 ) -> None:
     """Like read_zip_member_bounded, without keeping the bytes."""
     _consume_zip_member(z, info, limit, pwd, keep=False)
+
+
+def _has_single_stream_suffix(name: str, archive_type: str) -> bool:
+    suffix = {"gz": ".gz", "bz2": ".bz2", "xz": ".xz"}.get(archive_type, "")
+    return bool(suffix) and name.lower().endswith(suffix)
 
 
 def _single_stream_inner_name(name: str, archive_type: str) -> str:
@@ -837,10 +846,24 @@ def iter_archive_members(
                 yield (name, b"")
                 return
             if nested_type in ("gz", "bz2", "xz"):
-                # data.csv.gz is read as data.csv: same extension scope as any
-                # other member (out-of-scope inner files are skipped).
-                inner_ext = Path(_single_stream_inner_name(name, nested_type)).suffix
-                if inner_ext.lower() not in allowed:
+                # data.csv.gz is read as data.csv. The inner name sets the scope
+                # only when the member name really ends in the compressor suffix;
+                # otherwise (magic and name disagree) the member name does. A
+                # compressed member skipped for scope is recorded, never silent.
+                if _has_single_stream_suffix(name, nested_type):
+                    scope_name = _single_stream_inner_name(name, nested_type)
+                else:
+                    scope_name = name
+                scope_ext = Path(scope_name).suffix.lower()
+                if scope_ext not in allowed:
+                    if on_member_read_failure is not None:
+                        on_member_read_failure(
+                            SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
+                            name,
+                            f"{_root_archive_name}|{name}: compressed member not "
+                            f"scanned: inner name {Path(scope_name).name!r} is "
+                            "outside the configured extensions",
+                        )
                     return
             with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
                 tmp.write(data)
@@ -1171,5 +1194,12 @@ def iter_archive_members(
                     )
                 return
 
-        member_name = _single_stream_inner_name(Path(display_name).name, archive_type)
+        base = Path(display_name).name
+        if _logical_name is not None and not _has_single_stream_suffix(
+            base, archive_type
+        ):
+            # Nested member whose name lacks the compressor suffix: keep it.
+            member_name = base
+        else:
+            member_name = _single_stream_inner_name(base, archive_type)
         yield (member_name, data)
