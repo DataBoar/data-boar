@@ -8,15 +8,63 @@ from __future__ import annotations
 
 import re
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
+from core.archives import (
+    SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+    SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
+    ZipMemberBudgetExceeded,
+    ZipMemberReadFailure,
+    read_zip_member_bounded,
+)
 
-def sample_epub_text(path: Path, max_chars: int) -> str:
-    """OCF EPUB: read XHTML/HTML members from the ZIP; strip tags; bounded."""
+# Per-member cap for EPUB chapters; same default as other ZIP-based documents.
+DEFAULT_MAX_EPUB_MEMBER_SIZE = 200 * 1024 * 1024
+
+
+def sample_epub_text(
+    path: Path,
+    max_chars: int,
+    on_read_barrier: Callable[[str, str], None] | None = None,
+    max_member_size: int = DEFAULT_MAX_EPUB_MEMBER_SIZE,
+) -> str:
+    """OCF EPUB: read XHTML/HTML members from the ZIP; strip tags; bounded.
+
+    Members are read with the shared bounded reader (#2288): a member that
+    inflates past its declared size or *max_member_size* records
+    ``archive_budget_exceeded`` and stops the file; any other member error
+    records its reason and the next member is read.
+    """
+
+    def record(reason: str, detail: str) -> None:
+        if on_read_barrier is not None:
+            on_read_barrier(reason, f"{path.name}|{detail}")
+
+    def read_member(z: zipfile.ZipFile, name: str) -> bytes | None:
+        info = z.getinfo(name)
+        try:
+            return read_zip_member_bounded(z, info, max_member_size)
+        except ZipMemberBudgetExceeded:
+            record(
+                SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                f"{name}: inflated past its declared size or the member limit "
+                f"(declared file_size={info.file_size}, limit={max_member_size})",
+            )
+            raise
+        except ZipMemberReadFailure as e:
+            record(e.reason, f"{name}: {e.detail}")
+            return None
+
     parts: list[str] = []
     total = 0
     try:
-        with zipfile.ZipFile(path, "r") as z:
+        z = zipfile.ZipFile(path, "r")
+    except (zipfile.BadZipFile, OSError) as e:
+        record(SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR, f"{type(e).__name__}: {e}")
+        return ""
+    try:
+        with z:
             names = z.namelist()
             # Optional: follow container.xml for OPF path (fallback: scan all html/xhtml)
             opf_names = [n for n in names if n.lower().endswith(".opf")]
@@ -28,8 +76,9 @@ def sample_epub_text(path: Path, max_chars: int) -> str:
             ]
             to_read = html_names
             if not to_read and opf_names:
-                try:
-                    opf_xml = z.read(opf_names[0]).decode("utf-8", errors="replace")
+                opf_raw = read_member(z, opf_names[0])
+                if opf_raw is not None:
+                    opf_xml = opf_raw.decode("utf-8", errors="replace")
                     # spine itemrefs -> hrefs (lightweight; namespaces vary)
                     for m in re.finditer(
                         r'href\s*=\s*["\']([^"\']+\.(?:xhtml|html|htm))["\']',
@@ -41,25 +90,28 @@ def sample_epub_text(path: Path, max_chars: int) -> str:
                             if n.endswith(href) or n.endswith("/" + href):
                                 to_read.append(n)
                                 break
-                except Exception:
-                    to_read = html_names
             for name in to_read[:200]:
                 if total >= max_chars:
                     break
                 low = name.lower()
                 if low.endswith(".opf"):
                     continue
-                try:
-                    raw = z.read(name).decode("utf-8", errors="replace")
-                except Exception:
+                data = read_member(z, name)
+                if data is None:
                     continue
+                raw = data.decode("utf-8", errors="replace")
                 # Strip tags; keep text nodes roughly
                 text = re.sub(r"<[^>]+>", " ", raw)
                 text = re.sub(r"\s+", " ", text).strip()
                 if text:
                     parts.append(text)
                     total += len(text)
-    except Exception:
+    except ZipMemberBudgetExceeded:
+        return ""  # recorded by read_member; the file is not read further
+    except Exception as e:
+        # Not a member decompression error (those are handled per member):
+        # recorded, never dropped silently, and the scan goes on.
+        record(SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR, f"{type(e).__name__}: {e}")
         return ""
     out = " ".join(parts)
     return out[:max_chars]

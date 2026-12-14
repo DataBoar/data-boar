@@ -39,6 +39,7 @@ from core.archives import (
     detect_archive_type,
     iter_archive_members,
     ZipMemberBudgetExceeded,
+    ZipMemberReadFailure,
     check_zip_member_bounded,
     is_supported_archive,
     iter_zip_member_chunks,
@@ -574,9 +575,7 @@ def _check_ooxml_archive_limits(
 
     Returns True if limits are OK, False if a budget was exceeded (failure recorded).
     """
-    import lzma
     import zipfile
-    import zlib
 
     # For documents (docx, xlsx, pptx, odt, ods, odp), use larger default per-part limit (200 MiB)
     inner_size_limit = max_inner_size or (
@@ -598,91 +597,90 @@ def _check_ooxml_archive_limits(
         compressed_size = 0
 
     try:
-        with zipfile.ZipFile(path, "r") as z:
-            examined = 0
-            total_uncompressed = 0
+        z = zipfile.ZipFile(path, "r")
+    except (zipfile.BadZipFile, OSError):
+        # Not a readable ZIP at all (e.g. legacy .xls): the reader decides.
+        # Applies only to opening the file, never to a member (#2288).
+        return True
+    with z:
+        examined = 0
+        total_uncompressed = 0
 
-            def _budget_exceeded(member_label: str, detail: str) -> bool:
+        def _budget_exceeded(member_label: str, detail: str) -> bool:
+            if on_read_barrier is not None:
+                on_read_barrier(
+                    SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                    f"{path.name}|{member_label}: {detail}",
+                )
+            return True
+
+        for name in z.namelist():
+            if name.endswith("/"):
+                continue
+            try:
+                info = z.getinfo(name)
+            except KeyError:
+                continue
+            declared = info.file_size
+            if declared > inner_size_limit:
+                if _budget_exceeded(
+                    name,
+                    f"max_inner_size exceeded (size={declared} > {inner_size_limit})",
+                ):
+                    return False
+            examined += 1
+            total_uncompressed += max(int(declared), 0)
+            if max_members is not None and examined > max_members:
+                if _budget_exceeded(
+                    name,
+                    f"max_members exceeded (examined={examined} > {max_members})",
+                ):
+                    return False
+            if (
+                max_total_uncompressed is not None
+                and total_uncompressed > max_total_uncompressed
+            ):
+                if _budget_exceeded(
+                    name,
+                    f"max_total_uncompressed exceeded (total={total_uncompressed} > {max_total_uncompressed})",
+                ):
+                    return False
+            if (
+                max_expansion_ratio is not None
+                and compressed_size > 0
+                and math.isfinite(float(max_expansion_ratio))
+                and (total_uncompressed / compressed_size) > float(max_expansion_ratio)
+            ):
+                ratio = total_uncompressed / compressed_size
+                if _budget_exceeded(
+                    name,
+                    f"max_expansion_ratio exceeded (ratio={ratio:.1f} > {max_expansion_ratio})",
+                ):
+                    return False
+        # The declared sizes passed; now inflate each member in bounded
+        # chunks and count the real bytes, because the reader library calls
+        # z.read() and trusts file_size (#2288). An overrun rejects the file;
+        # any other error records the member and the check goes on.
+        for info in z.infolist():
+            if info.is_dir() or info.flag_bits & 0x1:
+                continue
+            try:
+                check_zip_member_bounded(z, info, inner_size_limit)
+            except ZipMemberBudgetExceeded:
+                _budget_exceeded(
+                    info.filename,
+                    "inflated past its declared size or max_inner_size "
+                    f"(declared file_size={info.file_size}, "
+                    f"limit={inner_size_limit})",
+                )
+                return False
+            except ZipMemberReadFailure as e:
                 if on_read_barrier is not None:
                     on_read_barrier(
-                        SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                        f"{path.name}|{member_label}: {detail}",
+                        e.reason, f"{path.name}|{info.filename}: {e.detail}"
                     )
-                return True
-
-            for name in z.namelist():
-                if name.endswith("/"):
-                    continue
-                try:
-                    info = z.getinfo(name)
-                except KeyError:
-                    continue
-                declared = info.file_size
-                if declared > inner_size_limit:
-                    if _budget_exceeded(
-                        name,
-                        f"max_inner_size exceeded (size={declared} > {inner_size_limit})",
-                    ):
-                        return False
-                examined += 1
-                total_uncompressed += max(int(declared), 0)
-                if max_members is not None and examined > max_members:
-                    if _budget_exceeded(
-                        name,
-                        f"max_members exceeded (examined={examined} > {max_members})",
-                    ):
-                        return False
-                if (
-                    max_total_uncompressed is not None
-                    and total_uncompressed > max_total_uncompressed
-                ):
-                    if _budget_exceeded(
-                        name,
-                        f"max_total_uncompressed exceeded (total={total_uncompressed} > {max_total_uncompressed})",
-                    ):
-                        return False
-                if (
-                    max_expansion_ratio is not None
-                    and compressed_size > 0
-                    and math.isfinite(float(max_expansion_ratio))
-                    and (total_uncompressed / compressed_size)
-                    > float(max_expansion_ratio)
-                ):
-                    ratio = total_uncompressed / compressed_size
-                    if _budget_exceeded(
-                        name,
-                        f"max_expansion_ratio exceeded (ratio={ratio:.1f} > {max_expansion_ratio})",
-                    ):
-                        return False
-            # The declared sizes passed; now inflate each member in bounded
-            # chunks and count the real bytes, because the reader library calls
-            # z.read() and trusts file_size (#2288). Only an overrun is a budget
-            # failure; other read errors stay with the reader, as before.
-            for info in z.infolist():
-                if info.is_dir() or info.flag_bits & 0x1:
-                    continue
-                try:
-                    check_zip_member_bounded(z, info, inner_size_limit)
-                except ZipMemberBudgetExceeded:
-                    _budget_exceeded(
-                        info.filename,
-                        "inflated past its declared size or max_inner_size "
-                        f"(declared file_size={info.file_size}, "
-                        f"limit={inner_size_limit})",
-                    )
-                    return False
-                except (
-                    zipfile.BadZipFile,
-                    NotImplementedError,
-                    RuntimeError,
-                    EOFError,
-                    zlib.error,
-                    lzma.LZMAError,
-                ):
-                    continue
-            return True
-    except (zipfile.BadZipFile, OSError):
-        return True  # Let the document reader handle the error
+                continue
+        return True
 
 
 def _clamp_max_members(raw: int | None) -> int:
@@ -1424,9 +1422,6 @@ def _read_text_sample(
             if result is not None:
                 return finalize(result)
             # Fallback to ZIP-based password (legacy)
-            import lzma
-            import zlib
-
             try:
                 with zipfile.ZipFile(path, "r") as z:
                     password = pw.get(ext) or pw.get("default")
@@ -1463,18 +1458,10 @@ def _read_text_sample(
                                         f"{path.name}|{name}: {e}",
                                     )
                                 return finalize("")
-                            except (
-                                zipfile.BadZipFile,
-                                NotImplementedError,
-                                RuntimeError,
-                                EOFError,
-                                zlib.error,
-                                lzma.LZMAError,
-                            ) as e:
+                            except ZipMemberReadFailure as e:
                                 if on_read_barrier is not None:
                                     on_read_barrier(
-                                        SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
-                                        f"{path.name}|{name}: {type(e).__name__}: {e}",
+                                        e.reason, f"{path.name}|{name}: {e.detail}"
                                     )
                                 continue
                             data = raw.decode("utf-8", errors="replace")
@@ -1502,7 +1489,14 @@ def _read_text_sample(
         if ext == ".epub":
             from connectors.data_soup_formats import sample_epub_text
 
-            return finalize(sample_epub_text(path, max_chars))
+            return finalize(
+                sample_epub_text(
+                    path,
+                    max_chars,
+                    on_read_barrier,
+                    max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE,
+                )
+            )
         from core.licensing.augmented_scan import (
             DATA_SOUP_EXTRA_EXTENSIONS,
             data_soup_formats_allowed,

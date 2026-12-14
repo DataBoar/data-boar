@@ -445,22 +445,67 @@ def _consume_zip_member(
     return b"".join(parts)
 
 
+class ZipMemberReadFailure(Exception):
+    """Any error while decompressing one ZIP member, other than the budget.
+
+    Carries the ``scan_failures`` reason and a detail. Callers record it and go
+    on to the next member (#2288): one unreadable member never ends the checks
+    of the others nor lets the file through silently.
+    """
+
+    def __init__(self, member: str, reason: str, detail: str) -> None:
+        super().__init__(detail)
+        self.member = member
+        self.reason = reason
+        self.detail = detail
+
+
+def _checked_zip_member(
+    z: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    limit: int,
+    pwd: bytes | None,
+    keep: bool,
+) -> bytes:
+    """The one rule for reading a ZIP member (#2288).
+
+    ZipMemberBudgetExceeded passes through unchanged (the budget is handled
+    first); any other error while decompressing becomes ZipMemberReadFailure.
+    The error list is not enumerated: bz2 raises OSError, LZMA headers can
+    raise struct.error, and the next decoder may raise something else.
+    """
+    try:
+        return _consume_zip_member(z, info, limit, pwd, keep=keep)
+    except ZipMemberBudgetExceeded:
+        raise
+    except Exception as e:
+        reason = classify_zip_member_read_failure(
+            e,
+            encrypted=bool(info.flag_bits & 0x1),
+            password_provided=bool(pwd),
+        )
+        raise ZipMemberReadFailure(
+            info.filename, reason, f"{type(e).__name__}: {e}"
+        ) from e
+
+
 def read_zip_member_bounded(
     z: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int, pwd: bytes | None = None
 ) -> bytes:
     """Return a member's bytes, inflating at most min(limit, declared size).
 
     Raises ZipMemberBudgetExceeded when the stream holds more than that, and
-    zipfile.BadZipFile when it holds less or the CRC does not match.
+    ZipMemberReadFailure for any other error (shorter stream, bad CRC, bad
+    password, corrupted or unsupported stream).
     """
-    return _consume_zip_member(z, info, limit, pwd, keep=True)
+    return _checked_zip_member(z, info, limit, pwd, keep=True)
 
 
 def check_zip_member_bounded(
     z: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int, pwd: bytes | None = None
 ) -> None:
     """Like read_zip_member_bounded, without keeping the bytes."""
-    _consume_zip_member(z, info, limit, pwd, keep=False)
+    _checked_zip_member(z, info, limit, pwd, keep=False)
 
 
 def _has_single_stream_suffix(name: str, archive_type: str) -> bool:
@@ -926,25 +971,12 @@ def iter_archive_members(
                                 f"{display_name}|{name}: {e}",
                             )
                         continue
-                    except (
-                        RuntimeError,
-                        zipfile.BadZipFile,
-                        zlib.error,
-                        EOFError,
-                        lzma.LZMAError,
-                        OSError,
-                    ) as e:
+                    except ZipMemberReadFailure as e:
                         if on_member_read_failure is not None:
-                            encrypted = bool(info.flag_bits & 0x1)
-                            reason = classify_zip_member_read_failure(
-                                e,
-                                encrypted=encrypted,
-                                password_provided=bool(pwd),
-                            )
                             on_member_read_failure(
-                                reason,
+                                e.reason,
                                 name,
-                                f"{display_name}|{name}: {type(e).__name__}: {e}",
+                                f"{display_name}|{name}: {e.detail}",
                             )
                         continue
                     yield from _emit_member(name, data)
