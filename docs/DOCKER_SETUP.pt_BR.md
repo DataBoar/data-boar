@@ -36,9 +36,58 @@ A imagem publicada é **enxuta de propósito**: instala só os grupos SQL base d
 
 **Extensão em runtime (sem shell, sem pip na imagem):**
 
-1. Monte um pack de wheels ABI-compatível com o Python da imagem (**cp314t** — a imagem publicada é free-threaded) — tipicamente `pip install --target ./extras-pack "data-boar[nosql,shares,…]"` ou wheels do canal wheelhouse do projeto.
+1. Gere o pack de wheels ABI-compatível com o script do repositório (ele lê o extra de `[project.optional-dependencies]` no `pyproject.toml`):
+
+   ```bash
+   python3 scripts/build_extras_pack.py --extra nosql --out ./extras-pack
+   ```
+
+   O Python da imagem é **cp314t** (3.14 free-threaded), então o script resolve wheels com `--python-version 3.14 --implementation cp --abi cp314t`, confere todas as tags `WHEEL` e grava `extras-pack.json` com o inventário. Um pack com wheels de GIL ligado ou de outra minor é recusado antes da montagem. No `nosql`, os pacotes são **`pymongo`** (MongoDB) e **`redis`** (Redis). O script normaliza as permissões (diretórios `0755`, arquivos `0644`, executáveis continuam executáveis) para o usuário da imagem **UID 65532** ler o pack mesmo com umask `007` no host; um pack montado de outro lugar também precisa estar legível por esse UID.
 2. Monte somente leitura: `-v /caminho/extras-pack:/extras:ro` (uid nonroot **65532**; sem `--user 0`).
 3. A imagem define **`PYTHONPATH=/extras:/app`** (`/extras` primeiro, depois `/app`) e **`VOLUME ["/extras"]`**.
+
+## Varredura de MongoDB e Redis com o pack `nosql` (#2518)
+
+Exemplo de `config.yaml` (o pack só fornece os conectores):
+
+```yaml
+targets:
+  - name: Cache Redis
+    type: database
+    driver: redis
+    host: redis
+    port: 6379
+    allow_private_networks: true  # opt-in para rede lab/privada (#832)
+  - name: Clientes MongoDB
+    type: database
+    driver: mongodb
+    host: mongodb
+    port: 27017
+    database: customers
+    allow_private_networks: true
+```
+
+**Docker / podman run** (os dois runtimes usam a mesma sintaxe de montagem):
+
+```bash
+python3 scripts/build_extras_pack.py --extra nosql --out ./extras-pack
+docker run --rm -v "$PWD/extras-pack:/extras:ro" -v "$PWD/config.yaml:/data/config.yaml:ro" \
+  fabioleitao/data_boar:latest
+# podman funciona igual:
+podman run --rm -v "$PWD/extras-pack:/extras:ro" -v "$PWD/config.yaml:/data/config.yaml:ro" \
+  fabioleitao/data_boar:latest
+```
+
+**Docker Swarm (stack):** gere o pack em cada nó (ou em storage compartilhado) e aplique o stack base com o override [deploy/docker-compose.extras-nosql.example.yml](../deploy/docker-compose.extras-nosql.example.yml):
+
+```bash
+docker stack deploy -c deploy/docker-compose.yml \
+  -c deploy/docker-compose.extras-nosql.example.yml data-boar-audit
+```
+
+**Kubernetes:** o mesmo pack é montado somente leitura em `/extras` com volume `hostPath` — exemplo completo em [deploy/kubernetes/extras-nosql.example.yaml](../deploy/kubernetes/extras-nosql.example.yaml) (`kubectl apply -f` no ConfigMap e no Deployment). Sem cluster, o `podman play kube` executa esse YAML de Kubernetes localmente com `--configmap`.
+
+Depois de montar, confirme com `python main.py --check-extras` dentro do container: a linha `nosql` mostra origem `/extras`. Veja também [deploy/README.md](../deploy/README.md).
 
 **Diagnóstico primeiro:** `python main.py --check-extras` lista cada extra × estado × origem (imagem vs `/extras`). O smoke pós-build (`scripts/docker/docker-image-smoke.sh`) **falha** se algum extra com `in_artifact: true` no `EXTRAS_MANIFEST.json` não importar.
 

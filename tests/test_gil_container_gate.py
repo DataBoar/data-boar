@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import patch
 
@@ -26,7 +27,7 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(autouse=True)
-def _reset_license_guard() -> None:
+def _reset_license_guard() -> Iterator[None]:
     reset_license_guard_for_tests()
     yield
     reset_license_guard_for_tests()

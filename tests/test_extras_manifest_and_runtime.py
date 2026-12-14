@@ -321,7 +321,7 @@ def test_dockerfile_has_extras_runtime_extension() -> None:
     assert 'VOLUME ["/extras"]' in text
     assert "ENV PYTHONPATH=/extras:/app" in text
     assert "DATA_BOAR_MACHINE_SEED" in text
-    assert '"/app[sql-community,mssql,oracle,nosql]"' in text
+    assert '"/app[sql-community,mssql,oracle]"' in text
     assert "generate_extras_manifest.py" in text
     assert "EXTRAS_MANIFEST.json" in text
     nogil = (REPO / "Dockerfile.nogil").read_text(encoding="utf-8")

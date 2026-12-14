@@ -95,7 +95,7 @@ def test_dockerfile_extras_runtime_extension_point() -> None:
     assert 'VOLUME ["/extras"]' in text
     assert "ENV PYTHONPATH=/extras:/app" in text
     assert "DATA_BOAR_MACHINE_SEED" in text
-    assert '"/app[sql-community,mssql,oracle,nosql]"' in text
+    assert '"/app[sql-community,mssql,oracle]"' in text
     # GHSA-g6cj-pr64-35w5: extras pip must not leave cryptography 49.x in the image.
     assert 'pip install --no-cache-dir --upgrade "cryptography==50.0.0"' in text
     assert "pip>=25" not in text
@@ -107,24 +107,17 @@ def test_dockerfile_extras_runtime_extension_point() -> None:
     assert "assert_in_artifact_imports" in smoke
 
 
-def test_dockerfile_installs_nosql_extra_before_manifest_probe() -> None:
-    """#2518: image installs the pyproject ``nosql`` extra so pymongo/redis import."""
-    text = DOCKERFILE.read_text(encoding="utf-8")
-    lines = text.splitlines()
-    assert '"/app[sql-community,mssql,oracle,nosql]"' in text
-    pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'nosql = ["pymongo>=4.0", "redis>=8.1.0"]' in pyproject
-    # The probe writes in_artifact after the install, so docker-image-smoke.sh
-    # asserts pymongo/redis imports inside the built image.
-    extras_at = next(
-        i
-        for i, ln in enumerate(lines)
-        if '"/app[sql-community,mssql,oracle,nosql]"' in ln
-    )
-    probe_at = next(
-        i for i, ln in enumerate(lines) if "generate_extras_manifest.py --probe" in ln
-    )
-    assert extras_at < probe_at
+def test_dockerfiles_stay_lean_nosql_comes_from_extras_pack() -> None:
+    """#2518: published image stays lean; nosql is a /extras pack from a repo script."""
+    for dockerfile in (DOCKERFILE, REPO_ROOT / "Dockerfile.nogil"):
+        text = dockerfile.read_text(encoding="utf-8")
+        assert '"/app[sql-community,mssql,oracle]"' in text
+        assert "nosql" not in text
+    script = REPO_ROOT / "scripts" / "build_extras_pack.py"
+    assert script.is_file(), "nosql must ship via the /extras pack script"
+    body = script.read_text(encoding="utf-8")
+    assert "nosql" in body
+    assert "cp314t" in body
 
 
 def test_collect_runtime_rootfs_script_bundles_tls_and_db_libs() -> None:

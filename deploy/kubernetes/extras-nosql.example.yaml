@@ -1,0 +1,76 @@
+# Kubernetes example: lean published image + nosql /extras pack (#2518).
+#
+# Build the pack for the image ABI (cp314t) on every node that can host the pod:
+#   python3 scripts/build_extras_pack.py --extra nosql --out /srv/data-boar/extras-pack
+# Then apply the ConfigMap with Redis and MongoDB targets (see config.example.yaml):
+#   kubectl apply -f deploy/kubernetes/configmap.yaml
+#   kubectl apply -f deploy/kubernetes/extras-nosql.example.yaml
+# Local smoke without a cluster:
+#   podman play kube --configmap deploy/kubernetes/configmap.yaml \
+#     deploy/kubernetes/extras-nosql.example.yaml
+#
+# ConfigMap config.yaml targets for this example (nosql = pymongo + redis):
+#   targets:
+#     - name: Redis cache
+#       type: database
+#       driver: redis
+#       host: redis
+#       port: 6379
+#       allow_private_networks: true
+#     - name: MongoDB customers
+#       type: database
+#       driver: mongodb
+#       host: mongodb
+#       port: 27017
+#       database: customers
+#       allow_private_networks: true
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: data-boar-nosql
+  labels:
+    app: data-boar-nosql
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: data-boar-nosql
+  template:
+    metadata:
+      labels:
+        app: data-boar-nosql
+    spec:
+      containers:
+        - name: data-boar
+          image: fabioleitao/data_boar:latest
+          ports:
+            - containerPort: 8088
+          env:
+            - name: CONFIG_PATH
+              value: /data/config.yaml
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /data/config.yaml
+              subPath: config.yaml
+              readOnly: true
+            - name: extras-pack
+              mountPath: /extras
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8088
+            initialDelaySeconds: 10
+            periodSeconds: 5
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: config
+          configMap:
+            name: data-boar-config
+        - name: extras-pack
+          hostPath:
+            path: /srv/data-boar/extras-pack
+            type: Directory
