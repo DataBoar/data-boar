@@ -98,7 +98,26 @@ def _compress(method: int, visible: bytes, zeros: int) -> bytes:
     elif method == zipfile.ZIP_BZIP2:
         comp = bz2.BZ2Compressor(9)
     else:
-        comp = zipfile.LZMACompressor()
+        # ZIP-LZMA: 4-byte header (SDK 9.20, props size 5) + LZMA1 props + raw stream.
+        lc, lp, pb, dict_size = 3, 0, 2, 1 << 20
+        comp = lzma.LZMACompressor(
+            lzma.FORMAT_RAW,
+            filters=[
+                {
+                    "id": lzma.FILTER_LZMA1,
+                    "dict_size": dict_size,
+                    "lc": lc,
+                    "lp": lp,
+                    "pb": pb,
+                }
+            ],
+        )
+        header = struct.pack("<BBHBI", 9, 20, 5, (pb * 5 + lp) * 9 + lc, dict_size)
+        return header + _stream(comp, visible, zeros)
+    return _stream(comp, visible, zeros)
+
+
+def _stream(comp, visible: bytes, zeros: int) -> bytes:
     out = [comp.compress(visible)]
     block = bytes(_CHUNK)
     left = zeros
@@ -418,3 +437,26 @@ def test_single_stream_member_inside_archive_is_read(tmp_path, outer_kind, inner
         if f.get("file_name") == expected and f.get("pattern_detected") == "LGPD_CPF"
     ]
     assert hits, (expected, [f.get("file_name") for f in db.findings], db.failures)
+
+
+def test_single_stream_member_in_subdirectory_uses_basename(tmp_path):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    payload = f"nome;cpf\nFulano;{_CPF}\n".encode()
+    _write_outer(data_dir, "zip", {"dir/data.csv.gz": gzip.compress(payload)})
+    db = _run_from_config(tmp_path, data_dir, "  scan_compressed: true\n")
+    names = {f.get("file_name") for f in db.findings}
+    assert "outer.zip|dir/data.csv.gz|data.csv" in names, (names, db.failures)
+
+
+def test_nested_single_stream_bomb_is_bounded_and_recorded(tmp_path):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    buf = BytesIO()
+    with gzip.GzipFile(fileobj=buf, mode="wb", compresslevel=9) as gz:
+        block = bytes(_CHUNK)
+        for _ in range(_ZEROS // _CHUNK):
+            gz.write(block)
+    _write_outer(data_dir, "zip", {"data.csv.gz": buf.getvalue()})
+    db, peak = _run_with_peak(tmp_path, data_dir, "  scan_compressed: true\n")
+    _assert_bounded_with_failure(db, peak, "data.csv.gz")
