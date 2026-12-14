@@ -268,3 +268,64 @@ def test_python_gil_env_enables_gil_on_this_interpreter() -> None:
     """Host CI is GIL-on 3.14: _is_gil_enabled stays True. Documents the env contract."""
     enabled = sys._is_gil_enabled()
     assert enabled is True or enabled is False
+
+
+def _capture_execve(gate: object, argv: list[str]) -> dict[str, object]:
+    """Run gate.main with a fake execve and return what the child would receive."""
+    captured: dict[str, object] = {}
+
+    def fake_execve(python: str, args: list[str], env: dict[str, str]) -> None:
+        captured["python"] = python
+        captured["argv"] = args
+        captured["env"] = env
+        raise SystemExit(0)
+
+    with (
+        patch.object(gate.os, "execve", fake_execve),  # type: ignore[attr-defined]
+        pytest.raises(SystemExit),
+    ):
+        gate.main(argv)  # type: ignore[attr-defined]
+    return captured
+
+
+def test_main_execve_translates_readme_demo_verb() -> None:
+    """#2544: `docker run … :latest demo` must exec `main.py --demo` through the gate."""
+    from core.licensing import gil_container_gate as gate
+
+    captured = _capture_execve(gate, ["demo"])
+    argv = captured["argv"]
+    assert isinstance(argv, list)
+    assert argv[0] == captured["python"]
+    assert argv[1:] == ["main.py", "--demo"]
+    assert captured["env"]["PYTHON_GIL"] == "1"  # type: ignore[index]
+
+
+def test_main_execve_translates_data_boar_console_script() -> None:
+    """#1429: `data-boar --demo` uses the same gate entrypoint as `demo`."""
+    from core.licensing import gil_container_gate as gate
+
+    captured = _capture_execve(gate, ["data-boar", "--demo"])
+    argv = captured["argv"]
+    assert isinstance(argv, list)
+    assert argv[1:] == ["main.py", "--demo"]
+    assert captured["env"]["PYTHON_GIL"] == "1"  # type: ignore[index]
+
+
+def test_main_execve_demo_verb_keeps_extra_args() -> None:
+    """#2544: extra CMD args after `demo` still reach main.py."""
+    from core.licensing import gil_container_gate as gate
+
+    captured = _capture_execve(gate, ["demo", "--port", "9000"])
+    argv = captured["argv"]
+    assert isinstance(argv, list)
+    assert argv[1:] == ["main.py", "--demo", "--port", "9000"]
+
+
+def test_main_execve_demo_verb_after_interpreter_prefix() -> None:
+    """#2544: `python demo` (operator-replaced CMD) gets the same translation."""
+    from core.licensing import gil_container_gate as gate
+
+    captured = _capture_execve(gate, ["python", "demo"])
+    argv = captured["argv"]
+    assert isinstance(argv, list)
+    assert argv[1:] == ["main.py", "--demo"]
