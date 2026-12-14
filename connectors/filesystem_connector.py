@@ -391,7 +391,8 @@ def _read_password_protected_odf14(
                 f"{path.name}: ODF 1.4 password-protected: {detail}",
             )
 
-    # Read every outer member in bounded chunks; declared sizes are not trusted.
+    # Declared-size caps keep the original decrypt_error contract. Bounded
+    # reads below then catch a *lying* size: declared small, inflated huge.
     try:
         with zipfile.ZipFile(path, "r") as z:
             names = z.namelist()
@@ -399,6 +400,19 @@ def _read_password_protected_odf14(
                 return None
             if "encrypted-package" not in names:
                 return None
+
+            manifest_info = z.getinfo("META-INF/manifest.xml")
+            if manifest_info.file_size > MAX_MANIFEST:
+                return fail(
+                    "decrypt_error",
+                    f"manifest size {manifest_info.file_size} exceeds limit {MAX_MANIFEST}",
+                )
+            enc_info = z.getinfo("encrypted-package")
+            if enc_info.file_size > MAX_ENCRYPTED_PKG:
+                return fail(
+                    "decrypt_error",
+                    f"encrypted-package size {enc_info.file_size} exceeds limit {MAX_ENCRYPTED_PKG}",
+                )
             try:
                 blobs = _read_odf_zip_members(
                     z,
