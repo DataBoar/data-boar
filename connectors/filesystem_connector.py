@@ -194,6 +194,150 @@ def _is_odf_encrypted(path: Path) -> bool:
         return False
 
 
+# Bounded ZIP member reads for ODF 1.4 (#2521 follow-up). ZipExtFile.read()
+# hands compressed bytes to BZ2/LZMA decompressors WITHOUT max_length, so a
+# member whose declared file_size lies (100) but really holds hundreds of MiB
+# inflates the whole stream in one allocation before truncating to the lie.
+_ODF_ZIP_CHUNK = 64 * 1024
+_ODF_COMPRESSED_CHUNK = 64 * 1024
+
+
+class _ODFZipBudgetExceeded(Exception):
+    """A ZIP member inflated past the decompression budget."""
+
+
+def _iter_odf_zip_member_chunks(z, info):
+    """Yield inflated chunks of one ZIP member, each bounded by _ODF_ZIP_CHUNK."""
+    import bz2
+    import struct
+    import zipfile
+    import zlib
+
+    fp = z.fp
+    if fp is None:
+        raise zipfile.BadZipFile("archive is closed")
+    fp.seek(info.header_offset)
+    head = fp.read(30)
+    if len(head) < 30 or head[:4] != b"PK\x03\x04":
+        raise zipfile.BadZipFile("bad local file header")
+    name_len, extra_len = struct.unpack_from("<HH", head, 26)
+    fp.seek(info.header_offset + 30 + name_len + extra_len)
+    remaining = int(info.compress_size or 0)
+
+    def compressed_chunks():
+        nonlocal remaining
+        while remaining > 0:
+            raw = fp.read(min(_ODF_COMPRESSED_CHUNK, remaining))
+            if not raw:
+                return
+            remaining -= len(raw)
+            yield raw
+
+    if info.compress_type == zipfile.ZIP_STORED:
+        for raw in compressed_chunks():
+            for i in range(0, len(raw), _ODF_ZIP_CHUNK):
+                yield raw[i : i + _ODF_ZIP_CHUNK]
+        return
+
+    if info.compress_type == zipfile.ZIP_DEFLATED:
+        dec = zlib.decompressobj(-zlib.MAX_WBITS)
+        for raw in compressed_chunks():
+            data = raw
+            while data:
+                out = dec.decompress(data, _ODF_ZIP_CHUNK)
+                data = dec.unconsumed_tail
+                if out:
+                    yield out
+                if dec.eof:
+                    return
+        tail = dec.flush(_ODF_ZIP_CHUNK)
+        if tail:
+            yield tail
+        return
+
+    if info.compress_type == zipfile.ZIP_BZIP2:
+        dec = bz2.BZ2Decompressor()
+        for raw in compressed_chunks():
+            data = raw
+            while True:
+                out = dec.decompress(data, max_length=_ODF_ZIP_CHUNK)
+                data = b""
+                if out:
+                    yield out
+                if dec.eof or dec.needs_input:
+                    break
+        return
+
+    if info.compress_type == zipfile.ZIP_LZMA:
+        import lzma
+
+        # ZIP-LZMA stores raw LZMA1 properties in a 4-byte header; this is the
+        # same decoder zipfile.LZMADecompressor uses, but we keep max_length
+        # from the very first payload byte (zipfile drops it).
+        dec = None
+        pending = b""
+        for raw in compressed_chunks():
+            pending += raw
+            if dec is None:
+                if len(pending) < 4:
+                    continue
+                psize = struct.unpack_from("<H", pending, 2)[0]
+                if len(pending) < 4 + psize:
+                    continue
+                props = pending[4 : 4 + psize]
+                pending = pending[4 + psize :]
+                # LZMA1 properties: prop byte (lc/lp/pb) + uint32 dict_size.
+                prop = props[0]
+                dict_size = struct.unpack_from("<I", props, 1)[0]
+                dec = lzma.LZMADecompressor(
+                    lzma.FORMAT_RAW,
+                    filters=[
+                        {
+                            "id": lzma.FILTER_LZMA1,
+                            "dict_size": dict_size,
+                            "lc": prop % 9,
+                            "lp": (prop // 9) % 5,
+                            "pb": prop // 45,
+                        }
+                    ],
+                )
+            while True:
+                out = dec.decompress(pending, max_length=_ODF_ZIP_CHUNK)
+                pending = b""
+                if out:
+                    yield out
+                if dec.eof or dec.needs_input:
+                    break
+        return
+
+    raise zipfile.BadZipFile("unsupported ZIP compression")
+
+
+def _read_odf_zip_members(z, wanted, caps, total_cap, on_budget_exceeded):
+    """Read every ZIP member in bounded chunks; return only the wanted blobs."""
+    blobs: dict[str, bytes] = {}
+    total = 0
+    for info in z.infolist():
+        if info.is_dir():
+            continue
+        cap = caps.get(info.filename, total_cap)
+        member_total = 0
+        parts = []
+        for chunk in _iter_odf_zip_member_chunks(z, info):
+            member_total += len(chunk)
+            total += len(chunk)
+            if member_total > cap or total > total_cap:
+                on_budget_exceeded(
+                    f"{info.filename}: decompression budget exceeded "
+                    f"(member={member_total} > {cap}, total={total} > {total_cap})"
+                )
+                raise _ODFZipBudgetExceeded
+            parts.append(chunk)
+        if info.filename in wanted:
+            blobs[info.filename] = b"".join(parts)
+    return blobs
+
+
 def _read_password_protected_odf14(
     path: Path,
     password: str | None,
@@ -240,34 +384,36 @@ def _read_password_protected_odf14(
     MAX_ENCRYPTED_PKG = 64 * 1024 * 1024  # 64 MiB encrypted-package cap
     MAX_INNER_TOTAL = 64 * 1024 * 1024  # 64 MiB inner zip total cap
 
-    # Read outer package with bounded reads
+    def budget_fail(detail: str) -> None:
+        if on_read_barrier is not None:
+            on_read_barrier(
+                SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                f"{path.name}: ODF 1.4 password-protected: {detail}",
+            )
+
+    # Read every outer member in bounded chunks; declared sizes are not trusted.
     try:
         with zipfile.ZipFile(path, "r") as z:
-            # Check if manifest exists
-            if "META-INF/manifest.xml" not in z.namelist():
+            names = z.namelist()
+            if "META-INF/manifest.xml" not in names:
                 return None
-            if "encrypted-package" not in z.namelist():
+            if "encrypted-package" not in names:
                 return None
-
-            # Read manifest with cap (1 MiB)
-            manifest_info = z.getinfo("META-INF/manifest.xml")
-            if manifest_info.file_size > MAX_MANIFEST:
-                return fail(
-                    "decrypt_error",
-                    f"manifest size {manifest_info.file_size} exceeds limit {MAX_MANIFEST}",
+            try:
+                blobs = _read_odf_zip_members(
+                    z,
+                    {"META-INF/manifest.xml", "encrypted-package"},
+                    {
+                        "META-INF/manifest.xml": MAX_MANIFEST,
+                        "encrypted-package": MAX_ENCRYPTED_PKG,
+                    },
+                    MAX_PLAIN,
+                    budget_fail,
                 )
-            with z.open("META-INF/manifest.xml") as f:
-                manifest_xml = f.read()
-
-            # Read encrypted-package with cap (64 MiB)
-            enc_info = z.getinfo("encrypted-package")
-            if enc_info.file_size > MAX_ENCRYPTED_PKG:
-                return fail(
-                    "decrypt_error",
-                    f"encrypted-package size {enc_info.file_size} exceeds limit {MAX_ENCRYPTED_PKG}",
-                )
-            with z.open("encrypted-package") as f:
-                encrypted_blob = f.read()
+            except _ODFZipBudgetExceeded:
+                return ""
+            manifest_xml = blobs["META-INF/manifest.xml"]
+            encrypted_blob = blobs["encrypted-package"]
     except Exception:
         # Any error reading outer package: decrypt_error
         return fail("decrypt_error", "unreadable ODF 1.4 package")
@@ -449,7 +595,9 @@ def _read_password_protected_odf14(
         if "content.xml" not in inner_zip.namelist():
             return fail("decrypt_error", "content.xml missing from decrypted package")
         try:
-            inner_zip.read("content.xml")
+            _read_odf_zip_members(inner_zip, set(), {}, MAX_INNER_TOTAL, budget_fail)
+        except _ODFZipBudgetExceeded:
+            return ""
         except Exception:
             return fail("decrypt_error", "unreadable content.xml in decrypted package")
 
