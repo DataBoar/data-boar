@@ -68,7 +68,7 @@ The main entry point is `main.py`.
 | `--validate-crypto`     | *(flag)*          | Opt-in for this run: enable strong-crypto / controls validation wiring (`scan.validate_crypto`). Off by default. Phase 1 wires the flag and gates existing coarse crypto-signal collection; full per-connector TLS checks and anonymisation heuristics land in later phases. CLI overrides config when this flag is set. Same opt-in via dashboard checkbox or `POST /scan` / `POST /scan_database` with `"validate_crypto": true`. |
 <!-- markdownlint-enable MD060 -->
 
-**Note:** Datadog / Dynatrace log connectors are NOT implemented. There is no built-in connector to pull logs directly from Datadog or Dynatrace APIs.
+**Note:** The `datadog` target reads logs from the Datadog Logs API v2 ([#2521](https://github.com/DataBoar/data-boar/issues/2521)); Dynatrace log connectors are NOT implemented. `--scan-stdin` reads standard input only.
 
 ### Optional licensing tamper-evidence (enforced installs)
 
@@ -1133,6 +1133,26 @@ Set the env var (e.g. `API_OAUTH_SECRET`) in the environment where the app runs.
 ```
 
 If you omit `auth` but set `user`/`username` and `pass`/`password` on the target, **basic** auth is applied.
+
+### Targets: Datadog Logs (read-only)
+
+The `datadog` connector reads log events from the Datadog Logs API v2 with a single `GET` to the list-events endpoint. A required `query` and a `now-1h`/`now` window (`time_from` / `time_to`) bound the read. The connector accepts only official Datadog API hosts over `https`, through the same host-pinning guard as other outbound connectors. It sends `DD-API-KEY` and `DD-APPLICATION-KEY` headers with values that it reads from environment variables named in config (`auth.api_key_from_env`, `auth.app_key_from_env`; defaults `DATADOG_API_KEY`, `DATADOG_APP_KEY`); the loader refuses inline keys. The application key requires the read-only `logs_read_data` permission, and the connector uses no write scope.
+
+```yaml
+targets:
+  - name: datadog-logs
+    type: datadog
+    query: "service:synthetic-audit"
+    auth:
+      api_key_from_env: DATADOG_API_KEY
+      app_key_from_env: DATADOG_APP_KEY
+```
+
+**What the connector scans:** only `data[].attributes.message`, up to 500 characters per event, up to `file_scan.sample_limit` messages (default 5, hard cap 100) and at most 5 pages. When a cap stops pagination, the engine records `limit_reached` in `scan_failures`, so the report shows partial coverage instead of a silent "no findings". Findings land in **Application findings** with `path=logs/events` and `file_name=message` and carry metadata only: the connector does not persist raw log values in findings, failures, or reports.
+
+**What the connector does not read:** log indexes, dashboards, monitors, APM/RUM/traces, metrics, attachments, `tags`, `host`, `service`, and the other event attributes; error response bodies; events beyond the sample cap, outside the time window, or outside `query`. The connector writes, creates, deletes, and reconfigures nothing in Datadog.
+
+**Not tested against the real Datadog service:** the test suite exercises a simulated API only.
 
 ### Targets: Power BI and Power Apps (Dataverse)
 
