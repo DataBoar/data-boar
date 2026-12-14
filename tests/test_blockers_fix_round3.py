@@ -481,3 +481,66 @@ def test_pdf_indirect_xobject_dict_over_limit_records_failure(tmp_path):
         if r == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED and "form_xobject:/Big" in d
     ]
     assert budget, out
+
+
+# --- Blocker 14 (tar branch): corrupted compressed tar must be reported -----
+
+
+def _corrupt(data: bytes, variant: str) -> bytes:
+    if variant == "truncated":
+        return data[: len(data) // 2]
+    raw = bytearray(data)
+    mid = len(raw) // 2
+    raw[mid : mid + 16] = b"\xff" * 16
+    return bytes(raw)
+
+
+def _multi_member_tar(compression: Literal["gz", "xz"]) -> bytes:
+    buf = BytesIO()
+    with _open_tar_writer(buf, compression) as tar:
+        for i in range(3):
+            content = (f"{_CPF} line {i}\n" * 2000).encode()
+            info = tarfile.TarInfo(name=f"f{i}.txt")
+            info.size = len(content)
+            tar.addfile(info, BytesIO(content))
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("variant", ["truncated", "garbled"])
+@pytest.mark.parametrize("compression", ["gz", "xz"])
+@pytest.mark.parametrize("outer_kind", ["zip", "tar"])
+def test_corrupted_nested_compressed_tar_records_failure(
+    tmp_path, outer_kind, compression, variant
+):
+    """A corrupted inner .tar.gz/.tar.xz records archive_read_error; the scan goes on."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    inner_name = f"inner.tar.{compression}"
+    bad = _corrupt(_multi_member_tar(compression), variant)
+    outer = _write_outer(
+        data_dir, outer_kind, {inner_name: bad, "secret.txt": _CPF.encode()}
+    )
+    db = _run_from_config(
+        tmp_path, data_dir, '  scan_compressed: true\n  extensions: [".txt"]\n'
+    )
+    names = [f.get("file_name") for f in db.findings]
+    assert f"{outer}|secret.txt" in names, (names, db.failures)
+    read_errors = [
+        d for _, r, d in db.failures if r == SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR
+    ]
+    assert read_errors, (names, db.failures)
+
+
+@pytest.mark.parametrize("variant", ["truncated", "garbled"])
+def test_corrupted_top_level_tar_gz_records_failure(tmp_path, variant):
+    """A corrupted top-level .tar.gz records archive_read_error instead of silence."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "outer.tar.gz").write_bytes(_corrupt(_multi_member_tar("gz"), variant))
+    db = _run_from_config(
+        tmp_path, data_dir, '  scan_compressed: true\n  extensions: [".txt"]\n'
+    )
+    read_errors = [
+        d for _, r, d in db.failures if r == SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR
+    ]
+    assert read_errors, db.failures
