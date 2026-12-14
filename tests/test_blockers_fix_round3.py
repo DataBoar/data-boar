@@ -544,3 +544,51 @@ def test_corrupted_top_level_tar_gz_records_failure(tmp_path, variant):
         d for _, r, d in db.failures if r == SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR
     ]
     assert read_errors, db.failures
+
+
+# --- Security review: the compressed-tar integrity pass must honour budgets --
+
+
+class _ZeroReader(BytesIO):
+    """File-like source of *n* zero bytes without holding them in memory."""
+
+    def __init__(self, n: int) -> None:
+        super().__init__()
+        self._left = n
+
+    def read(self, size: int | None = -1) -> bytes:
+        k = self._left if size is None or size < 0 else min(size, self._left)
+        self._left -= k
+        return bytes(k)
+
+
+def test_tar_gz_bomb_integrity_pass_stops_at_budget(tmp_path, monkeypatch):
+    """A 200 MiB-of-zeros .tar.gz (~200 KB) must not be inflated past the budget."""
+    import gzip
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    size = 200 * 1024 * 1024
+    with tarfile.open(data_dir / "bomb.tar.gz", "w:gz", compresslevel=9) as tar:
+        info = tarfile.TarInfo(name="zeros.txt")
+        info.size = size
+        tar.addfile(info, _ZeroReader(size))
+    compressed = (data_dir / "bomb.tar.gz").stat().st_size
+    budget = compressed * 200  # default max_expansion_ratio
+
+    inflated = [0]
+    original_read = gzip.GzipFile.read
+
+    def counting_read(self, *args, **kwargs):
+        data = original_read(self, *args, **kwargs)
+        inflated[0] += len(data)
+        return data
+
+    monkeypatch.setattr(gzip.GzipFile, "read", counting_read)
+    db = _run_from_config(
+        tmp_path, data_dir, '  scan_compressed: true\n  extensions: [".txt"]\n'
+    )
+    assert inflated[0] <= budget + 2 * 1024 * 1024, (inflated[0], budget)
+    assert [
+        d for _, r, d in db.failures if r == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
+    ], db.failures

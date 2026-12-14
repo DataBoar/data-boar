@@ -257,10 +257,14 @@ def classify_nested_member(name: str, data: bytes) -> str | None:
     return magic_type
 
 
-def _compressed_stream_error(path: Path, archive_type: str) -> BaseException | None:
+def _compressed_stream_error(
+    path: Path, archive_type: str, max_bytes: int | None
+) -> tuple[str, str] | None:
     """Decompress a ``tar.gz``/``tar.bz2``/``tar.xz`` stream to the end in chunks.
 
-    Returns the decoding error (truncation, bad data, checksum) or None.
+    Stops as soon as more than *max_bytes* were inflated (``None`` = no budget).
+    Returns ``(reason, detail)`` for a decoding error (truncation, bad data,
+    checksum) or a budget overrun, or None when the stream is whole and fits.
     """
     import bz2
     import gzip
@@ -268,12 +272,19 @@ def _compressed_stream_error(path: Path, archive_type: str) -> BaseException | N
     opener = {"tar.gz": gzip.open, "tar.bz2": bz2.open, "tar.xz": lzma.open}[
         archive_type
     ]
+    inflated = 0
     try:
         with opener(path, "rb") as f:
-            while f.read(1024 * 1024):
-                pass
+            while chunk := f.read(1024 * 1024):
+                inflated += len(chunk)
+                if max_bytes is not None and inflated > max_bytes:
+                    return (
+                        SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                        f"compressed tar stream exceeds the decompression budget "
+                        f"(inflated>{max_bytes})",
+                    )
     except (OSError, EOFError, zlib.error, lzma.LZMAError) as e:
-        return e
+        return (SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR, f"{type(e).__name__}: {e}")
     return None
 
 
@@ -704,9 +715,31 @@ def iter_archive_members(
             # tarfile stops silently at a garbled header and never reaches the
             # stream checksum, so verify the compressed stream end to end first
             # (bounded chunks, nothing kept).
-            stream_error = _compressed_stream_error(path, archive_type)
-            if stream_error is not None:
-                _tar_read_error(stream_error)
+            # Budget for this pass: what is left of max_total_uncompressed and of
+            # root compressed size * max_expansion_ratio (same counters as members).
+            caps: list[int] = []
+            used = _cumulative_total_uncompressed[0]
+            if max_total_uncompressed is not None:
+                caps.append(max_total_uncompressed - used)
+            if (
+                max_expansion_ratio is not None
+                and _root_compressed_size
+                and math.isfinite(float(max_expansion_ratio))
+            ):
+                caps.append(
+                    int(_root_compressed_size * float(max_expansion_ratio)) - used
+                )
+            stream_problem = _compressed_stream_error(
+                path, archive_type, max(min(caps), 0) if caps else None
+            )
+            if stream_problem is not None:
+                reason, detail = stream_problem
+                if on_member_read_failure is not None:
+                    on_member_read_failure(
+                        reason,
+                        path.name,
+                        f"{path.name}: {detail}",
+                    )
                 return
         try:
             with tarfile.open(path, mode) as tar:
