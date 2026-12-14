@@ -15,6 +15,7 @@ import zipfile
 import zlib
 from io import BytesIO
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
@@ -217,7 +218,7 @@ def _make_pdf_nested_form_indirect_resources(data_dir: Path) -> Path:
 
 def _make_pdf_indirect_xobject_dict_over_limit(data_dir: Path) -> Path:
     """Page /Resources and its /XObject dict are both indirect; the form is 11 MB."""
-    from pypdf.generic import NameObject
+    from pypdf.generic import DictionaryObject, NameObject
 
     writer = _new_writer()
     form_ref = writer._add_object(_form(b"A" * 11_000_000))
@@ -226,6 +227,7 @@ def _make_pdf_indirect_xobject_dict_over_limit(data_dir: Path) -> Path:
     )
     page = writer.pages[0]
     resources = page["/Resources"]
+    assert isinstance(resources, DictionaryObject)
     resources[NameObject("/XObject")] = writer._add_object(resources["/XObject"])
     page[NameObject("/Resources")] = writer._add_object(resources)
     with open(pdf_path, "wb") as f:
@@ -304,10 +306,22 @@ def test_pdf_nested_form_with_indirect_resources_records_failure(tmp_path):
 # --- Blocker 10: tar family nested inside zip / 7z / tar ---------------------
 
 
-def _tar_bytes(mode: str) -> bytes:
+def _open_tar_writer(
+    buf: BytesIO, compression: Literal["", "gz", "bz2", "xz"]
+) -> tarfile.TarFile:
+    if compression == "gz":
+        return tarfile.open(fileobj=buf, mode="w:gz")
+    if compression == "bz2":
+        return tarfile.open(fileobj=buf, mode="w:bz2")
+    if compression == "xz":
+        return tarfile.open(fileobj=buf, mode="w:xz")
+    return tarfile.open(fileobj=buf, mode="w")
+
+
+def _tar_bytes(compression: Literal["", "gz", "bz2", "xz"]) -> bytes:
     buf = BytesIO()
     content = f"{_CPF}\n".encode()
-    with tarfile.open(fileobj=buf, mode=mode) as tar:
+    with _open_tar_writer(buf, compression) as tar:
         info = tarfile.TarInfo(name="secret.txt")
         info.size = len(content)
         tar.addfile(info, BytesIO(content))
@@ -323,13 +337,13 @@ def _zip_bytes() -> bytes:
 
 _INNER = {
     "inner.zip": _zip_bytes,
-    "inner.tar": lambda: _tar_bytes("w"),
-    "inner.tar.gz": lambda: _tar_bytes("w:gz"),
-    "inner.tgz": lambda: _tar_bytes("w:gz"),
-    "inner.tar.bz2": lambda: _tar_bytes("w:bz2"),
-    "inner.tbz2": lambda: _tar_bytes("w:bz2"),
-    "inner.tar.xz": lambda: _tar_bytes("w:xz"),
-    "inner.txz": lambda: _tar_bytes("w:xz"),
+    "inner.tar": lambda: _tar_bytes(""),
+    "inner.tar.gz": lambda: _tar_bytes("gz"),
+    "inner.tgz": lambda: _tar_bytes("gz"),
+    "inner.tar.bz2": lambda: _tar_bytes("bz2"),
+    "inner.tbz2": lambda: _tar_bytes("bz2"),
+    "inner.tar.xz": lambda: _tar_bytes("xz"),
+    "inner.txz": lambda: _tar_bytes("xz"),
 }
 
 
