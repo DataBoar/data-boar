@@ -1,0 +1,260 @@
+"""Seventh review round of PR #2569 — B18 / B16 / B17 (decrypt → library class).
+
+B18: msoffcrypto-decrypted OOXML must pass the same archive pre-check as on-disk
+documents before Document / Presentation / pandas open the buffer; legacy .xls
+applies the max-size ceiling to the decrypted buffer.
+B16: ODF 1.4 inner package must refuse LZMA dict_size above the ceiling.
+B17: ZipCrypto .pptx with a configured password must not record per-member
+encrypted_no_password false failures; one failure per file otherwise.
+"""
+
+from __future__ import annotations
+
+import struct
+import zipfile
+from io import BytesIO
+from pathlib import Path
+
+import pytest
+
+from core.archives import SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
+from tests.test_blockers_fix_round4 import (
+    _CPF,
+    _PEAK_LIMIT,
+    _ZEROS,
+    _build_zip,
+    _docx_members,
+    _run_with_peak,
+)
+from tests.test_blockers_fix_round6 import _HUGE_DICT, _lzma_payload, _xlsx_members
+
+_PW = "pw-b18"
+
+
+def _pptx_members_full(tmp_path: Path) -> list[dict]:
+    from pptx import Presentation
+
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[0])
+    slide.shapes.title.text = _CPF
+    src = tmp_path / "src.pptx"
+    prs.save(str(src))
+    with zipfile.ZipFile(src) as z:
+        members = [{"name": n, "data": z.read(n)} for n in z.namelist()]
+    src.unlink()
+    return members
+
+
+def _encrypt_office_zip(plain_zip: bytes, password: str) -> bytes:
+    from msoffcrypto import OfficeFile
+
+    ofile = OfficeFile(BytesIO(plain_zip))
+    out = BytesIO()
+    ofile.encrypt(password, out)
+    return out.getvalue()
+
+
+def _hostile_target(kind: str) -> str:
+    if kind == "docx":
+        return "word/document.xml"
+    if kind == "xlsx":
+        return "xl/sharedStrings.xml"
+    return "ppt/slides/slide1.xml"
+
+
+def _members_for(tmp_path: Path, kind: str) -> list[dict]:
+    if kind == "docx":
+        return _docx_members(tmp_path)
+    if kind == "xlsx":
+        members = _xlsx_members(tmp_path)
+        target = _hostile_target(kind)
+        if not any(m["name"] == target for m in members):
+            # Minimal workbook may omit sharedStrings; poison the first sheet.
+            return members
+        return members
+    return _pptx_members_full(tmp_path)
+
+
+def _resolve_target(members: list[dict], kind: str) -> str:
+    target = _hostile_target(kind)
+    if any(m["name"] == target for m in members):
+        return target
+    if kind == "xlsx":
+        return next(
+            m["name"] for m in members if m["name"].startswith("xl/worksheets/")
+        )
+    if kind == "pptx":
+        return next(
+            m["name"]
+            for m in members
+            if m["name"].startswith("ppt/slides/slide") and m["name"].endswith(".xml")
+        )
+    return target
+
+
+def _write_encrypted_office(
+    path: Path, members: list[dict], password: str = _PW
+) -> None:
+    plain = path.with_suffix(path.suffix + ".plain")
+    _build_zip(plain, members)
+    path.write_bytes(_encrypt_office_zip(plain.read_bytes(), password))
+    plain.unlink(missing_ok=True)
+
+
+# --- B18: password-protected Office bypasses OOXML pre-check ------------------
+
+
+@pytest.mark.parametrize("kind", ["docx", "xlsx", "pptx"])
+@pytest.mark.parametrize(
+    "mode",
+    ["lying", "honest_oversize", "lzma_dict"],
+    ids=["lying", "honest_oversize", "lzma_dict"],
+)
+def test_b18_encrypted_office_hostile_member_refused(tmp_path, kind, mode, monkeypatch):
+    """After msoffcrypto decrypt, hostile OOXML must fail bounded and record."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    members = _members_for(tmp_path, kind)
+    target = _resolve_target(members, kind)
+    for m in members:
+        if m["name"] != target:
+            continue
+        if mode == "lying":
+            m["zeros"] = _ZEROS
+        elif mode == "honest_oversize":
+            # Tiny STORED payload; declared size patched above the 200 MiB
+            # document default so the pre-check refuses without allocating.
+            m.pop("zeros", None)
+            m["data"] = b"x" * 100
+            m["method"] = zipfile.ZIP_STORED
+        else:  # lzma_dict
+            payload_src = (
+                m["data"]
+                if isinstance(m["data"], (bytes, bytearray))
+                else _CPF.encode()
+            )
+            m["method"] = zipfile.ZIP_LZMA
+            m["raw_payload"] = _lzma_payload(
+                payload_src,
+                0,
+                dict_size=_HUGE_DICT,
+                compress_dict_size=1 << 16,
+            )
+        break
+
+    if mode == "honest_oversize":
+        over = (200 * 1024 * 1024) + (1024 * 1024)
+        plain = data_dir / f"hostile.{kind}.plain"
+        _build_zip(plain, members)
+        blob = bytearray(plain.read_bytes())
+        name_b = target.encode()
+        for sig, size_off, name_len_off, name_off in (
+            (b"PK\x03\x04", 22, 26, 30),
+            (b"PK\x01\x02", 24, 28, 46),
+        ):
+            pos = 0
+            while True:
+                pos = blob.find(sig, pos)
+                if pos < 0:
+                    break
+                nlen = struct.unpack_from("<H", blob, pos + name_len_off)[0]
+                name = bytes(blob[pos + name_off : pos + name_off + nlen])
+                if name == name_b:
+                    struct.pack_into("<I", blob, pos + size_off, over)
+                pos += 4
+        plain.write_bytes(blob)
+        enc_path = data_dir / f"hostile.{kind}"
+        enc_path.write_bytes(_encrypt_office_zip(plain.read_bytes(), _PW))
+        plain.unlink(missing_ok=True)
+    else:
+        _write_encrypted_office(data_dir / f"hostile.{kind}", members)
+
+    # Bomb modes must not reach the document libraries (multi-GiB risk on red).
+    # Apply only after fixtures are built; RuntimeError is swallowed by the reader.
+    if mode in ("lying", "lzma_dict"):
+
+        def _boom(*_a, **_k):
+            raise RuntimeError("library must not open unchecked decrypted buffer")
+
+        if kind == "docx":
+            import docx
+
+            monkeypatch.setattr(docx, "Document", _boom)
+        elif kind == "pptx":
+            import pptx
+
+            monkeypatch.setattr(pptx, "Presentation", _boom)
+        else:
+            import pandas as pd
+
+            monkeypatch.setattr(pd, "read_excel", _boom)
+
+    yaml = f'  extensions: [".{kind}"]\n  file_passwords:\n    ".{kind}": "{_PW}"\n'
+    db, peak = _run_with_peak(tmp_path, data_dir, yaml)
+    assert peak < _PEAK_LIMIT, f"peak {peak / 2**20:.1f} MiB ({kind},{mode})"
+    assert db.failures, (kind, mode, db.failures)
+    assert any(
+        r
+        in (
+            SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+            "zip_lzma_dict_ceiling",
+            "decrypt_error",
+        )
+        or "dict_size" in d
+        or "exceed" in d.lower()
+        or "ceiling" in d.lower()
+        for _, r, d in db.failures
+    ), (kind, mode, db.failures)
+    assert not any(f.get("pattern_detected") == "LGPD_CPF" for f in db.findings), (
+        kind,
+        mode,
+        db.findings,
+        db.failures,
+    )
+
+
+@pytest.mark.parametrize("kind", ["docx", "xlsx", "pptx"])
+def test_b18_encrypted_office_control_reads_without_failure(tmp_path, kind):
+    """Control: honest encrypted OOXML with password yields text, no failure."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    members = _members_for(tmp_path, kind)
+    _write_encrypted_office(data_dir / f"ok.{kind}", members)
+    yaml = f'  extensions: [".{kind}"]\n  file_passwords:\n    ".{kind}": "{_PW}"\n'
+    db, peak = _run_with_peak(tmp_path, data_dir, yaml)
+    assert peak < _PEAK_LIMIT
+    assert db.failures == [], db.failures
+    assert any(f.get("pattern_detected") == "LGPD_CPF" for f in db.findings), (
+        db.findings
+    )
+
+
+def test_b18_legacy_xls_decrypted_buffer_ceiling(tmp_path):
+    """Legacy .xls after msoffcrypto: buffer above ceiling records a failure."""
+    from connectors.filesystem_connector import (
+        DEFAULT_MAX_DOC_INNER_SIZE,
+        _check_decrypted_buffer_limits,
+    )
+
+    barriers: list[tuple[str, str]] = []
+    huge = b"x" * (DEFAULT_MAX_DOC_INNER_SIZE + 1)
+    ok = _check_decrypted_buffer_limits(
+        huge,
+        display_name="big.xls",
+        max_inner_size=DEFAULT_MAX_DOC_INNER_SIZE,
+        on_read_barrier=lambda r, d: barriers.append((r, d)),
+    )
+    assert ok is False
+    assert barriers, "must record a failure when decrypted buffer exceeds ceiling"
+    small = b"ok"
+    barriers.clear()
+    assert (
+        _check_decrypted_buffer_limits(
+            small,
+            display_name="small.xls",
+            max_inner_size=DEFAULT_MAX_DOC_INNER_SIZE,
+            on_read_barrier=lambda r, d: barriers.append((r, d)),
+        )
+        is True
+    )
+    assert barriers == []
