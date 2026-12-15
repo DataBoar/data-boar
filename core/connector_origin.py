@@ -21,6 +21,7 @@ _ORIGINS: dict[str, tuple[str | None, str]] = {
     "dataverse": (CLOUD_FAMILY, "Dataverse"),
     "powerapps": (CLOUD_FAMILY, "Power Apps"),
     "hubspot": (CLOUD_FAMILY, "HubSpot"),
+    "datadog": (CLOUD_FAMILY, "Datadog"),
     "snowflake": (CLOUD_FAMILY, "Snowflake"),
     "object_storage": (None, "Object storage"),
     "filesystem": (None, "Filesystem"),
