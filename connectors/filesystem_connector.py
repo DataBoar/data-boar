@@ -293,6 +293,17 @@ def _read_odf_zip_members(
     return blobs
 
 
+def _odf14_start_key(password: str) -> bytes:
+    """ODF 1.4 start-key-generation: SHA-256(password) before Argon2id (#2513).
+
+    LibreOffice / ODF 1.4 require this intermediate start key; Argon2id is the
+    expensive KDF. This is the single product call site for that mandated step
+    (CodeQL alert 490 triaged as false positive). Callers must not reimplement
+    ``hashlib.sha256(password)`` elsewhere.
+    """
+    return hashlib.sha256(password.encode("utf-8")).digest()
+
+
 def _read_password_protected_odf14(
     path: Path,
     password: str | None,
@@ -320,7 +331,6 @@ def _read_password_protected_odf14(
     """
     import base64
     import binascii
-    import hashlib
     import io
     import zipfile
     import zlib
@@ -515,14 +525,13 @@ def _read_password_protected_odf14(
     # The ODF 1.4 manifest (manifest:start-key-generation-name="…#sha256" +
     # manifest:key-derivation-name="…#argon2id") declares this key derivation.
     try:
-        start_key = hashlib.sha256(password.encode("utf-8")).digest()
         key = Argon2id(
             salt=salt,
             length=32,
             iterations=iterations,
             lanes=lanes,
             memory_cost=memory,
-        ).derive(start_key)
+        ).derive(_odf14_start_key(password))
     except Exception as exc:
         return fail("decrypt_error", f"key derivation failed: {type(exc).__name__}")
 

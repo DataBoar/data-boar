@@ -295,14 +295,19 @@ def _guard_lzma_huge_dict(monkeypatch):
 
 
 def _encrypt_odf14(inner_zip: bytes, password: str) -> bytes:
-    """Build a minimal ODF 1.4 encrypted-package .odt around *inner_zip*."""
+    """Build a minimal ODF 1.4 encrypted-package .odt around *inner_zip*.
+
+    Start key comes from the product helper ``_odf14_start_key`` (single
+    already-triaged SHA-256(password) call site); tests must not reimplement it.
+    """
     import base64
-    import hashlib
     import os
     import zlib
 
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
+
+    from connectors.filesystem_connector import _odf14_start_key
 
     compressor = zlib.compressobj(
         zlib.Z_DEFAULT_COMPRESSION, zlib.DEFLATED, -zlib.MAX_WBITS
@@ -311,14 +316,13 @@ def _encrypt_odf14(inner_zip: bytes, password: str) -> bytes:
     salt = os.urandom(16)
     iv = os.urandom(12)
     iterations, memory, lanes = 1, 1024, 1
-    start_key = hashlib.sha256(password.encode("utf-8")).digest()
     key = Argon2id(
         salt=salt,
         length=32,
         iterations=iterations,
         lanes=lanes,
         memory_cost=memory,
-    ).derive(start_key)
+    ).derive(_odf14_start_key(password))
     ciphertext = AESGCM(key).encrypt(iv, packed, None)
     encrypted_blob = iv + ciphertext
     salt_b64 = base64.b64encode(salt).decode("ascii")
