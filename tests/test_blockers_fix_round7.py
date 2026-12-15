@@ -46,7 +46,9 @@ def _pptx_members_full(tmp_path: Path) -> list[dict]:
 
     prs = Presentation()
     slide = prs.slides.add_slide(prs.slide_layouts[0])
-    slide.shapes.title.text = _CPF
+    title = slide.shapes.title
+    assert title is not None
+    title.text = _CPF
     src = tmp_path / "src.pptx"
     prs.save(str(src))
     with zipfile.ZipFile(src) as z:
@@ -59,8 +61,11 @@ def _encrypt_office_zip(plain_zip: bytes, password: str) -> bytes:
     from msoffcrypto import OfficeFile
 
     ofile = OfficeFile(BytesIO(plain_zip))
+    encrypt = getattr(ofile, "encrypt", None)
+    if encrypt is None:
+        raise TypeError(f"OfficeFile type {type(ofile).__name__} has no encrypt")
     out = BytesIO()
-    ofile.encrypt(password, out)
+    encrypt(password, out)
     return out.getvalue()
 
 
@@ -138,10 +143,9 @@ def test_b18_encrypted_office_hostile_member_refused(tmp_path, kind, mode, monke
             m["data"] = b"x" * 100
             m["method"] = zipfile.ZIP_STORED
         else:  # lzma_dict
+            raw = m["data"]
             payload_src = (
-                m["data"]
-                if isinstance(m["data"], (bytes, bytearray))
-                else _CPF.encode()
+                bytes(raw) if isinstance(raw, (bytes, bytearray)) else _CPF.encode()
             )
             m["method"] = zipfile.ZIP_LZMA
             m["raw_payload"] = _lzma_payload(
@@ -553,7 +557,7 @@ def test_mammoth_doc_zip_hostile_member_refused(tmp_path, monkeypatch):
         called["n"] += 1
         raise RuntimeError("mammoth must not open unchecked ZIP .doc")
 
-    fake.extract_raw_text = _extract
+    setattr(fake, "extract_raw_text", _extract)
     monkeypatch.setitem(sys.modules, "mammoth", fake)
 
     barriers: list[tuple[str, str]] = []
@@ -582,7 +586,7 @@ def test_mammoth_doc_non_zip_still_reaches_mammoth(tmp_path, monkeypatch):
         called["n"] += 1
         return types.SimpleNamespace(value=_CPF)
 
-    fake.extract_raw_text = _extract
+    setattr(fake, "extract_raw_text", _extract)
     monkeypatch.setitem(sys.modules, "mammoth", fake)
 
     path = tmp_path / "legacy.doc"
