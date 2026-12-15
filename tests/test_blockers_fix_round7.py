@@ -24,11 +24,13 @@ from tests.test_blockers_fix_round4 import (
     _ZEROS,
     _build_zip,
     _docx_members,
+    _odt_members,
     _run_with_peak,
 )
 from tests.test_blockers_fix_round6 import _HUGE_DICT, _lzma_payload, _xlsx_members
 
 _PW = "pw-b18"
+_PW_ODF = "pw-b16"
 
 
 def _pptx_members_full(tmp_path: Path) -> list[dict]:
@@ -258,3 +260,159 @@ def test_b18_legacy_xls_decrypted_buffer_ceiling(tmp_path):
         is True
     )
     assert barriers == []
+
+
+# --- B16: ODF 1.4 decrypted inner package must refuse huge LZMA dict ----------
+
+
+def _guard_lzma_huge_dict(monkeypatch):
+    """Prevent multi-GiB LZMA reservation on red; green refuses before allocate."""
+    import lzma
+
+    real = lzma.LZMADecompressor
+
+    def guarded(*args, **kwargs):
+        for filt in kwargs.get("filters") or ():
+            if int(filt.get("dict_size") or 0) > (200 * 1024 * 1024):
+                raise RuntimeError(
+                    "LZMA must not allocate huge dict without ceiling check"
+                )
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(lzma, "LZMADecompressor", guarded)
+
+
+def _encrypt_odf14(inner_zip: bytes, password: str) -> bytes:
+    """Build a minimal ODF 1.4 encrypted-package .odt around *inner_zip*."""
+    import base64
+    import hashlib
+    import os
+    import zlib
+
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
+
+    compressor = zlib.compressobj(
+        zlib.Z_DEFAULT_COMPRESSION, zlib.DEFLATED, -zlib.MAX_WBITS
+    )
+    packed = compressor.compress(inner_zip) + compressor.flush()
+    salt = os.urandom(16)
+    iv = os.urandom(12)
+    iterations, memory, lanes = 1, 1024, 1
+    start_key = hashlib.sha256(password.encode("utf-8")).digest()
+    key = Argon2id(
+        salt=salt,
+        length=32,
+        iterations=iterations,
+        lanes=lanes,
+        memory_cost=memory,
+    ).derive(start_key)
+    ciphertext = AESGCM(key).encrypt(iv, packed, None)
+    encrypted_blob = iv + ciphertext
+    salt_b64 = base64.b64encode(salt).decode("ascii")
+    iv_b64 = base64.b64encode(iv).decode("ascii")
+    manifest = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:'
+        'xmlns:manifest:1.0" manifest:version="1.4" '
+        'xmlns:loext="urn:org:documentfoundation:names:experimental:office:'
+        'xmlns:loext:1.0">'
+        '<manifest:file-entry manifest:full-path="encrypted-package" '
+        'manifest:media-type="application/vnd.oasis.opendocument.text" '
+        f'manifest:size="{len(inner_zip)}">'
+        "<manifest:encryption-data>"
+        '<manifest:algorithm manifest:algorithm-name="http://www.w3.org/2009/'
+        f'xmlenc11#aes256-gcm" manifest:initialisation-vector="{iv_b64}"/>'
+        "<manifest:start-key-generation manifest:start-key-generation-name="
+        '"http://www.w3.org/2001/04/xmlenc#sha256" manifest:key-size="32"/>'
+        '<manifest:key-derivation manifest:key-derivation-name="urn:org:'
+        'documentfoundation:names:experimental:office:manifest:argon2id" '
+        f'loext:argon2-iterations="{iterations}" '
+        f'loext:argon2-memory="{memory}" loext:argon2-lanes="{lanes}" '
+        f'manifest:salt="{salt_b64}" manifest:key-size="32"/>'
+        "</manifest:encryption-data></manifest:file-entry></manifest:manifest>"
+    ).encode()
+    out = BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr(
+            zipfile.ZipInfo("mimetype"),
+            b"application/vnd.oasis.opendocument.text",
+            compress_type=zipfile.ZIP_STORED,
+        )
+        z.writestr("META-INF/manifest.xml", manifest)
+        z.writestr("encrypted-package", encrypted_blob)
+    return out.getvalue()
+
+
+def _write_encrypted_odf14_hostile(path: Path, target: str) -> None:
+    members = _odt_members()
+    if target == "Pictures/x.bin":
+        members.append(
+            {
+                "name": "Pictures/x.bin",
+                "data": b"x" * 100,
+                "method": zipfile.ZIP_LZMA,
+                "raw_payload": _lzma_payload(
+                    b"x" * 100,
+                    0,
+                    dict_size=_HUGE_DICT,
+                    compress_dict_size=1 << 16,
+                ),
+            }
+        )
+    else:
+        for m in members:
+            if m["name"] != "content.xml":
+                continue
+            m["method"] = zipfile.ZIP_LZMA
+            m["raw_payload"] = _lzma_payload(
+                m["data"],
+                0,
+                dict_size=_HUGE_DICT,
+                compress_dict_size=1 << 16,
+            )
+            break
+    plain = path.with_suffix(".plain.zip")
+    _build_zip(plain, members)
+    path.write_bytes(_encrypt_odf14(plain.read_bytes(), _PW_ODF))
+    plain.unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize("target", ["content.xml", "Pictures/x.bin"])
+def test_b16_odf14_inner_lzma_dict_refused(tmp_path, target, monkeypatch):
+    """After ODF 1.4 decrypt, huge LZMA dict in the inner package must refuse."""
+    _guard_lzma_huge_dict(monkeypatch)
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    _write_encrypted_odf14_hostile(data_dir / "hostile.odt", target)
+    yaml = f'  extensions: [".odt"]\n  file_passwords:\n    ".odt": "{_PW_ODF}"\n'
+    db, peak = _run_with_peak(tmp_path, data_dir, yaml)
+    assert peak < _PEAK_LIMIT, f"peak {peak / 2**20:.1f} MiB ({target})"
+    assert db.failures, (target, db.failures)
+    assert any(
+        target in d
+        and ("dict_size" in d or "zip_lzma_dict_ceiling" in d or "ceiling" in d.lower())
+        for _, _, d in db.failures
+    ), (target, db.failures)
+    assert not any(f.get("pattern_detected") == "LGPD_CPF" for f in db.findings), (
+        target,
+        db.findings,
+        db.failures,
+    )
+
+
+def test_b16_odf14_control_reads_without_failure(tmp_path):
+    """Control: honest encrypted ODF 1.4 with password yields text, no failure."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    plain = data_dir / "ok.plain.zip"
+    _build_zip(plain, _odt_members())
+    (data_dir / "ok.odt").write_bytes(_encrypt_odf14(plain.read_bytes(), _PW_ODF))
+    plain.unlink(missing_ok=True)
+    yaml = f'  extensions: [".odt"]\n  file_passwords:\n    ".odt": "{_PW_ODF}"\n'
+    db, peak = _run_with_peak(tmp_path, data_dir, yaml)
+    assert peak < _PEAK_LIMIT
+    assert db.failures == [], db.failures
+    assert any(f.get("pattern_detected") == "LGPD_CPF" for f in db.findings), (
+        db.findings
+    )
