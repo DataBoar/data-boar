@@ -17,7 +17,10 @@ from pathlib import Path
 
 import pytest
 
-from core.archives import SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
+from core.archives import (
+    SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+    SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD,
+)
 from tests.test_blockers_fix_round4 import (
     _CPF,
     _PEAK_LIMIT,
@@ -31,6 +34,7 @@ from tests.test_blockers_fix_round6 import _HUGE_DICT, _lzma_payload, _xlsx_memb
 
 _PW = "pw-b18"
 _PW_ODF = "pw-b16"
+_PW_ZIP = "pw-b17"
 
 
 def _pptx_members_full(tmp_path: Path) -> list[dict]:
@@ -416,3 +420,82 @@ def test_b16_odf14_control_reads_without_failure(tmp_path):
     assert any(f.get("pattern_detected") == "LGPD_CPF" for f in db.findings), (
         db.findings
     )
+
+
+# --- B17: ZipCrypto encrypted_no_password once / pptx skip --------------------
+
+
+def _write_zipcrypto_pptx(path: Path, password: bytes) -> int:
+    """Write a real pptx with every non-dir member ZipCrypto-encrypted."""
+    members = _pptx_members_full(path.parent)
+    # Ensure the title slide carries the CPF canary for the control assertion.
+    for m in members:
+        if m["name"].startswith("ppt/slides/slide") and m["name"].endswith(".xml"):
+            data = m["data"]
+            if isinstance(data, str):
+                data = data.encode()
+            if _CPF.encode() not in data:
+                m["data"] = data.replace(b"</a:t>", f"{_CPF}</a:t>".encode(), 1)
+            break
+    encrypted = []
+    for m in members:
+        if m["name"].endswith("/"):
+            continue
+        entry = dict(m)
+        entry["password"] = password
+        encrypted.append(entry)
+    _build_zip(path, encrypted)
+    return len(encrypted)
+
+
+def test_b17_pptx_zipcrypto_with_password_no_false_failure(tmp_path):
+    """ZipCrypto .pptx with the right password must not record encrypted_no_password."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    n = _write_zipcrypto_pptx(data_dir / "deck.pptx", _PW_ZIP.encode())
+    assert n > 1, "fixture must encrypt more than one member"
+    yaml = f'  extensions: [".pptx"]\n  file_passwords:\n    ".pptx": "{_PW_ZIP}"\n'
+    db, peak = _run_with_peak(tmp_path, data_dir, yaml)
+    assert peak < _PEAK_LIMIT
+    enc_fails = [
+        f for f in db.failures if f[1] == SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD
+    ]
+    assert enc_fails == [], enc_fails
+    assert any(f.get("pattern_detected") == "LGPD_CPF" for f in db.findings), (
+        db.findings,
+        db.failures,
+    )
+
+
+def test_b17_pptx_zipcrypto_without_password_one_failure(tmp_path):
+    """Same ZipCrypto .pptx without password: exactly one encrypted_no_password."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    n = _write_zipcrypto_pptx(data_dir / "deck.pptx", _PW_ZIP.encode())
+    assert n > 1
+    db, peak = _run_with_peak(tmp_path, data_dir, '  extensions: [".pptx"]\n')
+    assert peak < _PEAK_LIMIT
+    enc_fails = [
+        f for f in db.failures if f[1] == SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD
+    ]
+    assert len(enc_fails) == 1, enc_fails
+
+
+def test_b17_docx_encrypted_member_with_password_still_fails(tmp_path):
+    """docx has no ZipCrypto reader: encrypted member + password still fails once."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    members = _docx_members(tmp_path)
+    for m in members:
+        if m["name"] == "word/document.xml":
+            m["password"] = _PW_ZIP.encode()
+            break
+    _build_zip(data_dir / "doc.docx", members)
+    yaml = f'  extensions: [".docx"]\n  file_passwords:\n    ".docx": "{_PW_ZIP}"\n'
+    db, peak = _run_with_peak(tmp_path, data_dir, yaml)
+    assert peak < _PEAK_LIMIT
+    enc_fails = [
+        f for f in db.failures if f[1] == SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD
+    ]
+    assert len(enc_fails) == 1, enc_fails
+    assert any("word/document.xml" in d for _, _, d in enc_fails), enc_fails
