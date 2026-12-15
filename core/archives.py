@@ -286,11 +286,13 @@ def zip_lzma_dict_ceiling(per_part_limit: int) -> int:
 
 def _zstd_decompressor():
     """Return a ``compression.zstd.ZstdDecompressor`` or None when unavailable."""
+    import importlib
+
     try:
-        from compression.zstd import ZstdDecompressor
+        mod = importlib.import_module("compression.zstd")
     except ImportError:
         return None
-    return ZstdDecompressor()
+    return mod.ZstdDecompressor()
 
 
 def zip_compression_method_supported(compress_type: int) -> bool:

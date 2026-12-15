@@ -35,8 +35,9 @@ from tests.test_blockers_fix_round4 import (
 ZIP_ZSTANDARD = getattr(zipfile, "ZIP_ZSTANDARD", 93)
 _HAS_ZSTD_DECODE = False
 try:
-    from compression.zstd import ZstdDecompressor  # noqa: F401
+    import importlib
 
+    importlib.import_module("compression.zstd")
     _HAS_ZSTD_DECODE = True
 except ImportError:
     pass
@@ -70,7 +71,9 @@ def _xlsx_members(tmp_path: Path) -> list[dict]:
     from openpyxl import Workbook
 
     wb = Workbook()
-    wb.active["A1"] = _CPF
+    ws = wb.active
+    assert ws is not None
+    ws["A1"] = _CPF
     src = tmp_path / "src.xlsx"
     wb.save(str(src))
     with zipfile.ZipFile(src) as z:
