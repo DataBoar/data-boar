@@ -669,7 +669,15 @@ def _check_ooxml_archive_limits(
         unverifiable = False
         dict_ceiling = zip_lzma_dict_ceiling(inner_size_limit)
         for info in z.infolist():
-            if info.is_dir() or info.flag_bits & 0x1:
+            if info.is_dir():
+                continue
+            if info.flag_bits & 0x1:
+                # Encrypted ZIP member: record and skip — never silent (#2569 S17).
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD,
+                        f"{path.name}|{info.filename}",
+                    )
                 continue
             try:
                 check_zip_member_bounded(

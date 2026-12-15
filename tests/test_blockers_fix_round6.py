@@ -20,6 +20,7 @@ import pytest
 from core.archives import (
     SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
     SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
+    SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD,
 )
 from tests.test_blockers_fix_round4 import (
     _CPF,
@@ -411,3 +412,21 @@ def test_lzma_huge_dict_stays_under_peak(tmp_path, kind, lying):
         db.findings,
         db.failures,
     )
+
+
+def test_document_encrypted_member_is_recorded(tmp_path):
+    """S17: ZIP-encrypted document member must not be skipped silently."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    members = _docx_members(tmp_path)
+    for m in members:
+        if m["name"] == "word/document.xml":
+            m["password"] = b"secret"
+            break
+    _build_zip(data_dir / "doc.docx", members)
+    db, peak = _run_with_peak(tmp_path, data_dir, '  extensions: [".docx"]\n')
+    assert peak < _PEAK_LIMIT
+    assert any(
+        r == SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD and "word/document.xml" in d
+        for _, r, d in db.failures
+    ), db.failures
