@@ -1872,6 +1872,23 @@ def _normalize_config_body(
             return _MAX_MAX_EXPANSION_RATIO
         return n
 
+    # Max recursion depth for nested archives (0 = disable nested scanning).
+    _MIN_MAX_DEPTH = 0
+    _MAX_MAX_DEPTH = 10
+
+    def _normalize_max_depth(val: Any) -> int | None:
+        if val is None:
+            return None
+        try:
+            n = int(val)
+        except (TypeError, ValueError):
+            return None
+        if n < _MIN_MAX_DEPTH:
+            return _MIN_MAX_DEPTH
+        if n > _MAX_MAX_DEPTH:
+            return _MAX_MAX_DEPTH
+        return n
+
     _default_extensions = [
         ".txt",
         ".csv",
@@ -1951,6 +1968,9 @@ def _normalize_config_body(
         # Optional: restrict which archive types to open; if omitted, engine/connector
         # will use a sensible default Tier 1 + Tier 2 list (see PLAN_COMPRESSED_FILES.md).
         "compressed_extensions": fs_cfg.get("compressed_extensions"),
+        # Optional: max recursion depth for nested archives (0 = disable nested scanning).
+        # Valid range 0–10; invalid/missing -> None (connector uses default).
+        "max_depth": _normalize_max_depth(fs_cfg.get("max_depth")),
         "file_passwords": _normalize_file_passwords(fs_cfg.get("file_passwords")),
         # Optional: magic-byte inference for renamed/cloaked files (PDF + rich media)
         # when filesystem/share connectors enable it. See docs/USAGE.md.

@@ -24,15 +24,15 @@ Legenda: [V] verificado (GitHub ou execução) · [H] hipótese ou não verifica
 | v1.8.0 | 222 | 238 |
 | **Total entregue** | **249 (100%)** | 279 |
 
-### 1.3 Fase atual (v1.8.1 a v1.8.5): 53 de 389 issues fechadas (13,6%), em 30/nov
+### 1.3 Fase atual (v1.8.1 a v1.8.5): 57 de 453 fechadas (12,6%), em 13/dez (contagem dos marcos no GitHub)
 
 | Milestone | Fechadas | Abertas | Pronto | Foco |
 |---|---:|---:|---:|---|
-| v1.8.1 | 42 | 22 | 65,6% | Release 1.8.1 e demo na VPS; a imagem 1.8.1 já roda na demo |
-| v1.8.2 | 5 | 124 | 3,9% | Conector Microsoft 365, empacotamento e segurança de integridade |
-| v1.8.3 | 4 | 37 | 9,8% | Desempenho do estágio Rust e licenciamento |
-| v1.8.4 | 0 | 74 | 0% | SDK de plugins |
-| v1.8.5 | 2 | 79 | 2,5% | Observabilidade, portabilidade (wheelhouse) e autoauditoria |
+| v1.8.1 | 44 | 57 | 43,6% | Release 1.8.1 e demo na VPS; a imagem 1.8.1 já roda na demo |
+| v1.8.2 | 7 | 139 | 4,8% | Conector Microsoft 365, empacotamento e segurança de integridade |
+| v1.8.3 | 4 | 41 | 8,9% | Desempenho do estágio Rust e licenciamento |
+| v1.8.4 | 0 | 76 | 0,0% | SDK de plugins |
+| v1.8.5 | 2 | 83 | 2,4% | Observabilidade, portabilidade (wheelhouse) e autoauditoria |
 
 ### 1.4 Fora de versão
 
@@ -40,6 +40,10 @@ Legenda: [V] verificado (GitHub ou execução) · [H] hipótese ou não verifica
 - **Milestone `backlog`:** 11 fechadas, 22 abertas.
 
 Conferência (30/nov): 249 + 53 + 11 + 470 = 783 fechadas; 336 + 22 + 32 = 390 abertas; total 1.173.
+
+**[2280.12] #2560 (P1, 13/dez):** membro de ZIP/TAR/7z acima do limite é pulado sem aviso; fazer antes de aceitar ZIP no upload.
+
+**Fora deste plano até 12/dez, abertas no marco v1.8.1 (P1):** #2544 (`docker run … demo` não funciona) e #2545 (`POST /scan_pdf` responde 202 e não gera PDF). Alinhamento dos documentos de marcos: #2542.
 
 ## Fila atual do v1.8.1: recorte tático (30/nov/2026)
 
@@ -266,3 +270,20 @@ Itens P1 abertos [V]:
 | P19 | Modelo e dimensão do embedding (classe bge-m3?) e endpoint TEI acessível à sonda V2 | A sonda usa um stub na demo; o modelo real depende do endpoint do parceiro. | T19.3 |
 
 — project-manager
+
+## Épica WeAi, bloco 2 (ordem do operador, 12/dez/2026): demo de integração
+
+Prioridade: a apresentação com a integração WeAi; o restante da 1.8.1 é desejável. Uma PR (`epica/weai-bloco2`).
+
+| Ordem | Tarefa | Issue |
+| --- | --- | --- |
+| 1 | Ensaio ponta a ponta com dados sintéticos (pgvector, sonda, S3, push, varredura de texto, Redis) | #2487, #2488, #2490 |
+| 2 | Prova do S3 contra MinIO real, HTTPS e HTTP interno | #2519 |
+| 3 | Redis pela pasta `/extras`, sem engordar a imagem | #2518 |
+| 4 | T19.18 e T19.19: ODF com senha, começando pelo estudo de desenho, e o teste | #2523, #2535 |
+| 5 | Demo com upload de pastas e zips por prospecto, mesmo limitada (entra na apresentação) | #2280, #2288, #2289, #2290 |
+| 6 | NDA, DPA e postura de tratamento de dados para a demo com dados de prospecto | #2324 |
+| 7 | 2280.11: upload protegido contra injeção e envenenamento | #2540 |
+| 8 | T19.20: ensaio e roteiro da demo de integração | #2541 |
+
+Exigências do operador para o upload (13/dez): efêmero, destruição de tudo, limite de disco, proteção contra envenenamento (poisoning) e injeção, NDA e DPA. O desenho da 2280.8 cobre cada uma.
