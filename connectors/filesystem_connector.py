@@ -1585,7 +1585,11 @@ def _read_text_sample(
             except Exception:
                 return finalize("")
         if ext == ".pptx":
-            # Check OOXML archive limits before document reader opens it (#2288)
+            # Check OOXML archive limits before document reader opens it (#2288).
+            # ZipCrypto .pptx: when a password is configured the alternative
+            # reader opens encrypted members — do not record false
+            # encrypted_no_password per member (#2569 B17 / S17).
+            pptx_password = pw.get(ext) or pw.get("default")
             if not _check_ooxml_archive_limits(
                 path,
                 max_inner_size,
@@ -1594,13 +1598,15 @@ def _read_text_sample(
                 max_expansion_ratio,
                 on_read_barrier,
                 is_document=True,
+                password_configured=bool(pptx_password),
+                allow_encrypted_zip_members=True,
             ):
                 return finalize("")
             # Try password-protected Office file first
             result = _read_password_protected_office(
                 path,
                 ext,
-                pw.get(ext) or pw.get("default"),
+                pptx_password,
                 max_chars,
                 on_read_barrier,
                 max_inner_size=max_inner_size,
@@ -1613,7 +1619,7 @@ def _read_text_sample(
             # Fallback to ZIP-based password (legacy)
             try:
                 with zipfile.ZipFile(path, "r") as z:
-                    password = pw.get(ext) or pw.get("default")
+                    password = pptx_password
                     if password:
                         z.setpassword(
                             password.encode("utf-8")
@@ -1652,6 +1658,13 @@ def _read_text_sample(
                                     )
                                 return finalize("")
                             except ZipMemberReadFailure as e:
+                                # Pre-check already records encrypted_no_password
+                                # once per file; do not duplicate here (#2569 B17).
+                                if (
+                                    e.reason
+                                    == SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD
+                                ):
+                                    continue
                                 if on_read_barrier is not None:
                                     on_read_barrier(
                                         e.reason, f"{path.name}|{name}: {e.detail}"
