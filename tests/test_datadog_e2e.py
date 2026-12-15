@@ -129,7 +129,7 @@ def test_datadog_tier_feature_is_explicit():
     feature = tier_feature_for_target({"type": "datadog"})
     assert feature == "connector_datadog"
     assert feature in FEATURE_TIER_MAP
-    assert get_required_tier(feature) == Tier.PRO
+    assert get_required_tier(feature) == Tier.ENTERPRISE
 
 
 def test_datadog_strict_credential_gate_uses_vendor_host(
