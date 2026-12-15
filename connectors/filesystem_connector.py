@@ -51,16 +51,25 @@ from core.archives import (
 )
 
 
+_OOXML_DECRYPT_EXTS = frozenset({".docx", ".pptx", ".xlsx", ".xlsm"})
+
+
 def _read_password_protected_office(
     path: Path,
     ext: str,
     password: str | None,
     max_chars: int,
     on_read_barrier: Callable[[str, str], None] | None,
+    *,
+    max_inner_size: int | None = None,
+    max_members: int | None = None,
+    max_total_uncompressed: int | None = None,
+    max_expansion_ratio: float | int | None = None,
 ) -> str | None:
     """
     Read password-protected Office files (DOCX, PPTX, XLSX, XLS) using msoffcrypto.
-    Returns extracted text if successful, None if file is not encrypted or password is wrong/missing.
+    Returns extracted text if successful, None if file is not encrypted or password is wrong/missing,
+    or "" after a bounded pre-check refuses the decrypted package (do not fall back).
     Calls on_read_barrier for wrong/missing password or other decrypt errors.
     """
     try:
@@ -126,20 +135,43 @@ def _read_password_protected_office(
         return None
 
     fh.close()
-    out_bio.seek(0)
+    decrypted = out_bio.getvalue()
+
+    # Same bounded checks as on-disk documents before any library opens the bytes.
+    if ext in _OOXML_DECRYPT_EXTS:
+        if not _check_ooxml_archive_limits(
+            path,
+            max_inner_size,
+            max_members,
+            max_total_uncompressed,
+            max_expansion_ratio,
+            on_read_barrier,
+            is_document=True,
+            buffer=decrypted,
+            display_name=path.name,
+        ):
+            return ""
+    elif ext == ".xls":
+        if not _check_decrypted_buffer_limits(
+            decrypted,
+            display_name=path.name,
+            max_inner_size=max_inner_size,
+            on_read_barrier=on_read_barrier,
+        ):
+            return ""
 
     # Re-open the decrypted content with the appropriate library
     try:
         if ext == ".docx":
             from docx import Document
 
-            doc = Document(BytesIO(out_bio.getvalue()))
+            doc = Document(BytesIO(decrypted))
             text = " ".join(p.text for p in doc.paragraphs[:50])
             return text[:max_chars] if max_chars else text
         elif ext == ".pptx":
             from pptx import Presentation
 
-            prs = Presentation(BytesIO(out_bio.getvalue()))
+            prs = Presentation(BytesIO(decrypted))
             parts = []
             for slide in prs.slides:
                 for shape in slide.shapes:
@@ -155,7 +187,7 @@ def _read_password_protected_office(
         elif ext in (".xlsx", ".xls", ".xlsm"):
             import pandas as pd
 
-            df = pd.read_excel(BytesIO(out_bio.getvalue()), nrows=20, header=None)
+            df = pd.read_excel(BytesIO(decrypted), nrows=20, header=None)
             text = " ".join(df.astype(str).stack().tolist())
             return text[:max_chars] if max_chars else text
     except Exception:
@@ -563,21 +595,59 @@ MIN_MAX_EXPANSION_RATIO = 1.0
 MAX_MAX_EXPANSION_RATIO = 10_000.0
 
 
+def _check_decrypted_buffer_limits(
+    buffer: bytes,
+    *,
+    display_name: str,
+    max_inner_size: int | None,
+    on_read_barrier: Callable[[str, str], None] | None,
+) -> bool:
+    """Refuse a non-ZIP decrypted buffer that exceeds the document size ceiling.
+
+    Used for legacy ``.xls`` after msoffcrypto (not an OOXML package). Returns
+    True when within limits; False after recording ``archive_budget_exceeded``.
+    """
+    limit = max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE
+    if len(buffer) <= limit:
+        return True
+    if on_read_barrier is not None:
+        on_read_barrier(
+            SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+            f"{display_name}|decrypted: max_inner_size exceeded "
+            f"(size={len(buffer)} > {limit})",
+        )
+    return False
+
+
 def _check_ooxml_archive_limits(
-    path: Path,
+    path: Path | None,
     max_inner_size: int | None,
     max_members: int | None,
     max_total_uncompressed: int | None,
     max_expansion_ratio: float | int | None,
     on_read_barrier: Callable[[str, str], None] | None,
     is_document: bool = False,
+    *,
+    buffer: bytes | None = None,
+    display_name: str | None = None,
+    password_configured: bool = False,
+    allow_encrypted_zip_members: bool = False,
 ) -> bool:
     """
-    Check an OOXML/ODF file (zip-based) against archive limits before document reader opens it.
+    Shared pre-check for OOXML/ODF (path or in-memory buffer) before a library opens it.
+
+    Rules in this helper:
+    1. ZIP package limits (declared + bounded inflate + LZMA dict ceiling) on path or buffer.
+    2. Callers use ``_check_decrypted_buffer_limits`` for non-ZIP decrypted buffers (``.xls``).
+    3. Encrypted ZIP members: skip silently when ``allow_encrypted_zip_members`` and a
+       password is configured (ZipCrypto reader will open them); otherwise record
+       ``encrypted_no_password`` once per file (not per member).
 
     Returns True if limits are OK, False if a budget was exceeded (failure recorded).
     """
     import zipfile
+
+    label = display_name or (path.name if path is not None else "buffer")
 
     # For documents (docx, xlsx, pptx, odt, ods, odp), use larger default per-part limit (200 MiB)
     inner_size_limit = max_inner_size or (
@@ -593,16 +663,31 @@ def _check_ooxml_archive_limits(
         if max_expansion_ratio is None:
             max_expansion_ratio = DEFAULT_MAX_EXPANSION_RATIO
 
-    try:
-        compressed_size = max(int(path.stat().st_size), 0)
-    except OSError:
-        compressed_size = 0
+    if buffer is not None:
+        compressed_size = len(buffer)
+        zip_source: Path | BytesIO = BytesIO(buffer)
+    else:
+        if path is None:
+            return True
+        try:
+            compressed_size = max(int(path.stat().st_size), 0)
+        except OSError:
+            compressed_size = 0
+        zip_source = path
 
     try:
-        z = zipfile.ZipFile(path, "r")
-    except (zipfile.BadZipFile, OSError):
-        # Not a readable ZIP at all (e.g. legacy .xls): the reader decides.
+        z = zipfile.ZipFile(zip_source, "r")
+    except (zipfile.BadZipFile, OSError, TypeError):
+        # Not a readable ZIP at all (e.g. legacy .xls on disk): the reader decides.
         # Applies only to opening the file, never to a member (#2288).
+        # A decrypted buffer that is not ZIP must not be treated as OK for OOXML.
+        if buffer is not None:
+            if on_read_barrier is not None:
+                on_read_barrier(
+                    SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
+                    f"{label}|decrypted: not a readable ZIP package",
+                )
+            return False
         return True
     with z:
         examined = 0
@@ -612,7 +697,7 @@ def _check_ooxml_archive_limits(
             if on_read_barrier is not None:
                 on_read_barrier(
                     SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                    f"{path.name}|{member_label}: {detail}",
+                    f"{label}|{member_label}: {detail}",
                 )
             return True
 
@@ -668,16 +753,20 @@ def _check_ooxml_archive_limits(
         # never gets an unbounded second pass (#2569 / blocker 15).
         unverifiable = False
         dict_ceiling = zip_lzma_dict_ceiling(inner_size_limit)
+        encrypted_recorded = False
         for info in z.infolist():
             if info.is_dir():
                 continue
             if info.flag_bits & 0x1:
-                # Encrypted ZIP member: record and skip — never silent (#2569 S17).
-                if on_read_barrier is not None:
+                # Encrypted ZIP member (#2569 B17 / S17).
+                if allow_encrypted_zip_members and password_configured:
+                    continue
+                if on_read_barrier is not None and not encrypted_recorded:
                     on_read_barrier(
                         SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD,
-                        f"{path.name}|{info.filename}",
+                        f"{label}|{info.filename}",
                     )
+                    encrypted_recorded = True
                 continue
             try:
                 check_zip_member_bounded(
@@ -693,16 +782,12 @@ def _check_ooxml_archive_limits(
                 return False
             except ZipMemberUnverifiable as e:
                 if on_read_barrier is not None:
-                    on_read_barrier(
-                        e.reason, f"{path.name}|{info.filename}: {e.detail}"
-                    )
+                    on_read_barrier(e.reason, f"{label}|{info.filename}: {e.detail}")
                 unverifiable = True
                 continue
             except ZipMemberReadFailure as e:
                 if on_read_barrier is not None:
-                    on_read_barrier(
-                        e.reason, f"{path.name}|{info.filename}: {e.detail}"
-                    )
+                    on_read_barrier(e.reason, f"{label}|{info.filename}: {e.detail}")
                 continue
         return not unverifiable
 
@@ -1319,7 +1404,15 @@ def _read_text_sample(
                 return finalize("")
             # Try password-protected Office file first
             result = _read_password_protected_office(
-                path, ext, pw.get(ext) or pw.get("default"), max_chars, on_read_barrier
+                path,
+                ext,
+                pw.get(ext) or pw.get("default"),
+                max_chars,
+                on_read_barrier,
+                max_inner_size=max_inner_size,
+                max_members=max_members,
+                max_total_uncompressed=max_total_uncompressed,
+                max_expansion_ratio=max_expansion_ratio,
             )
             if result is not None:
                 return finalize(result)
@@ -1410,7 +1503,15 @@ def _read_text_sample(
                 return finalize("")
             # Try password-protected Office file first
             result = _read_password_protected_office(
-                path, ext, pw.get(ext) or pw.get("default"), max_chars, on_read_barrier
+                path,
+                ext,
+                pw.get(ext) or pw.get("default"),
+                max_chars,
+                on_read_barrier,
+                max_inner_size=max_inner_size,
+                max_members=max_members,
+                max_total_uncompressed=max_total_uncompressed,
+                max_expansion_ratio=max_expansion_ratio,
             )
             if result is not None:
                 return finalize(result)
@@ -1441,7 +1542,15 @@ def _read_text_sample(
                 return finalize("")
             # Try password-protected Office file first
             result = _read_password_protected_office(
-                path, ext, pw.get(ext) or pw.get("default"), max_chars, on_read_barrier
+                path,
+                ext,
+                pw.get(ext) or pw.get("default"),
+                max_chars,
+                on_read_barrier,
+                max_inner_size=max_inner_size,
+                max_members=max_members,
+                max_total_uncompressed=max_total_uncompressed,
+                max_expansion_ratio=max_expansion_ratio,
             )
             if result is not None:
                 return finalize(result)
