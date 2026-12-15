@@ -955,6 +955,13 @@ def iter_archive_members(
                     if _after_examine(name, info.file_size):
                         return
                     if info.file_size > max_inner_size:
+                        if on_member_read_failure is not None:
+                            on_member_read_failure(
+                                SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                name,
+                                f"{display_name}|{name}: max_inner_size exceeded "
+                                f"(size={info.file_size} > {max_inner_size})",
+                            )
                         continue
                     try:
                         data = read_zip_member_bounded(
@@ -1039,6 +1046,13 @@ def iter_archive_members(
                     if _after_examine(member.name, declared):
                         return
                     if declared > max_inner_size:
+                        if on_member_read_failure is not None:
+                            on_member_read_failure(
+                                SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                member.name,
+                                f"{display_name}|{member.name}: max_inner_size exceeded "
+                                f"(size={declared} > {max_inner_size})",
+                            )
                         continue
                     f = tar.extractfile(member)
                     data = f.read() if f else b""
@@ -1079,6 +1093,13 @@ def iter_archive_members(
                         # (ZIP/TAR parity — do not discard the pre-budget queue).
                         break
                     if size > max_inner_size:
+                        if on_member_read_failure is not None:
+                            on_member_read_failure(
+                                SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                member.filename,
+                                f"{display_name}|{member.filename}: max_inner_size exceeded "
+                                f"(size={size} > {max_inner_size})",
+                            )
                         continue
                     desired.append(member.filename)
 

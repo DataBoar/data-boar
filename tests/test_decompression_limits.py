@@ -10,11 +10,14 @@ until 2280.7 closed the gaps they exposed.)
 """
 
 import gzip
+import struct
 import tarfile
 import zipfile
+import zlib
 from io import BytesIO
 from pathlib import Path
 
+import pytest
 
 from connectors.filesystem_connector import (
     DEFAULT_MAX_EXPANSION_RATIO,
@@ -95,23 +98,31 @@ def _make_tar_with_inner_zip(tmp_path: Path, inner_name: str = "inner.zip") -> P
 
 
 def _make_zip_false_header(tmp_path: Path) -> Path:
-    """Create a zip where a member's header declares smaller size than actual content."""
+    """Zip whose local header and central directory declare 50 bytes but hold 100 KiB."""
     zip_path = tmp_path / "false_header.zip"
+    payload = "X" * 100_000
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED) as z:
-        # Write a large payload but we'll manipulate the header after
-        z.writestr("large.txt", "X" * 100_000)
+        z.writestr("large.txt", payload)
 
-    # Now manipulate the zip header to declare a smaller size
-    # This is a malicious zip where the local file header claims a smaller size
-    # We use a low-level approach: recreate with manipulated ZipInfo
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED) as z:
-        info = zipfile.ZipInfo("large.txt")
-        info.file_size = 50  # Declare only 50 bytes
-        info.compress_size = 50
-        info.external_attr = 0
-        # Write actual large content
-        z.writestr(info, "X" * 100_000)
-
+    declared = 50
+    data = bytearray(zip_path.read_bytes())
+    visible_crc = zlib.crc32(payload[:declared].encode()) & 0xFFFFFFFF
+    for sig, size_off, crc_off, name_len_off, name_off in (
+        (b"PK\x03\x04", 22, 14, 26, 30),
+        (b"PK\x01\x02", 24, 16, 28, 46),
+    ):
+        pos = 0
+        while True:
+            pos = data.find(sig, pos)
+            if pos == -1:
+                break
+            nlen = struct.unpack_from("<H", data, pos + name_len_off)[0]
+            name = bytes(data[pos + name_off : pos + name_off + nlen])
+            if name == b"large.txt":
+                struct.pack_into("<I", data, pos + size_off, declared)
+                struct.pack_into("<I", data, pos + crc_off, visible_crc)
+            pos += 1
+    zip_path.write_bytes(data)
     return zip_path
 
 
@@ -526,17 +537,15 @@ def test_nested_tar_archive_not_reopened(tmp_path):
 
 
 def test_zip_false_header_declares_less(tmp_path):
-    """Zip member header declares fewer bytes than actual content.
-
-    The product reads member content using zipfile.ZipFile.read() which
-    returns the full decompressed data regardless of the declared size.
-    This test verifies the current behavior - the product reads actual data.
-    """
+    """Lying ZIP file_size: stop at declared budget, never inflate the full stream."""
     zip_path = _make_zip_false_header(tmp_path)
-
-    # Use iter_archive_members directly to see what data is materialized
     archive_type = detect_archive_type(zip_path)
     assert archive_type == "zip"
+
+    failures: list[tuple[str, str, str]] = []
+
+    def _on_fail(reason: str, member: str, details: str) -> None:
+        failures.append((reason, member, details))
 
     members = list(
         iter_archive_members(
@@ -545,15 +554,14 @@ def test_zip_false_header_declares_less(tmp_path):
             max_inner_size=200_000,
             allowed_extensions={".txt"},
             file_passwords={},
+            on_member_read_failure=_on_fail,
         )
     )
 
-    # The product reads the ACTUAL decompressed content (100KB), not the declared 50 bytes
-    # This is correct behavior - zipfile handles the real size
-    assert len(members) == 1
-    name, data = members[0]
-    assert name == "large.txt"
-    assert len(data) == 100_000  # Actual data size, not declared size
+    assert members == [], "lying member must not be yielded"
+    assert failures, "inflation past declared size must record a failure"
+    assert failures[0][0] == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
+    assert "large.txt" in failures[0][1]
 
 
 def test_tar_false_header_declares_less(tmp_path):
@@ -737,11 +745,96 @@ def test_total_uncompressed_limit_enforced(tmp_path):
     assert any("max_total_uncompressed" in f[2] for f in budget_failures)
 
 
-def test_max_inner_size_limit_enforced(tmp_path):
-    """Individual member exceeding max_inner_size is skipped.
+def test_zip_max_inner_pre_check_records_failure(tmp_path):
+    """ZIP: declared size over max_inner_size records archive_budget_exceeded."""
+    zip_path = tmp_path / "big.zip"
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED) as z:
+        z.writestr("huge.txt", "X" * 20_000_000)
 
-    Default max_inner_size is 10MB. Test with a 20MB member.
-    """
+    failures: list[tuple[str, str, str]] = []
+
+    def _on_fail(reason: str, member: str, details: str) -> None:
+        failures.append((reason, member, details))
+
+    members = list(
+        iter_archive_members(
+            zip_path,
+            "zip",
+            max_inner_size=10_000_000,
+            allowed_extensions={".txt"},
+            on_member_read_failure=_on_fail,
+        )
+    )
+    assert members == []
+    assert len(failures) == 1
+    assert failures[0][0] == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
+    assert failures[0][1] == "huge.txt"
+    assert "max_inner_size exceeded" in failures[0][2]
+    assert "20000000" in failures[0][2]
+
+
+def test_tar_max_inner_pre_check_records_failure(tmp_path):
+    """TAR: declared size over max_inner_size records archive_budget_exceeded."""
+    tar_path = tmp_path / "big.tar"
+    payload = b"X" * 20_000_000
+    with tarfile.open(tar_path, "w") as t:
+        info = tarfile.TarInfo(name="huge.txt")
+        info.size = len(payload)
+        t.addfile(info, fileobj=BytesIO(payload))
+
+    failures: list[tuple[str, str, str]] = []
+
+    def _on_fail(reason: str, member: str, details: str) -> None:
+        failures.append((reason, member, details))
+
+    members = list(
+        iter_archive_members(
+            tar_path,
+            "tar",
+            max_inner_size=10_000_000,
+            allowed_extensions={".txt"},
+            on_member_read_failure=_on_fail,
+        )
+    )
+    assert members == []
+    assert len(failures) == 1
+    assert failures[0][0] == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
+    assert failures[0][1] == "huge.txt"
+    assert "max_inner_size exceeded" in failures[0][2]
+
+
+def test_7z_max_inner_pre_check_records_failure(tmp_path):
+    """7z: declared uncompressed over max_inner_size records archive_budget_exceeded."""
+    pytest.importorskip("py7zr")
+    import py7zr
+
+    seven = tmp_path / "big.7z"
+    with py7zr.SevenZipFile(seven, "w") as z:
+        z.writestr(b"X" * 20_000_000, "huge.txt")
+
+    failures: list[tuple[str, str, str]] = []
+
+    def _on_fail(reason: str, member: str, details: str) -> None:
+        failures.append((reason, member, details))
+
+    members = list(
+        iter_archive_members(
+            seven,
+            "7z",
+            max_inner_size=10_000_000,
+            allowed_extensions={".txt"},
+            on_member_read_failure=_on_fail,
+        )
+    )
+    assert members == []
+    assert len(failures) == 1
+    assert failures[0][0] == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
+    assert failures[0][1] == "huge.txt"
+    assert "max_inner_size exceeded" in failures[0][2]
+
+
+def test_max_inner_size_limit_enforced(tmp_path):
+    """Individual member exceeding max_inner_size records failure and is not scanned."""
     zip_path = tmp_path / "large_member.zip"
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED) as z:
         z.writestr("huge.txt", "X" * 20_000_000)  # 20MB
@@ -770,12 +863,15 @@ def test_max_inner_size_limit_enforced(tmp_path):
     )
     connector.run()
 
-    # The member should be skipped (not scanned), no finding from it
-    # No failure is recorded for oversized members - they are silently skipped
-    # This is the current behavior
-    findings = db.findings
-    huge_findings = [f for f in findings if "huge.txt" in f.get("file_name", "")]
-    assert len(huge_findings) == 0, "Oversized member should be skipped"
+    budget_failures = [
+        f for f in db.failures if f[1] == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
+    ]
+    assert len(budget_failures) >= 1, (
+        "Oversized member must record archive_budget_exceeded"
+    )
+    assert any("huge.txt" in f[2] for f in budget_failures)
+    huge_findings = [f for f in db.findings if "huge.txt" in f.get("file_name", "")]
+    assert len(huge_findings) == 0, "Oversized member should not produce findings"
 
 
 # --- Nested recursion (former xfail gaps, closed by 2280.7) -----------------
