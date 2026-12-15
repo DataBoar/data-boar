@@ -1472,6 +1472,17 @@ def _read_text_sample(
             return finalize(" ".join(p.text for p in doc.paragraphs[:50])[:max_chars])
         if ext == ".doc":
             # Extension ".doc" may be OOXML (ZIP) readable like .docx, or legacy Word 97-2003 (OLE binary).
+            # Shared helper: ZIP → full archive limits; non-ZIP (OLE) → True so mammoth still runs.
+            if not _check_ooxml_archive_limits(
+                path,
+                max_inner_size,
+                max_members,
+                max_total_uncompressed,
+                max_expansion_ratio,
+                on_read_barrier,
+                is_document=True,
+            ):
+                return finalize("")
             # Optional mammoth handles OOXML; OLE binary typically fails at zip open — path/name still analyzed.
             try:
                 import mammoth
