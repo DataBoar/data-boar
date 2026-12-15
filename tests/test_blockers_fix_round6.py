@@ -9,6 +9,7 @@ must refuse the whole file (no partial text) after recording every failure.
 from __future__ import annotations
 
 import shutil
+import struct
 import subprocess
 import zipfile
 import zlib
@@ -265,4 +266,148 @@ def test_zip_method_matrix_every_zipfile_method_plus_unknown(tmp_path):
     assert any("m99_" in d for _, _, d in db.failures), db.failures
 
 
-# --- Blocker 16: LZMA dict_size (red tests land in the next increment) -------
+# --- Blocker 16: LZMA dict_size -----------------------------------------------
+
+
+def _lzma_payload(
+    visible: bytes,
+    zeros: int = 0,
+    *,
+    dict_size: int = 1 << 20,
+    compress_dict_size: int | None = None,
+) -> bytes:
+    """ZIP-LZMA payload; *dict_size* is what the header declares (may lie)."""
+    import lzma
+
+    lc, lp, pb = 3, 0, 2
+    # Compress with a legal dict; the ZIP props may claim a huge *dict_size*.
+    enc_dict = (
+        compress_dict_size
+        if compress_dict_size is not None
+        else min(dict_size, 1 << 20)
+    )
+    comp = lzma.LZMACompressor(
+        lzma.FORMAT_RAW,
+        filters=[
+            {
+                "id": lzma.FILTER_LZMA1,
+                "dict_size": enc_dict,
+                "lc": lc,
+                "lp": lp,
+                "pb": pb,
+            }
+        ],
+    )
+    header = struct.pack("<BBHBI", 9, 20, 5, (pb * 5 + lp) * 9 + lc, dict_size)
+    out = [header, comp.compress(visible)]
+    block = bytes(1 << 20)
+    left = zeros
+    while left > 0:
+        n = min(left, len(block))
+        out.append(comp.compress(block[:n]))
+        left -= n
+    out.append(comp.flush())
+    return b"".join(out)
+
+
+_HUGE_DICT = (4 * 1024 * 1024 * 1024) - 1  # ~4 GiB (uint32 max for ZIP-LZMA props)
+
+
+@pytest.mark.parametrize("kind", ["zip", "docx", "epub"])
+@pytest.mark.parametrize("lying", [False, True], ids=["honest", "lying"])
+def test_lzma_huge_dict_stays_under_peak(tmp_path, kind, lying):
+    """4 GiB LZMA dict_size must not reserve multi-GiB; lying stays budget failure."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    zeros = _ZEROS if lying else 0
+    if kind == "zip":
+        payload = _CPF.encode()
+        name = "secret.txt"
+        _build_zip(
+            data_dir / "outer.zip",
+            [
+                {
+                    "name": name,
+                    "data": payload,
+                    "method": zipfile.ZIP_LZMA,
+                    "zeros": zeros,
+                    "raw_payload": _lzma_payload(
+                        payload,
+                        zeros,
+                        dict_size=_HUGE_DICT,
+                        compress_dict_size=1 << 16,
+                    ),
+                }
+            ],
+        )
+        yaml = "  scan_compressed: true\n"
+    elif kind == "docx":
+        members = _docx_members(tmp_path)
+        name = "word/document.xml"
+        for m in members:
+            if m["name"] == name:
+                m["method"] = zipfile.ZIP_LZMA
+                m["zeros"] = zeros
+                m["raw_payload"] = _lzma_payload(
+                    m["data"],
+                    zeros,
+                    dict_size=_HUGE_DICT,
+                    compress_dict_size=1 << 16,
+                )
+        _build_zip(data_dir / "doc.docx", members)
+        yaml = '  extensions: [".docx"]\n'
+    else:
+        name = "OEBPS/ch1.xhtml"
+        body = f"<html><body><p>{_CPF}</p></body></html>".encode()
+        _build_zip(
+            data_dir / "book.epub",
+            [
+                {
+                    "name": "mimetype",
+                    "data": b"application/epub+zip",
+                    "method": zipfile.ZIP_STORED,
+                },
+                {
+                    "name": name,
+                    "data": body,
+                    "method": zipfile.ZIP_LZMA,
+                    "zeros": zeros,
+                    "raw_payload": _lzma_payload(
+                        body,
+                        zeros,
+                        dict_size=_HUGE_DICT,
+                        compress_dict_size=1 << 16,
+                    ),
+                },
+            ],
+        )
+        yaml = '  extensions: [".epub"]\n'
+
+    db, peak = _run_with_peak(tmp_path, data_dir, yaml)
+    assert peak < _PEAK_LIMIT, f"peak {peak / 2**20:.1f} MiB ({kind}, lying={lying})"
+    if lying:
+        # Zip path: budget. Document path: budget or refuse for huge dict.
+        assert any(name in d for _, _, d in db.failures), db.failures
+        if kind == "zip":
+            assert any(
+                r == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED and name in d
+                for _, r, d in db.failures
+            ), db.failures
+        assert not any(f.get("pattern_detected") == "LGPD_CPF" for f in db.findings), (
+            db.findings,
+            db.failures,
+        )
+        return
+    if kind == "zip":
+        assert any(
+            f.get("file_name") == "outer.zip|secret.txt"
+            and f.get("pattern_detected") == "LGPD_CPF"
+            for f in db.findings
+        ), (db.findings, db.failures)
+        return
+    # Document / EPUB: dict above ceiling → refuse (no CPF from that member).
+    assert any(name in d for _, _, d in db.failures), db.failures
+    assert not any(f.get("pattern_detected") == "LGPD_CPF" for f in db.findings), (
+        db.findings,
+        db.failures,
+    )

@@ -42,6 +42,7 @@ from core.archives import (
     ZipMemberReadFailure,
     ZipMemberUnverifiable,
     check_zip_member_bounded,
+    zip_lzma_dict_ceiling,
     is_supported_archive,
     iter_zip_member_chunks,
     normalize_compressed_extensions,
@@ -666,11 +667,14 @@ def _check_ooxml_archive_limits(
         # and the walk continues, then the file is refused so the library
         # never gets an unbounded second pass (#2569 / blocker 15).
         unverifiable = False
+        dict_ceiling = zip_lzma_dict_ceiling(inner_size_limit)
         for info in z.infolist():
             if info.is_dir() or info.flag_bits & 0x1:
                 continue
             try:
-                check_zip_member_bounded(z, info, inner_size_limit)
+                check_zip_member_bounded(
+                    z, info, inner_size_limit, max_dict_size=dict_ceiling
+                )
             except ZipMemberBudgetExceeded:
                 _budget_exceeded(
                     info.filename,
@@ -1461,7 +1465,11 @@ def _read_text_sample(
                         ):
                             try:
                                 raw = read_zip_member_bounded(
-                                    z, info, slide_limit, pwd_bytes
+                                    z,
+                                    info,
+                                    slide_limit,
+                                    pwd_bytes,
+                                    max_dict_size=zip_lzma_dict_ceiling(slide_limit),
                                 )
                             except ZipMemberBudgetExceeded as e:
                                 if on_read_barrier is not None:

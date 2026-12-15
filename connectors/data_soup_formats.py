@@ -17,6 +17,7 @@ from core.archives import (
     ZipMemberBudgetExceeded,
     ZipMemberReadFailure,
     read_zip_member_bounded,
+    zip_lzma_dict_ceiling,
 )
 
 # Per-member cap for EPUB chapters; same default as other ZIP-based documents.
@@ -44,7 +45,12 @@ def sample_epub_text(
     def read_member(z: zipfile.ZipFile, name: str) -> bytes | None:
         info = z.getinfo(name)
         try:
-            return read_zip_member_bounded(z, info, max_member_size)
+            return read_zip_member_bounded(
+                z,
+                info,
+                max_member_size,
+                max_dict_size=zip_lzma_dict_ceiling(max_member_size),
+            )
         except ZipMemberBudgetExceeded:
             record(
                 SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,

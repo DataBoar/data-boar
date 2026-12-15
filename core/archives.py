@@ -274,6 +274,15 @@ class ZipMemberBudgetExceeded(Exception):
 # can still refuse / decode method 93 when the constant is absent.
 ZIP_ZSTANDARD = getattr(zipfile, "ZIP_ZSTANDARD", 93)
 
+# Document readers re-inflate with the declared LZMA dict_size; refuse members
+# whose props claim more than max(per-part limit, this floor) (#2569 / #16).
+ZIP_LZMA_DICT_CEILING_FLOOR = 64 * 1024 * 1024
+
+
+def zip_lzma_dict_ceiling(per_part_limit: int) -> int:
+    """Ceiling for ZIP-LZMA dict_size in document / EPUB readers."""
+    return max(int(per_part_limit), ZIP_LZMA_DICT_CEILING_FLOOR)
+
 
 def _zstd_decompressor():
     """Return a ``compression.zstd.ZstdDecompressor`` or None when unavailable."""
@@ -299,7 +308,12 @@ def zip_compression_method_supported(compress_type: int) -> bool:
 
 
 def iter_zip_member_chunks(
-    z: zipfile.ZipFile, info: zipfile.ZipInfo, pwd: bytes | None = None
+    z: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    pwd: bytes | None = None,
+    *,
+    budget_cap: int | None = None,
+    max_dict_size: int | None = None,
 ) -> Iterator[bytes]:
     """Yield the inflated bytes of one ZIP member in chunks of at most 64 KiB.
 
@@ -307,6 +321,10 @@ def iter_zip_member_chunks(
     PKWARE (ZipCrypto) members with *pwd*, and never trusts ``file_size``.
     Supports stored, deflate, bzip2, LZMA, and (when ``compression.zstd`` is
     present) Zstandard members.
+
+    *budget_cap* clamps ZIP-LZMA ``dict_size`` to
+    ``min(dict_size, max(budget_cap + 64 KiB, 4096))``. *max_dict_size* refuses
+    a declared dict above the ceiling (document readers) before allocating.
     """
     import bz2
 
@@ -413,6 +431,12 @@ def iter_zip_member_chunks(
                 pending = pending[4 + psize :]
                 prop = props[0]
                 dict_size = struct.unpack_from("<I", props, 1)[0]
+                if max_dict_size is not None and dict_size > max_dict_size:
+                    raise NotImplementedError(
+                        f"LZMA dict_size {dict_size} exceeds ceiling {max_dict_size}"
+                    )
+                if budget_cap is not None:
+                    dict_size = min(dict_size, max(int(budget_cap) + 64 * 1024, 4096))
                 ldec = lzma.LZMADecompressor(
                     lzma.FORMAT_RAW,
                     filters=[
@@ -462,12 +486,15 @@ def _consume_zip_member(
     limit: int,
     pwd: bytes | None,
     keep: bool,
+    max_dict_size: int | None = None,
 ) -> bytes:
     cap = min(int(limit), int(info.file_size))
     parts: list[bytes] = []
     total = 0
     crc = 0
-    for chunk in iter_zip_member_chunks(z, info, pwd):
+    for chunk in iter_zip_member_chunks(
+        z, info, pwd, budget_cap=cap, max_dict_size=max_dict_size
+    ):
         total += len(chunk)
         if total > cap:
             raise ZipMemberBudgetExceeded(
@@ -515,6 +542,7 @@ def _checked_zip_member(
     limit: int,
     pwd: bytes | None,
     keep: bool,
+    max_dict_size: int | None = None,
 ) -> bytes:
     """The one rule for reading a ZIP member (#2288).
 
@@ -524,7 +552,9 @@ def _checked_zip_member(
     raise struct.error, and the next decoder may raise something else.
     """
     try:
-        return _consume_zip_member(z, info, limit, pwd, keep=keep)
+        return _consume_zip_member(
+            z, info, limit, pwd, keep=keep, max_dict_size=max_dict_size
+        )
     except ZipMemberBudgetExceeded:
         raise
     except NotImplementedError as e:
@@ -548,7 +578,12 @@ def _checked_zip_member(
 
 
 def read_zip_member_bounded(
-    z: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int, pwd: bytes | None = None
+    z: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    limit: int,
+    pwd: bytes | None = None,
+    *,
+    max_dict_size: int | None = None,
 ) -> bytes:
     """Return a member's bytes, inflating at most min(limit, declared size).
 
@@ -556,14 +591,21 @@ def read_zip_member_bounded(
     ZipMemberReadFailure for any other error (shorter stream, bad CRC, bad
     password, corrupted or unsupported stream).
     """
-    return _checked_zip_member(z, info, limit, pwd, keep=True)
+    return _checked_zip_member(
+        z, info, limit, pwd, keep=True, max_dict_size=max_dict_size
+    )
 
 
 def check_zip_member_bounded(
-    z: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int, pwd: bytes | None = None
+    z: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    limit: int,
+    pwd: bytes | None = None,
+    *,
+    max_dict_size: int | None = None,
 ) -> None:
     """Like read_zip_member_bounded, without keeping the bytes."""
-    _checked_zip_member(z, info, limit, pwd, keep=False)
+    _checked_zip_member(z, info, limit, pwd, keep=False, max_dict_size=max_dict_size)
 
 
 def _has_single_stream_suffix(name: str, archive_type: str) -> bool:
