@@ -289,9 +289,9 @@ Itens P1 abertos [V]:
 
 — project-manager
 
-## Épica WeAi, bloco 2 (ordem do operador, 12/dez/2026): demo de integração
+## Épica de integração com parceiro, bloco 2 (ordem do operador, 12/dez/2026): demo de integração
 
-Prioridade: a apresentação com a integração WeAi; o restante da 1.8.1 é desejável. Uma PR (`epica/weai-bloco2`).
+Prioridade: a apresentação com a integração do parceiro; o restante da 1.8.1 é desejável. Uma PR, mesclada em 15/dez (#2569).
 
 | Ordem | Tarefa | Issue |
 | --- | --- | --- |
@@ -305,3 +305,12 @@ Prioridade: a apresentação com a integração WeAi; o restante da 1.8.1 é des
 | 8 | T19.20: ensaio e roteiro da demo de integração | #2541 |
 
 Exigências do operador para o upload (13/dez): efêmero, destruição de tudo, limite de disco, proteção contra envenenamento (poisoning) e injeção, NDA e DPA. O desenho da 2280.8 cobre cada uma.
+
+## Follow-ups do #2569 (15/dez/2026)
+
+| ID | Entrega | Issue | Estado | Quem |
+|---|---|---|---|---|
+| 5.23 | CI: o job de testes no Windows (Python 3.12) bate no limite de 40 min | #2584 | Não iniciada | backend |
+| 5.24 | USAGE EN e pt-BR: pré-checagem de Office/ODF decifrados e `.doc` em ZIP | #2585 | Não iniciada | dev externo (opencode) |
+| 5.25 | Endurecimento de arquivos compactados da rodada 7 | #2586 | Não iniciada | backend |
+| 5.26 | CI: a matriz Linux roda 3.13 nos jobs 3.12 e 3.14 | #2587 | Não iniciada | backend |
