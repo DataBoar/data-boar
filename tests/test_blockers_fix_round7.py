@@ -1,4 +1,4 @@
-"""Seventh review round of PR #2569 — B18 / B16 / B17 (decrypt → library class).
+"""Seventh review round of PR #2569 — B18 / B16 / B17 / mammoth (decrypt → library).
 
 B18: msoffcrypto-decrypted OOXML must pass the same archive pre-check as on-disk
 documents before Document / Presentation / pandas open the buffer; legacy .xls
@@ -6,11 +6,15 @@ applies the max-size ceiling to the decrypted buffer.
 B16: ODF 1.4 inner package must refuse LZMA dict_size above the ceiling.
 B17: ZipCrypto .pptx with a configured password must not record per-member
 encrypted_no_password false failures; one failure per file otherwise.
+Mammoth: ``.doc`` that is actually a ZIP (misnamed OOXML) must hit the shared
+pre-check before ``mammoth.extract_raw_text``; non-ZIP OLE still reaches mammoth.
 """
 
 from __future__ import annotations
 
 import struct
+import sys
+import types
 import zipfile
 from io import BytesIO
 from pathlib import Path
@@ -499,3 +503,98 @@ def test_b17_docx_encrypted_member_with_password_still_fails(tmp_path):
     ]
     assert len(enc_fails) == 1, enc_fails
     assert any("word/document.xml" in d for _, _, d in enc_fails), enc_fails
+
+
+# --- Mammoth .doc: ZIP (misnamed OOXML) must use shared pre-check --------------
+
+
+def _patch_declared_size(path: Path, member_name: str, over: int) -> None:
+    blob = bytearray(path.read_bytes())
+    name_b = member_name.encode()
+    for sig, size_off, name_len_off, name_off in (
+        (b"PK\x03\x04", 22, 26, 30),
+        (b"PK\x01\x02", 24, 28, 46),
+    ):
+        pos = 0
+        while True:
+            pos = blob.find(sig, pos)
+            if pos < 0:
+                break
+            nlen = struct.unpack_from("<H", blob, pos + name_len_off)[0]
+            name = bytes(blob[pos + name_off : pos + name_off + nlen])
+            if name == name_b:
+                struct.pack_into("<I", blob, pos + size_off, over)
+            pos += 4
+    path.write_bytes(blob)
+
+
+def test_mammoth_doc_zip_hostile_member_refused(tmp_path, monkeypatch):
+    """Misnamed OOXML .doc must refuse via shared ZIP pre-check before mammoth."""
+    from connectors.filesystem_connector import (
+        DEFAULT_MAX_DOC_INNER_SIZE,
+        _read_text_sample,
+    )
+
+    members = _docx_members(tmp_path)
+    target = "word/document.xml"
+    for m in members:
+        if m["name"] == target:
+            m["data"] = b"x" * 100
+            m["method"] = zipfile.ZIP_STORED
+            break
+    path = tmp_path / "hostile.doc"
+    _build_zip(path, members)
+    _patch_declared_size(path, target, DEFAULT_MAX_DOC_INNER_SIZE + 1024 * 1024)
+
+    called = {"n": 0}
+    fake = types.ModuleType("mammoth")
+
+    def _extract(_fh: object) -> None:
+        called["n"] += 1
+        raise RuntimeError("mammoth must not open unchecked ZIP .doc")
+
+    fake.extract_raw_text = _extract
+    monkeypatch.setitem(sys.modules, "mammoth", fake)
+
+    barriers: list[tuple[str, str]] = []
+    text = _read_text_sample(
+        path,
+        ".doc",
+        500,
+        {},
+        on_read_barrier=lambda r, d: barriers.append((r, d)),
+    )
+    assert text == ""
+    assert called["n"] == 0, "mammoth must not run after pre-check refuse"
+    assert any(r == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED for r, _ in barriers), (
+        barriers
+    )
+
+
+def test_mammoth_doc_non_zip_still_reaches_mammoth(tmp_path, monkeypatch):
+    """Legacy OLE .doc (not ZIP): shared helper allows; mammoth still runs."""
+    from connectors.filesystem_connector import _read_text_sample
+
+    called = {"n": 0}
+    fake = types.ModuleType("mammoth")
+
+    def _extract(_fh: object) -> types.SimpleNamespace:
+        called["n"] += 1
+        return types.SimpleNamespace(value=_CPF)
+
+    fake.extract_raw_text = _extract
+    monkeypatch.setitem(sys.modules, "mammoth", fake)
+
+    path = tmp_path / "legacy.doc"
+    path.write_bytes(b"OLE-not-a-zip")
+    barriers: list[tuple[str, str]] = []
+    text = _read_text_sample(
+        path,
+        ".doc",
+        500,
+        {},
+        on_read_barrier=lambda r, d: barriers.append((r, d)),
+    )
+    assert called["n"] == 1
+    assert _CPF in text
+    assert barriers == []
