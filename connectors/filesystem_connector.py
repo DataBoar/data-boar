@@ -245,12 +245,28 @@ class _ODFZipBudgetExceeded(Exception):
     """A ZIP member inflated past the decompression budget."""
 
 
-def _iter_odf_zip_member_chunks(z, info):
+def _iter_odf_zip_member_chunks(
+    z,
+    info,
+    *,
+    budget_cap: int | None = None,
+    max_dict_size: int | None = None,
+):
     """Yield inflated chunks of one ZIP member, each bounded to 64 KiB."""
-    return iter_zip_member_chunks(z, info)
+    return iter_zip_member_chunks(
+        z, info, budget_cap=budget_cap, max_dict_size=max_dict_size
+    )
 
 
-def _read_odf_zip_members(z, wanted, caps, total_cap, on_budget_exceeded):
+def _read_odf_zip_members(
+    z,
+    wanted,
+    caps,
+    total_cap,
+    on_budget_exceeded,
+    *,
+    max_dict_size: int | None = None,
+):
     """Read every ZIP member in bounded chunks; return only the wanted blobs."""
     blobs: dict[str, bytes] = {}
     total = 0
@@ -260,7 +276,9 @@ def _read_odf_zip_members(z, wanted, caps, total_cap, on_budget_exceeded):
         cap = caps.get(info.filename, total_cap)
         member_total = 0
         parts = []
-        for chunk in _iter_odf_zip_member_chunks(z, info):
+        for chunk in _iter_odf_zip_member_chunks(
+            z, info, budget_cap=cap, max_dict_size=max_dict_size
+        ):
             member_total += len(chunk)
             total += len(chunk)
             if member_total > cap or total > total_cap:
@@ -280,6 +298,11 @@ def _read_password_protected_odf14(
     password: str | None,
     max_chars: int,
     on_read_barrier: Callable[[str, str], None] | None,
+    *,
+    max_inner_size: int | None = None,
+    max_members: int | None = None,
+    max_total_uncompressed: int | None = None,
+    max_expansion_ratio: float | int | None = None,
 ) -> str | None:
     """
     Decrypt an ODF 1.4 encrypted-package file in memory (#2513).
@@ -320,6 +343,9 @@ def _read_password_protected_odf14(
     MAX_MANIFEST = 1024 * 1024  # 1 MiB manifest cap
     MAX_ENCRYPTED_PKG = 64 * 1024 * 1024  # 64 MiB encrypted-package cap
     MAX_INNER_TOTAL = 64 * 1024 * 1024  # 64 MiB inner zip total cap
+    # Same LZMA dict ceiling the OOXML/ODF document pre-check uses (#2569 B16).
+    inner_size_limit = max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE
+    dict_ceiling = zip_lzma_dict_ceiling(inner_size_limit)
 
     def budget_fail(detail: str) -> None:
         if on_read_barrier is not None:
@@ -360,6 +386,7 @@ def _read_password_protected_odf14(
                     },
                     MAX_PLAIN,
                     budget_fail,
+                    max_dict_size=dict_ceiling,
                 )
             except _ODFZipBudgetExceeded:
                 return ""
@@ -525,7 +552,22 @@ def _read_password_protected_odf14(
             "decrypt_error", f"corrupt compressed content: {type(exc).__name__}"
         )
 
-    # Now read content.xml from the decrypted inner package with bounds
+    # Same bounded checks as on-disk ODF before odfpy opens the inner package.
+    # Refusing here is required: limiting only our own inflate pass is not
+    # enough, because odfpy re-reads with the declared LZMA dict_size (#2569 B16).
+    if not _check_ooxml_archive_limits(
+        path,
+        max_inner_size,
+        max_members,
+        max_total_uncompressed,
+        max_expansion_ratio,
+        on_read_barrier,
+        is_document=True,
+        buffer=plain_package,
+        display_name=path.name,
+    ):
+        return ""
+
     try:
         inner_zip = zipfile.ZipFile(io.BytesIO(plain_package))
     except zipfile.BadZipFile:
@@ -546,7 +588,14 @@ def _read_password_protected_odf14(
         if "content.xml" not in inner_zip.namelist():
             return fail("decrypt_error", "content.xml missing from decrypted package")
         try:
-            _read_odf_zip_members(inner_zip, set(), {}, MAX_INNER_TOTAL, budget_fail)
+            _read_odf_zip_members(
+                inner_zip,
+                set(),
+                {},
+                MAX_INNER_TOTAL,
+                budget_fail,
+                max_dict_size=dict_ceiling,
+            )
         except _ODFZipBudgetExceeded:
             return ""
         except Exception:
@@ -1455,7 +1504,14 @@ def _read_text_sample(
             # encrypted-package, the text on success, or "" after reporting
             # a scan failure via on_read_barrier.
             result = _read_password_protected_odf14(
-                path, pw.get(ext) or pw.get("default"), max_chars, on_read_barrier
+                path,
+                pw.get(ext) or pw.get("default"),
+                max_chars,
+                on_read_barrier,
+                max_inner_size=max_inner_size,
+                max_members=max_members,
+                max_total_uncompressed=max_total_uncompressed,
+                max_expansion_ratio=max_expansion_ratio,
             )
             if result is not None:
                 return finalize(result)
