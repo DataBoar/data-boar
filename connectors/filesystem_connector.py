@@ -40,6 +40,7 @@ from core.archives import (
     iter_archive_members,
     ZipMemberBudgetExceeded,
     ZipMemberReadFailure,
+    ZipMemberUnverifiable,
     check_zip_member_bounded,
     is_supported_archive,
     iter_zip_member_chunks,
@@ -660,7 +661,11 @@ def _check_ooxml_archive_limits(
         # The declared sizes passed; now inflate each member in bounded
         # chunks and count the real bytes, because the reader library calls
         # z.read() and trusts file_size (#2288). An overrun rejects the file;
-        # any other error records the member and the check goes on.
+        # a corrupted member under a supported method records and goes on;
+        # a member we cannot verify (unsupported method / params) is recorded
+        # and the walk continues, then the file is refused so the library
+        # never gets an unbounded second pass (#2569 / blocker 15).
+        unverifiable = False
         for info in z.infolist():
             if info.is_dir() or info.flag_bits & 0x1:
                 continue
@@ -674,13 +679,20 @@ def _check_ooxml_archive_limits(
                     f"limit={inner_size_limit})",
                 )
                 return False
+            except ZipMemberUnverifiable as e:
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        e.reason, f"{path.name}|{info.filename}: {e.detail}"
+                    )
+                unverifiable = True
+                continue
             except ZipMemberReadFailure as e:
                 if on_read_barrier is not None:
                     on_read_barrier(
                         e.reason, f"{path.name}|{info.filename}: {e.detail}"
                     )
                 continue
-        return True
+        return not unverifiable
 
 
 def _clamp_max_members(raw: int | None) -> int:

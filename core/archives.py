@@ -270,6 +270,34 @@ class ZipMemberBudgetExceeded(Exception):
     """A ZIP member inflated past its declared size or the read budget."""
 
 
+# ZIP method 93 (Zstandard). Defined on Python 3.14+; keep the numeric id so we
+# can still refuse / decode method 93 when the constant is absent.
+ZIP_ZSTANDARD = getattr(zipfile, "ZIP_ZSTANDARD", 93)
+
+
+def _zstd_decompressor():
+    """Return a ``compression.zstd.ZstdDecompressor`` or None when unavailable."""
+    try:
+        from compression.zstd import ZstdDecompressor
+    except ImportError:
+        return None
+    return ZstdDecompressor()
+
+
+def zip_compression_method_supported(compress_type: int) -> bool:
+    """True when ``iter_zip_member_chunks`` can decode *compress_type*."""
+    if compress_type in (
+        zipfile.ZIP_STORED,
+        zipfile.ZIP_DEFLATED,
+        zipfile.ZIP_BZIP2,
+        zipfile.ZIP_LZMA,
+    ):
+        return True
+    if compress_type == ZIP_ZSTANDARD:
+        return _zstd_decompressor() is not None
+    return False
+
+
 def iter_zip_member_chunks(
     z: zipfile.ZipFile, info: zipfile.ZipInfo, pwd: bytes | None = None
 ) -> Iterator[bytes]:
@@ -277,7 +305,8 @@ def iter_zip_member_chunks(
 
     Reads the compressed bytes from the local header on, decrypts traditional
     PKWARE (ZipCrypto) members with *pwd*, and never trusts ``file_size``.
-    Supports stored, deflate, bzip2 and LZMA members.
+    Supports stored, deflate, bzip2, LZMA, and (when ``compression.zstd`` is
+    present) Zstandard members.
     """
     import bz2
 
@@ -289,12 +318,7 @@ def iter_zip_member_chunks(
         raise RuntimeError(
             f"File {info.filename!r} is encrypted, password required for extraction"
         )
-    if info.compress_type not in (
-        zipfile.ZIP_STORED,
-        zipfile.ZIP_DEFLATED,
-        zipfile.ZIP_BZIP2,
-        zipfile.ZIP_LZMA,
-    ):
+    if not zip_compression_method_supported(info.compress_type):
         raise NotImplementedError("That compression method is not supported")
     fp = z.fp
     if fp is None:
@@ -412,6 +436,23 @@ def iter_zip_member_chunks(
                     break
         return
 
+    if info.compress_type == ZIP_ZSTANDARD:
+        zdec = _zstd_decompressor()
+        if zdec is None:
+            raise NotImplementedError("That compression method is not supported")
+        for raw in compressed_chunks():
+            data = raw
+            while data or not zdec.needs_input:
+                out = zdec.decompress(data, _ZIP_CHUNK)
+                data = b""
+                if out:
+                    yield out
+                if zdec.eof:
+                    return
+                if zdec.needs_input:
+                    break
+        return
+
     raise NotImplementedError("That compression method is not supported")
 
 
@@ -460,6 +501,14 @@ class ZipMemberReadFailure(Exception):
         self.detail = detail
 
 
+class ZipMemberUnverifiable(ZipMemberReadFailure):
+    """Member our bounded decoder cannot verify (unsupported method / params).
+
+    Document pre-checks must record every such member, finish the walk, then
+    refuse the file so a library ``z.read()`` cannot reopen the hole.
+    """
+
+
 def _checked_zip_member(
     z: zipfile.ZipFile,
     info: zipfile.ZipInfo,
@@ -478,6 +527,15 @@ def _checked_zip_member(
         return _consume_zip_member(z, info, limit, pwd, keep=keep)
     except ZipMemberBudgetExceeded:
         raise
+    except NotImplementedError as e:
+        reason = classify_zip_member_read_failure(
+            e,
+            encrypted=bool(info.flag_bits & 0x1),
+            password_provided=bool(pwd),
+        )
+        raise ZipMemberUnverifiable(
+            info.filename, reason, f"{type(e).__name__}: {e}"
+        ) from e
     except Exception as e:
         reason = classify_zip_member_read_failure(
             e,
