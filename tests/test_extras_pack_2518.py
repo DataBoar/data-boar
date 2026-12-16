@@ -220,3 +220,104 @@ def test_pip_command_requires_hashes(tmp_path: Path) -> None:
         tmp_path, [], "python", require_hashes=True, req_file=req
     )
     assert cmd[-3:] == ["--require-hashes", "-r", str(req)]
+
+
+def test_main_passes_require_hashes_and_r_to_subprocess(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import subprocess
+    import tempfile
+
+    """#2592 item 4: main() passes --require-hashes and -r <req_file> to subprocess."""
+    script = _load_script()
+
+    captured: dict = {}
+
+    def fake_run(cmd, check=True):
+        captured["cmd"] = cmd
+        # Simulate successful pip install by creating the fake pack
+        out = Path(cmd[cmd.index("--target") + 1])
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "pymongo").mkdir()
+        (out / "redis").mkdir()
+        (out / "dns").mkdir()
+        dist = out / "fake-1.0.dist-info"
+        dist.mkdir()
+        (dist / "WHEEL").write_text("Tag: cp314-cp314t-manylinux_2_17_x86_64\n")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+
+    # Create minimal pyproject so extra_requirements finds the nosql extra
+    out = tmp_path / "extras-pack"
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".toml", delete=False) as f:
+        f.write(
+            "[project.optional-dependencies]\n"
+            'nosql = ["pymongo>=4.0", "redis>=8.1.0", "dnspython>=2.6.1"]\n'
+        )
+        cfg = Path(f.name)
+    try:
+        script.main(["--extra", "nosql", "--out", str(out), "--pyproject", str(cfg)])  # type: ignore[attr-defined]
+    finally:
+        cfg.unlink(missing_ok=True)
+
+    assert captured["cmd"], "subprocess.run was not called"
+    assert "--require-hashes" in captured["cmd"]
+    assert "-r" in captured["cmd"]
+    req_idx = captured["cmd"].index("-r")
+    assert req_idx + 1 < len(captured["cmd"])
+    req_file = captured["cmd"][req_idx + 1]
+    assert req_file.endswith(".txt"), req_file
+
+
+def test_locked_lines_normalize_names_requests_ntlm_resolves() -> None:
+    """#2592 item 3: normalized names on both sides, so 'requests_ntlm'
+    (PEP 503 normalization of the lock's 'requests-ntlm') resolves."""
+    script = _load_script()
+    lines = script.locked_requirement_lines(REPO / "uv.lock", ["requests_ntlm"])  # type: ignore[attr-defined]
+    assert len(lines) == 1, lines
+    line = lines[0]
+    assert line.startswith("requests_ntlm==1.3.0"), line
+    assert "--hash=sha256:" in line, line
+
+
+def test_locked_lines_version_mismatch_raises(tmp_path: Path) -> None:
+    """#2592 item 3: a locked version that does not satisfy the requirement
+    specifier must fail closed with ValueError."""
+    script = _load_script()
+    lock = tmp_path / "uv.lock"
+    lock.write_text(
+        "version = 1\nrevision = 5\n\n"
+        "[[package]]\n"
+        'name = "redis"\n'
+        'version = "5.0.0"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        "wheels = [\n"
+        '    { url = "https://files.pythonhosted.org/packages/x/y/redis-5.0.0-py3-none-any.whl",'
+        ' hash = "sha256:0f9d9a9a4b2c8e1a3f5b7d9c1e2f4a6b8c0d2e4f6a8b0c2d4e6f8a0b2c4d6e8f" },\n'
+        "]\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="does not satisfy"):
+        script.locked_requirement_lines(lock, ["redis>=8.1.0"])  # type: ignore[attr-defined]
+
+
+def test_locked_lines_version_match_passes(tmp_path: Path) -> None:
+    """#2592 item 3: a locked version that DOES satisfy the specifier passes."""
+    script = _load_script()
+    lock = tmp_path / "uv.lock"
+    lock.write_text(
+        "version = 1\nrevision = 5\n\n"
+        "[[package]]\n"
+        'name = "redis"\n'
+        'version = "8.1.0"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        "wheels = [\n"
+        '    { url = "https://files.pythonhosted.org/packages/x/y/redis-8.1.0-py3-none-any.whl",'
+        ' hash = "sha256:0f9d9a9a4b2c8e1a3f5b7d9c1e2f4a6b8c0d2e4f6a8b0c2d4e6f8a0b2c4d6e8f" },\n'
+        "]\n",
+        encoding="utf-8",
+    )
+    lines = script.locked_requirement_lines(lock, ["redis>=8.1.0"])  # type: ignore[attr-defined]
+    assert len(lines) == 1, lines
+    assert lines[0].startswith("redis==8.1.0"), lines[0]

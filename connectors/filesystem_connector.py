@@ -1686,6 +1686,17 @@ def _read_text_sample(
                         if name.startswith("ppt/slides/slide") and name.endswith(
                             ".xml"
                         ):
+                            # Pre-read bound: refuse before inflating a slide whose
+                            # declared size already pushes the running total past
+                            # the limit (the lying-size case is still caught by the
+                            # after-read check below; same limit, not a new one).
+                            if slides_total + info.file_size > slide_limit:
+                                if on_read_barrier is not None:
+                                    on_read_barrier(
+                                        SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                        f"{path.name}: total slide size exceeded ({slides_total + info.file_size} > {slide_limit})",
+                                    )
+                                return finalize("")
                             try:
                                 raw = read_zip_member_bounded(
                                     z,

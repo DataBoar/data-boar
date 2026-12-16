@@ -97,7 +97,12 @@ def sample_epub_text(
                     opf_xml = opf_raw[:_MAX_OPF_SCAN_BYTES].decode(
                         "utf-8", errors="replace"
                     )
-                    # spine itemrefs -> hrefs (lightweight; namespaces vary)
+                    # spine itemrefs -> hrefs (lightweight; namespaces vary).
+                    # Match by exact basename only, so an href "1.xhtml" never
+                    # pulls an unrelated "ch11.xhtml" that merely ends with it.
+                    by_base: dict[str, str] = {}
+                    for n in names:
+                        by_base.setdefault(n.split("/")[-1], n)
                     for i, m in enumerate(
                         re.finditer(
                             r'href\s*=\s*["\']([^"\']+\.(?:xhtml|html|htm))["\']',
@@ -108,10 +113,9 @@ def sample_epub_text(
                         if i >= 2000 or len(to_read) >= 200:
                             break
                         href = m.group(1).split("/")[-1]
-                        for n in names:
-                            if n.endswith(href) or n.endswith("/" + href):
-                                to_read.append(n)
-                                break
+                        n = by_base.get(href)
+                        if n is not None:
+                            to_read.append(n)
             for name in to_read[:200]:
                 if total >= max_chars:
                     break

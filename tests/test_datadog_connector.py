@@ -214,11 +214,9 @@ def test_inline_credentials_refused_before_any_client(datadog_keys):
     assert "literal-secret-must-not-be-used" not in str(exc.value)
 
 
-def test_connect_requires_env_var_names_and_never_copies_values():
-    import os
-
-    os.environ.pop(_DEFAULT_API_KEY_ENV, None)
-    os.environ.pop(_DEFAULT_APP_KEY_ENV, None)
+def test_connect_requires_env_var_names_and_never_copies_values(monkeypatch):
+    monkeypatch.delenv(_DEFAULT_API_KEY_ENV, raising=False)
+    monkeypatch.delenv(_DEFAULT_APP_KEY_ENV, raising=False)
     with pytest.raises(ValueError, match=_DEFAULT_API_KEY_ENV):
         DatadogConnector(_cfg(), _scanner_mock(), MagicMock()).connect()
 
@@ -526,13 +524,11 @@ def test_iter_messages_cap_exact_page_no_truncated(datadog_keys):
     assert cursor_left is False  # Not truncated, exactly at cap with no more items
 
 
-def test_run_missing_env_key_records_config_error(datadog_keys):
+def test_run_missing_env_key_records_config_error(monkeypatch):
     """Missing env var for credentials -> config_error, not unreachable."""
-    import os
-
     # Remove the env vars that the fixture set
-    os.environ.pop(_DEFAULT_API_KEY_ENV, None)
-    os.environ.pop(_DEFAULT_APP_KEY_ENV, None)
+    monkeypatch.delenv(_DEFAULT_API_KEY_ENV, raising=False)
+    monkeypatch.delenv(_DEFAULT_APP_KEY_ENV, raising=False)
 
     dbm = MagicMock()
     connector = DatadogConnector(_cfg(), _scanner_mock(), dbm)
@@ -577,6 +573,30 @@ def test_run_unresolvable_host_records_unreachable(datadog_keys):
     call = dbm.save_failure.call_args_list[0]
     assert call.args[0] == "datadog-logs"
     assert call.args[1] == "unreachable"
+
+
+def test_run_private_loopback_address_records_config_error(datadog_keys):
+    """Private/loopback resolved address -> config_error, not unreachable."""
+    dbm = MagicMock()
+    connector = DatadogConnector(_cfg(), _scanner_mock(), dbm)
+
+    with patch(
+        "connectors.datadog_connector.resolve_and_validate_outbound_url",
+        return_value=(
+            "base_url rejected: private address 127.0.0.1 is not allowed",
+            [ipaddress.ip_address("127.0.0.1")],
+        ),
+    ):
+        connector.run()
+
+    assert dbm.save_failure.called
+    call = dbm.save_failure.call_args_list[0]
+    assert call.args[0] == "datadog-logs"
+    assert call.args[1] == "config_error"
+    assert (
+        "private" in str(call.args[2]).lower()
+        or "loopback" in str(call.args[2]).lower()
+    )
 
 
 def test_run_http_403_failure_does_not_leak_keys(datadog_keys):

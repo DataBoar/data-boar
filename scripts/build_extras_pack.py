@@ -51,37 +51,59 @@ def locked_requirement_lines(lock_path: Path, requirements: list[str]) -> list[s
     in uv.lock, collects all wheel sha256 hashes, and returns a line like:
     'name==version --hash=sha256:... --hash=sha256:...'
 
-    Raises ValueError if package not found, multiple versions exist, or no wheels.
+    Names are normalized on both sides with ``re.sub(r'[-_.]+', '-', name).lower()``
+    (PEP 503), so ``requests_ntlm`` matches the lock's ``requests-ntlm``.
+
+    Raises ValueError (fail closed) if the package is not found, multiple versions
+    exist, no wheels, no sha256 wheel hashes, or the locked version does not
+    satisfy the requirement specifier.
     """
+    from packaging.requirements import Requirement
+    from packaging.version import Version
+
     with lock_path.open("rb") as handle:
         lock_data = tomllib.load(handle)
 
+    def _norm(name: str) -> str:
+        return re.sub(r"[-_.]+", "-", name).lower()
+
     packages = lock_data.get("package", [])
-    # Build a map of name -> list of (version, wheels)
+    # Build a map of normalized name -> list of (version, wheels)
     pkg_map: dict[str, list[tuple[str, list[dict]]]] = {}
     for pkg in packages:
         name = pkg.get("name")
         version = pkg.get("version")
         wheels = pkg.get("wheels", [])
         if name and version:
-            pkg_map.setdefault(name, []).append((version, wheels))
+            pkg_map.setdefault(_norm(name), []).append((version, wheels))
 
     lines: list[str] = []
     for req in requirements:
-        name = re.split(r"[\[;<>=!~ ]", req.strip(), maxsplit=1)[0]
+        requirement = Requirement(req.strip())
+        norm_name = _norm(requirement.name)
 
-        if name not in pkg_map:
-            raise ValueError(f"package {name!r} not found in {lock_path}")
+        if norm_name not in pkg_map:
+            raise ValueError(f"package {requirement.name!r} not found in {lock_path}")
 
-        versions_wheels = pkg_map[name]
+        versions_wheels = pkg_map[norm_name]
         if len(versions_wheels) != 1:
             raise ValueError(
-                f"package {name!r} has {len(versions_wheels)} versions in {lock_path}, expected exactly 1"
+                f"package {requirement.name!r} has {len(versions_wheels)} versions in {lock_path}, expected exactly 1"
             )
 
         version, wheels = versions_wheels[0]
+        # Fail closed: the locked version must satisfy the requirement specifier.
+        if requirement.specifier and not requirement.specifier.contains(
+            Version(version)
+        ):
+            raise ValueError(
+                f"package {requirement.name!r} locked at {version!r} does not "
+                f"satisfy {requirement.specifier} in {lock_path}"
+            )
         if not wheels:
-            raise ValueError(f"package {name!r} has no wheels in {lock_path}")
+            raise ValueError(
+                f"package {requirement.name!r} has no wheels in {lock_path}"
+            )
 
         # Collect all wheel sha256 hashes (no sdist)
         hashes = []
@@ -92,11 +114,11 @@ def locked_requirement_lines(lock_path: Path, requirements: list[str]) -> list[s
 
         if not hashes:
             raise ValueError(
-                f"package {name!r} has no sha256 wheel hashes in {lock_path}"
+                f"package {requirement.name!r} has no sha256 wheel hashes in {lock_path}"
             )
 
         # Build requirement line with all hashes
-        line = f"{name}=={version}"
+        line = f"{requirement.name}=={version}"
         for h in hashes:
             line += f" --hash={h}"
         lines.append(line)

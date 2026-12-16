@@ -125,3 +125,13 @@ def test_epub_opf_scan_is_capped_in_size(tmp_path: Path) -> None:
     )
     assert "LATE-CONTENT" not in text
     assert seen == ["archive_budget_exceeded"]
+
+
+def test_epub_opf_href_matches_exact_basename_only(tmp_path: Path) -> None:
+    """An href "1.xhtml" must not pull a member that only ends with it."""
+    src = tmp_path / "suffix.epub"
+    with zipfile.ZipFile(src, "w") as z:
+        z.writestr("OEBPS/content.opf", '<item href="1.xhtml"/>')
+        z.writestr("META-INF/ch11.xhtml", "<p>MUST-NOT-BE-READ</p>")
+
+    assert "MUST-NOT-BE-READ" not in sample_epub_text(src, max_chars=5000)
