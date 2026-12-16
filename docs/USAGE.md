@@ -1136,7 +1136,7 @@ If you omit `auth` but set `user`/`username` and `pass`/`password` on the target
 
 ### Targets: Datadog Logs (read-only)
 
-The `datadog` connector reads log events from the Datadog Logs API v2 with a single `GET` to the list-events endpoint. A required `query` and a `now-1h`/`now` window (`time_from` / `time_to`) bound the read. The connector accepts only official Datadog API hosts over `https`, through the same host-pinning guard as other outbound connectors. It sends `DD-API-KEY` and `DD-APPLICATION-KEY` headers with values that it reads from environment variables named in config (`auth.api_key_from_env`, `auth.app_key_from_env`; defaults `DATADOG_API_KEY`, `DATADOG_APP_KEY`); the loader refuses inline keys. The application key requires the read-only `logs_read_data` permission, and the connector uses no write scope.
+The `datadog` connector reads log events from the Datadog Logs API v2 with up to 5 `GET` requests to the list-events endpoint (paginated). A required `query` and a `now-1h`/`now` window (`time_from` / `time_to`) bound the read. The connector accepts only official Datadog API hosts over `https`, through the same host-pinning guard as other outbound connectors. It sends `DD-API-KEY` and `DD-APPLICATION-KEY` headers with values that it reads from environment variables named in config (`auth.api_key_from_env`, `auth.app_key_from_env`; defaults `DATADOG_API_KEY`, `DATADOG_APP_KEY`); the loader refuses inline keys. The application key requires the read-only `logs_read_data` permission, and the connector uses no write scope.
 
 ```yaml
 targets:

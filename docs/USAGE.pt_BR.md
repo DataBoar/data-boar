@@ -1238,7 +1238,7 @@ Se você omitir `auth` mas definir `user`/`username` e `pass`/`password` no alvo
 
 ### Alvos: Datadog Logs (somente leitura)
 
-O conector `datadog` lê eventos de log da API Logs v2 do Datadog com um único `GET` no endpoint de listagem de eventos. Um `query` obrigatório e a janela `now-1h`/`now` (`time_from` / `time_to`) delimitam a leitura. O conector aceita apenas hosts oficiais da API do Datadog, em `https`, pelo mesmo guarda de fixação de host dos outros conectores de saída. Ele envia os cabeçalhos `DD-API-KEY` e `DD-APPLICATION-KEY` com valores que lê de variáveis de ambiente nomeadas no config (`auth.api_key_from_env`, `auth.app_key_from_env`; padrões `DATADOG_API_KEY`, `DATADOG_APP_KEY`); o loader recusa chaves inline. A chave de aplicação exige a permissão somente leitura `logs_read_data`, e o conector não usa escopo de escrita.
+O conector `datadog` lê eventos de log da API Logs v2 do Datadog com até 5 requisições `GET` ao endpoint de listagem de eventos (paginado). Um `query` obrigatório e a janela `now-1h`/`now` (`time_from` / `time_to`) delimitam a leitura. O conector aceita apenas hosts oficiais da API do Datadog, em `https`, pelo mesmo guarda de fixação de host dos outros conectores de saída. Ele envia os cabeçalhos `DD-API-KEY` e `DD-APPLICATION-KEY` com valores que lê de variáveis de ambiente nomeadas no config (`auth.api_key_from_env`, `auth.app_key_from_env`; padrões `DATADOG_API_KEY`, `DATADOG_APP_KEY`); o loader recusa chaves inline. A chave de aplicação exige a permissão somente leitura `logs_read_data`, e o conector não usa escopo de escrita.
 
 ```yaml
 targets:

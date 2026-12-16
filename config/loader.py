@@ -60,6 +60,15 @@ CREDENTIAL_ENV_PREFIXES = ("DATA_BOAR_", "REST_API_", "API_")
 _CREDENTIAL_ENV_TAG = "#1977"
 _REST_TARGET_TYPES = frozenset({"api", "rest", "rest_api", "http", "https"})
 
+# Connectors that fall back to a default env name when the YAML names none.
+_DEFAULT_ENV_CREDENTIALS: dict[str, tuple[tuple[str, str], ...]] = {
+    "datadog": (
+        ("api_key_from_env", "DATADOG_API_KEY"),
+        ("app_key_from_env", "DATADOG_APP_KEY"),
+    ),
+    "hubspot": (("token_from_env", "HUBSPOT_PRIVATE_APP_TOKEN"),),
+}
+
 # Names this process reads for its own secrets or security controls.
 # A target credential must not copy them. The prefix list is unchanged.
 BOAR_INTERNAL_ENV_NAMES = frozenset(
@@ -2082,6 +2091,16 @@ def _normalize_config_body(
             _reject_reserved_interpolation(
                 auth.get("client_secret"), "auth.client_secret"
             )
+        kind = str(t.get("type") or "").strip().lower()
+        if kind == "datadog":
+            from connectors.datadog_connector import _reject_inline_credentials
+
+            _reject_inline_credentials(t)
+        auth_cfg = auth if isinstance(auth, dict) else {}
+        for key, default_env in _DEFAULT_ENV_CREDENTIALS.get(kind, ()):
+            root_name = t.get(key) if kind == "hubspot" else None
+            env_name = str(auth_cfg.get(key) or root_name or default_env).strip()
+            _gate_non_rest_env_credential(t, env_name, f"auth.{key}")
         env_cs_key = (t.get("client_secret_from_env") or "").strip()
         if env_cs_key:
             _gate_non_rest_env_credential(t, env_cs_key, "client_secret_from_env")

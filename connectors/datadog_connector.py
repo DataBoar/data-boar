@@ -139,6 +139,9 @@ class DatadogConnector:
             raise RuntimeError("httpx is required for the Datadog connector (#2521)")
         # Host allowlist BEFORE any credential is attached (#1607 pattern).
         self._base_url = normalize_datadog_api_base_url(self.config.get("base_url"))
+        from config.loader import assert_explicit_destination_allowlisted
+
+        assert_explicit_destination_allowlisted(self.config, "datadog target")
         _reject_inline_credentials(self.config)
         api_name, api_key = _env_credential(
             self.config, "api_key_from_env", _DEFAULT_API_KEY_ENV
@@ -210,10 +213,12 @@ class DatadogConnector:
         messages: list[str] = []
         cursor: str | None = None
         pages = 0
+        truncated = False
         while len(messages) < self.sample_limit and pages < _MAX_PAGES:
             data = self._get_page(cursor)
             pages += 1
-            for item in data.get("data") or []:
+            items = data.get("data") or []
+            for index, item in enumerate(items):
                 if not isinstance(item, dict):
                     continue
                 attrs = item.get("attributes")
@@ -223,6 +228,7 @@ class DatadogConnector:
                 if isinstance(raw, str) and raw:
                     messages.append(raw[:_MAX_MESSAGE_CHARS])
                 if len(messages) >= self.sample_limit:
+                    truncated = index < len(items) - 1
                     break
             meta = data.get("meta") or {}
             page = meta.get("page") if isinstance(meta, dict) else None
@@ -232,7 +238,7 @@ class DatadogConnector:
             )
             if not cursor:
                 break
-        return messages, bool(cursor)
+        return messages, bool(cursor) or truncated
 
     def _report_finding(self, target_name: str, sample_text: str) -> None:
         """Save only metadata about the finding, never the sampled values (#2521)."""

@@ -323,3 +323,199 @@ def test_engine_import_resolves_datadog_target_without_direct_import():
     )
     assert result.returncode == 0, result.stderr
     assert "DatadogConnector name,type" in result.stdout
+
+
+def test_strict_credential_gate_default_env_names_datadog(monkeypatch):
+    """Strict gate applies to default DATADOG_API_KEY / DATADOG_APP_KEY when no auth block."""
+    from config.loader import load_config
+    import tempfile
+    import os
+
+    monkeypatch.setenv("DATA_BOAR_CREDENTIAL_STRICT", "1")
+    monkeypatch.setenv("DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS", "elsewhere.example")
+
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+        f.write(
+            "sqlite_path: 'test.db'\n"
+            "targets:\n"
+            "  - name: datadog-logs\n"
+            "    type: datadog\n"
+            "    query: 'test'\n"
+            "file_scan:\n"
+            "  sample_limit: 5\n"
+        )
+        path = f.name
+
+    try:
+        with pytest.raises(ValueError, match="allowlisted|allowed_hosts|credential"):
+            load_config(path)
+    finally:
+        os.unlink(path)
+
+
+def test_strict_credential_gate_default_env_names_hubspot(monkeypatch):
+    """Strict gate applies to default HUBSPOT_PRIVATE_APP_TOKEN when no auth block."""
+    from config.loader import load_config
+    import tempfile
+    import os
+
+    monkeypatch.setenv("DATA_BOAR_CREDENTIAL_STRICT", "1")
+    monkeypatch.setenv("DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS", "elsewhere.example")
+
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+        f.write(
+            "sqlite_path: 'test.db'\n"
+            "targets:\n"
+            "  - name: crm-hubspot\n"
+            "    type: hubspot\n"
+            "    objects: ['contacts']\n"
+            "file_scan:\n"
+            "  sample_limit: 5\n"
+        )
+        path = f.name
+
+    try:
+        with pytest.raises(ValueError, match="allowlisted|allowed_hosts|credential"):
+            load_config(path)
+    finally:
+        os.unlink(path)
+
+
+def test_inline_api_key_at_root_refused(monkeypatch):
+    """load_config of datadog target with api_key at root raises ValueError."""
+    from config.loader import load_config
+    import tempfile
+    import os
+
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+        f.write(
+            "sqlite_path: 'test.db'\n"
+            "targets:\n"
+            "  - name: datadog-logs\n"
+            "    type: datadog\n"
+            "    query: 'test'\n"
+            "    api_key: 'literal-secret'\n"
+            "file_scan:\n"
+            "  sample_limit: 5\n"
+        )
+        path = f.name
+
+    try:
+        with pytest.raises(ValueError, match="api_key") as exc:
+            load_config(path)
+        assert "literal-secret" not in str(exc.value)
+    finally:
+        os.unlink(path)
+
+
+def test_inline_app_key_in_auth_refused(monkeypatch):
+    """load_config of datadog target with auth.app_key raises ValueError."""
+    from config.loader import load_config
+    import tempfile
+    import os
+
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+        f.write(
+            "sqlite_path: 'test.db'\n"
+            "targets:\n"
+            "  - name: datadog-logs\n"
+            "    type: datadog\n"
+            "    query: 'test'\n"
+            "    auth:\n"
+            "      app_key: 'literal-secret'\n"
+            "file_scan:\n"
+            "  sample_limit: 5\n"
+        )
+        path = f.name
+
+    try:
+        with pytest.raises(ValueError, match="app_key") as exc:
+            load_config(path)
+        assert "literal-secret" not in str(exc.value)
+    finally:
+        os.unlink(path)
+
+
+def test_iter_messages_cap_hit_mid_page_reports_truncated(datadog_keys):
+    """sample_limit=5, one page with 8 messages and no cursor -> returns 5 messages and True."""
+    from connectors.datadog_connector import DatadogConnector
+    from unittest.mock import MagicMock
+    import ipaddress
+
+    dbm = MagicMock()
+    scanner = MagicMock()
+    scanner.scan_column.return_value = {
+        "sensitivity_level": "LOW",
+        "pattern_detected": "",
+        "norm_tag": "",
+        "ml_confidence": 0,
+    }
+    connector = DatadogConnector(_cfg(), scanner, dbm, sample_limit=5)
+
+    # Create a page with 8 messages
+    messages = [f"message {i}" for i in range(8)]
+    page_data = {
+        "data": [{"attributes": {"message": m}} for m in messages],
+        "meta": {"page": {}},
+    }
+
+    with (
+        patch(
+            "connectors.datadog_connector.resolve_and_validate_outbound_url",
+            return_value=(None, [ipaddress.ip_address("104.16.0.1")]),
+        ),
+        patch("connectors.datadog_connector.build_pinned_httpx_client") as mock_client,
+    ):
+        mock_client_instance = MagicMock()
+        mock_client_instance.get.return_value = MagicMock(
+            status_code=200, json=lambda: page_data, content=b"{}"
+        )
+        mock_client.return_value = mock_client_instance
+
+        connector.connect()
+        collected, cursor_left = connector._iter_messages()
+
+    assert len(collected) == 5
+    assert cursor_left is True  # Truncated mid-page
+
+
+def test_iter_messages_cap_exact_page_no_truncated(datadog_keys):
+    """sample_limit=5, one page with exactly 5 messages and no cursor -> returns 5 messages and False."""
+    from connectors.datadog_connector import DatadogConnector
+    from unittest.mock import MagicMock
+    import ipaddress
+
+    dbm = MagicMock()
+    scanner = MagicMock()
+    scanner.scan_column.return_value = {
+        "sensitivity_level": "LOW",
+        "pattern_detected": "",
+        "norm_tag": "",
+        "ml_confidence": 0,
+    }
+    connector = DatadogConnector(_cfg(), scanner, dbm, sample_limit=5)
+
+    messages = [f"message {i}" for i in range(5)]
+    page_data = {
+        "data": [{"attributes": {"message": m}} for m in messages],
+        "meta": {"page": {}},
+    }
+
+    with (
+        patch(
+            "connectors.datadog_connector.resolve_and_validate_outbound_url",
+            return_value=(None, [ipaddress.ip_address("104.16.0.1")]),
+        ),
+        patch("connectors.datadog_connector.build_pinned_httpx_client") as mock_client,
+    ):
+        mock_client_instance = MagicMock()
+        mock_client_instance.get.return_value = MagicMock(
+            status_code=200, json=lambda: page_data, content=b"{}"
+        )
+        mock_client.return_value = mock_client_instance
+
+        connector.connect()
+        collected, cursor_left = connector._iter_messages()
+
+    assert len(collected) == 5
+    assert cursor_left is False  # Not truncated, exactly at cap with no more items
