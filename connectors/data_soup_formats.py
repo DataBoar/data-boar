@@ -24,6 +24,10 @@ from core.archives import (
 DEFAULT_MAX_EPUB_MEMBER_SIZE = 200 * 1024 * 1024
 
 
+# The OPF is a small manifest; the href regex must not scan 200 MiB of it (#2586).
+_MAX_OPF_SCAN_BYTES = 2 * 1024 * 1024
+
+
 def sample_epub_text(
     path: Path,
     max_chars: int,
@@ -84,7 +88,15 @@ def sample_epub_text(
             if not to_read and opf_names:
                 opf_raw = read_member(z, opf_names[0])
                 if opf_raw is not None:
-                    opf_xml = opf_raw.decode("utf-8", errors="replace")
+                    if len(opf_raw) > _MAX_OPF_SCAN_BYTES:
+                        record(
+                            SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                            f"{opf_names[0]}: OPF larger than "
+                            f"{_MAX_OPF_SCAN_BYTES} bytes, only the start is read",
+                        )
+                    opf_xml = opf_raw[:_MAX_OPF_SCAN_BYTES].decode(
+                        "utf-8", errors="replace"
+                    )
                     # spine itemrefs -> hrefs (lightweight; namespaces vary)
                     for i, m in enumerate(
                         re.finditer(

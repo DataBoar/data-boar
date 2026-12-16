@@ -108,3 +108,20 @@ def test_epub_opf_href_loop_normal_case_still_works(tmp_path: Path) -> None:
 
     assert "CHAPTER-ONE" in text
     assert "CHAPTER-TWO" in text
+
+
+def test_epub_opf_scan_is_capped_in_size(tmp_path: Path) -> None:
+    """The href regex reads at most 2 MiB of the OPF, and says so (#2586 item 6)."""
+    epub_path = tmp_path / "big.epub"
+    with zipfile.ZipFile(epub_path, "w", zipfile.ZIP_STORED) as z:
+        z.writestr(
+            "content.opf",
+            " " * (2 * 1024 * 1024) + '<item href="META-INF/late.xhtml"/>',
+        )
+        z.writestr("META-INF/late.xhtml", "<p>LATE-CONTENT</p>")
+    seen: list[str] = []
+    text = sample_epub_text(
+        epub_path, 5000, on_read_barrier=lambda reason, detail: seen.append(reason)
+    )
+    assert "LATE-CONTENT" not in text
+    assert seen == ["archive_budget_exceeded"]

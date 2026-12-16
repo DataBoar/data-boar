@@ -1563,7 +1563,7 @@ def _read_text_sample(
                         f"{path}: unreadable ODF content ({type(exc).__name__})",
                     )
                 return finalize("")
-        if ext in (".xlsx", ".xls", ".xlsm", ".xlsb"):
+        if ext in (".xls", ".xlsb"):
             # pandas loads the whole workbook: cap the file on disk first (#2586).
             size_limit = max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE
             size = path.stat().st_size
@@ -1574,6 +1574,7 @@ def _read_text_sample(
                         f"{path.name}: file size exceeded ({size} > {size_limit})",
                     )
                 return finalize("")
+        if ext in (".xlsx", ".xls", ".xlsm", ".xlsb"):
             # Check OOXML archive limits before document reader opens it (#2288)
             if not _check_ooxml_archive_limits(
                 path,

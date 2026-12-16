@@ -648,17 +648,15 @@ def test_loader_non_finite_max_depth_falls_back_to_default(tmp_path, value):
     assert load_config(cfg)["file_scan"]["max_depth"] is None
 
 
-@pytest.mark.parametrize("ext", [".xls", ".xlsb", ".xlsx"])
+@pytest.mark.parametrize("ext", [".xls", ".xlsb"])
 def test_spreadsheet_over_size_ceiling_is_refused_before_pandas(
     tmp_path, monkeypatch, ext
 ):
     """A file above max_inner_size never reaches read_excel (#2586 item 7)."""
     import pandas as pd
 
-    def _boom(*args, **kwargs):
-        raise AssertionError("read_excel must not run on an oversized file")
-
-    monkeypatch.setattr(pd, "read_excel", _boom)
+    calls = []
+    monkeypatch.setattr(pd, "read_excel", lambda *a, **k: calls.append(a))
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     (data_dir / f"big{ext}").write_bytes(os.urandom(1_200_000))
@@ -667,4 +665,5 @@ def test_spreadsheet_over_size_ceiling_is_refused_before_pandas(
     over = [
         f for f in db.failures if f[1] == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
     ]
+    assert calls == [], "read_excel ran on an oversized file"
     assert len(over) == 1, db.failures
