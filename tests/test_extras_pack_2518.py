@@ -12,6 +12,7 @@ import importlib.util
 import os
 import stat
 import sys
+import tomllib
 from pathlib import Path
 from types import ModuleType
 
@@ -291,8 +292,10 @@ def test_locked_lines_normalize_names_requests_ntlm_resolves() -> None:
     lines = script.locked_requirement_lines(REPO / "uv.lock", ["requests_ntlm"])
     assert len(lines) == 1, lines
     line = lines[0]
-    # Version comes from uv.lock via tomllib, not hardcoded
-    assert line.startswith("requests_ntlm=="), line
+    with (REPO / "uv.lock").open("rb") as handle:
+        packages = tomllib.load(handle)["package"]
+        locked = next(p["version"] for p in packages if p["name"] == "requests-ntlm")
+    assert line.startswith(f"requests_ntlm=={locked} "), line
     assert "--hash=sha256:" in line, line
 
 
