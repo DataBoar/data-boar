@@ -15,9 +15,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import stat
 import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -40,6 +42,66 @@ def extra_requirements(pyproject: Path, extra: str) -> list[str]:
     if extra not in extras:
         raise ValueError(f"unknown extra {extra!r}: {sorted(extras)}")
     return list(extras[extra])
+
+
+def locked_requirement_lines(lock_path: Path, requirements: list[str]) -> list[str]:
+    """Return pinned requirement lines with hashes from uv.lock for the given requirements.
+
+    For each requirement, extracts the package name, finds the matching [[package]]
+    in uv.lock, collects all wheel sha256 hashes, and returns a line like:
+    'name==version --hash=sha256:... --hash=sha256:...'
+
+    Raises ValueError if package not found, multiple versions exist, or no wheels.
+    """
+    with lock_path.open("rb") as handle:
+        lock_data = tomllib.load(handle)
+
+    packages = lock_data.get("package", [])
+    # Build a map of name -> list of (version, wheels)
+    pkg_map: dict[str, list[tuple[str, list[dict]]]] = {}
+    for pkg in packages:
+        name = pkg.get("name")
+        version = pkg.get("version")
+        wheels = pkg.get("wheels", [])
+        if name and version:
+            pkg_map.setdefault(name, []).append((version, wheels))
+
+    lines: list[str] = []
+    for req in requirements:
+        name = re.split(r"[\[;<>=!~ ]", req.strip(), maxsplit=1)[0]
+
+        if name not in pkg_map:
+            raise ValueError(f"package {name!r} not found in {lock_path}")
+
+        versions_wheels = pkg_map[name]
+        if len(versions_wheels) != 1:
+            raise ValueError(
+                f"package {name!r} has {len(versions_wheels)} versions in {lock_path}, expected exactly 1"
+            )
+
+        version, wheels = versions_wheels[0]
+        if not wheels:
+            raise ValueError(f"package {name!r} has no wheels in {lock_path}")
+
+        # Collect all wheel sha256 hashes (no sdist)
+        hashes = []
+        for wheel in wheels:
+            h = wheel.get("hash", "")
+            if h.startswith("sha256:"):
+                hashes.append(h)
+
+        if not hashes:
+            raise ValueError(
+                f"package {name!r} has no sha256 wheel hashes in {lock_path}"
+            )
+
+        # Build requirement line with all hashes
+        line = f"{name}=={version}"
+        for h in hashes:
+            line += f" --hash={h}"
+        lines.append(line)
+
+    return lines
 
 
 def wheel_tags(pack: Path) -> list[str]:
@@ -93,10 +155,18 @@ def normalize_pack_permissions(pack: Path) -> None:
     pack.chmod(0o755)
 
 
-def pip_command(out: Path, requirements: list[str], python: str) -> list[str]:
+def pip_command(
+    out: Path,
+    requirements: list[str],
+    python: str,
+    *,
+    require_hashes: bool = False,
+    req_file: Path | None = None,
+) -> list[str]:
     """Pip invocation that resolves wheels for the image interpreter, not the host.
 
     pip runs with --no-deps: every runtime dependency must be listed in the extra.
+    If require_hashes is True and req_file is provided, uses --require-hashes -r req_file.
     """
     cmd = [
         python,
@@ -116,7 +186,11 @@ def pip_command(out: Path, requirements: list[str], python: str) -> list[str]:
     ]
     for platform in IMAGE_PLATFORMS:
         cmd += ["--platform", platform]
-    return cmd + requirements
+    if require_hashes and req_file is not None:
+        cmd += ["--require-hashes", "-r", str(req_file)]
+    else:
+        cmd += requirements
+    return cmd
 
 
 def _modules(requirements: list[str]) -> list[str]:
@@ -126,9 +200,12 @@ def _modules(requirements: list[str]) -> list[str]:
 
 
 def pack_inventory(
-    extra: str, requirements: list[str], tags: list[str]
+    extra: str,
+    requirements: list[str],
+    tags: list[str],
+    locked: list[str] | None = None,
 ) -> dict[str, Any]:
-    return {
+    inv = {
         "schema_version": 1,
         "extra": extra,
         "image_python_version": IMAGE_PYTHON_VERSION,
@@ -137,6 +214,9 @@ def pack_inventory(
         "modules": _modules(requirements),
         "wheel_tags": tags,
     }
+    if locked is not None:
+        inv["locked"] = locked
+    return inv
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -151,6 +231,12 @@ def main(argv: list[str] | None = None) -> int:
         default=sys.executable,
         help="interpreter with pip installed (default: the one running this script)",
     )
+    parser.add_argument(
+        "--lock",
+        type=Path,
+        default=ROOT / "uv.lock",
+        help="uv.lock file to read pinned versions and hashes from",
+    )
     args = parser.parse_args(argv)
 
     requirements = extra_requirements(args.pyproject, args.extra)
@@ -158,9 +244,22 @@ def main(argv: list[str] | None = None) -> int:
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
 
-    subprocess.run(pip_command(out, requirements, args.python), check=True)
+    # Get pinned requirements with hashes from uv.lock
+    locked = locked_requirement_lines(args.lock, requirements)
+
+    # A directory, not an open NamedTemporaryFile: Windows cannot reopen that one.
+    with tempfile.TemporaryDirectory() as tmp:
+        req_file = Path(tmp) / "requirements.txt"
+        req_file.write_text("\n".join(locked) + "\n", encoding="utf-8")
+        subprocess.run(
+            pip_command(out, [], args.python, require_hashes=True, req_file=req_file),
+            check=True,
+        )
+
     tags = validate_pack(out, modules)
-    inventory = pack_inventory(args.extra, requirements, tags)
+    inventory = pack_inventory(
+        args.extra, requirements, tags, locked=[line.split()[0] for line in locked]
+    )
     (out / "extras-pack.json").write_text(
         json.dumps(inventory, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )

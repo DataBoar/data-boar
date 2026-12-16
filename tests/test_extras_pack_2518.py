@@ -196,3 +196,27 @@ def test_nosql_extra_lists_pymongo_runtime_dependency():
     data = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
     nosql = data["project"]["optional-dependencies"]["nosql"]
     assert any(req.startswith("dnspython") for req in nosql), nosql
+
+
+def test_locked_lines_pin_version_and_wheel_hashes() -> None:
+    """#2590: every nosql package comes from uv.lock, pinned and hashed."""
+    script = _load_script()
+    reqs = script.extra_requirements(REPO / "pyproject.toml", "nosql")  # type: ignore[attr-defined]
+    lines = script.locked_requirement_lines(REPO / "uv.lock", reqs)  # type: ignore[attr-defined]
+    assert [line.split("==")[0] for line in lines] == ["pymongo", "redis", "dnspython"]
+    assert all(" --hash=sha256:" in line for line in lines), lines
+
+
+def test_locked_lines_fail_closed_for_unknown_package() -> None:
+    script = _load_script()
+    with pytest.raises(ValueError, match="not found"):
+        script.locked_requirement_lines(REPO / "uv.lock", ["no-such-package>=1"])  # type: ignore[attr-defined]
+
+
+def test_pip_command_requires_hashes(tmp_path: Path) -> None:
+    script = _load_script()
+    req = tmp_path / "requirements.txt"
+    cmd = script.pip_command(  # type: ignore[attr-defined]
+        tmp_path, [], "python", require_hashes=True, req_file=req
+    )
+    assert cmd[-3:] == ["--require-hashes", "-r", str(req)]
