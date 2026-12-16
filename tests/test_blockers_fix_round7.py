@@ -713,7 +713,7 @@ def test_xlsx_oversized_on_disk_within_member_budgets_reaches_pandas(
     # Build a workbook whose compressed on-disk size exceeds 1048576 while every
     # member's UNCOMPRESSED size stays under that same per-member limit.
     wb = Workbook()
-    wb.remove(wb.active)
+    wb.remove(wb.worksheets[0])
     for s in range(16):
         ws = wb.create_sheet(f"sheet{s}")
         for i in range(1000):
@@ -752,9 +752,15 @@ def test_xlsx_oversized_on_disk_within_member_budgets_reaches_pandas(
 # --- #2592 item 2: ZipCrypto .pptx pre-read bound -------------------------------
 
 
-def test_b17_pptx_zipcrypto_preread_bound_refuses_before_inflating(tmp_path):
+def test_b17_pptx_zipcrypto_preread_bound_refuses_before_inflating(
+    tmp_path, monkeypatch
+):
     """The pre-read bound refuses a deck whose declared slide sizes already
-    exceed max_inner_size, without inflating the offending slide (#2592 item 2)."""
+    exceed max_inner_size, without inflating the offending slide (#2592 item 2).
+    S10: spy read_zip_member_bounded and assert slide2.xml is never read.
+    If the pre-read check is removed, this test must FAIL."""
+    import connectors.filesystem_connector as fc_module
+
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     # Two incompressible slides (~700 KB declared each): 700 007 + 700 007 >
@@ -778,13 +784,29 @@ def test_b17_pptx_zipcrypto_preread_bound_refuses_before_inflating(tmp_path):
         f'  extensions: [".pptx"]\n  file_passwords:\n    ".pptx": "{_PW_ZIP}"\n'
         "  max_inner_size: 1048576\n"
     )
+
+    # S10: Spy on read_zip_member_bounded where the connector looks it up
+    calls: list[tuple] = []
+    real_read = fc_module.read_zip_member_bounded
+
+    def _spy(z, info, limit, pwd=None, max_dict_size=None):
+        calls.append((info.filename, limit))
+        return real_read(z, info, limit, pwd, max_dict_size=max_dict_size)
+
+    monkeypatch.setattr(fc_module, "read_zip_member_bounded", _spy)
+
     db, _peak = _run_with_peak(tmp_path, data_dir, yaml)
     over = [
         f for f in db.failures if f[1] == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
     ]
     assert len(over) == 1, db.failures
     assert "total slide size exceeded" in over[0][2]
-    # The projected total (slides_total + declared size of the next slide)
-    # exceeds the limit at the pre-read bound.
     projected = 700_007 * 2
     assert f"{projected} > 1048576" in over[0][2], over[0][2]
+
+    # S10: Assert slide2.xml was never passed to read_zip_member_bounded
+    read_names = [c[0] for c in calls]
+    assert "ppt/slides/slide1.xml" in read_names, "slide1 should have been read"
+    assert "ppt/slides/slide2.xml" not in read_names, (
+        "slide2.xml must NOT be read by the pre-read bound"
+    )

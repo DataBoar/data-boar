@@ -13,6 +13,7 @@ image ABI, and refuses a pack that would trip ``verify_extras_abi`` at startup.
 
 from __future__ import annotations
 
+import importlib
 import argparse
 import json
 import re
@@ -58,8 +59,12 @@ def locked_requirement_lines(lock_path: Path, requirements: list[str]) -> list[s
     exist, no wheels, no sha256 wheel hashes, or the locked version does not
     satisfy the requirement specifier.
     """
-    from packaging.requirements import Requirement
-    from packaging.version import Version
+    try:
+        base = importlib.import_module("packaging.requirements").__package__
+    except ImportError:  # plain python3: pip vendors packaging
+        base = "pip._vendor.packaging"
+    Requirement = importlib.import_module(f"{base}.requirements").Requirement
+    Version = importlib.import_module(f"{base}.version").Version
 
     with lock_path.open("rb") as handle:
         lock_data = tomllib.load(handle)
