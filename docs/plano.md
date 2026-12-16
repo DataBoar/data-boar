@@ -311,6 +311,7 @@ Exigências do operador para o upload (13/dez): efêmero, destruição de tudo, 
 | ID | Entrega | Issue | Estado | Quem |
 |---|---|---|---|---|
 | 5.23 | CI: o job de testes no Windows (Python 3.12) bate no limite de 40 min | #2584 | Não iniciada | backend |
-| 5.24 | USAGE EN e pt-BR: pré-checagem de Office/ODF decifrados e `.doc` em ZIP | #2585 | Não iniciada | dev externo (opencode) |
+| 5.24 | USAGE EN e pt-BR: pré-checagem de Office/ODF decifrados e `.doc` em ZIP | #2585 | Feita no branch da épica | dev externo (opencode) |
 | 5.25 | Endurecimento de arquivos compactados da rodada 7 | #2586 | Não iniciada | backend |
 | 5.26 | CI: a matriz Linux roda 3.13 nos jobs 3.12 e 3.14 | #2587 | Não iniciada | backend |
+| 5.27 | Follow-ups da revisão do #2589: Datadog e pacote de extras | #2590 | Não iniciada | backend |
