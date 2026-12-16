@@ -648,7 +648,7 @@ def test_loader_non_finite_max_depth_falls_back_to_default(tmp_path, value):
     assert load_config(cfg)["file_scan"]["max_depth"] is None
 
 
-@pytest.mark.parametrize("ext", [".xls", ".xlsb"])
+@pytest.mark.parametrize("ext", [".xls", ".xlsb", ".xlsx", ".xlsm"])
 def test_spreadsheet_over_size_ceiling_is_refused_before_pandas(
     tmp_path, monkeypatch, ext
 ):

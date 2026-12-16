@@ -1563,8 +1563,11 @@ def _read_text_sample(
                         f"{path}: unreadable ODF content ({type(exc).__name__})",
                     )
                 return finalize("")
-        if ext in (".xls", ".xlsb"):
-            # pandas loads the whole workbook: cap the file on disk first (#2586).
+        if ext in (".xls", ".xlsb") or (
+            ext in (".xlsx", ".xlsm") and not zipfile.is_zipfile(path)
+        ):
+            # pandas picks the reader by content and loads the whole workbook, so
+            # anything the ZIP pre-check cannot bound is capped on disk (#2586).
             size_limit = max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE
             size = path.stat().st_size
             if size > size_limit:
