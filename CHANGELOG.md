@@ -4,6 +4,10 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 
 ## Unreleased
 
+- **Stricter credential check for HubSpot (#2590):** with `DATA_BOAR_CREDENTIAL_STRICT=1`, a HubSpot target whose API host is not in `DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS` is refused.
+
+- **Archive and document limits (#2586):** ZipCrypto `.pptx` has a ceiling on the total slide size; `.xls` and `.xlsb` larger than `max_inner_size` (200 MiB by default) are not opened and record `archive_budget_exceeded`; the EPUB reader reads at most 2 MiB of the OPF.
+
 - **SQL image/blob column presence (#2362):** optional `detection.image_blob` adds MEDIUM findings `IMAGE_BLOB_IN_COLUMN` and `IMAGE_BASE64_IN_COLUMN` when a column prefix looks like JPEG, PNG, PDF, or similar formats. The scan uses magic bytes only (no OCR; see **#2363** for content reading). Binary columns get a bounded prefix probe (`sampling_rows`); text columns reuse the existing sample and decode base64 prefixes. No decoded bytes are stored in logs or the audit database. Lab seeds `lab_image_blob` on PostgreSQL, MariaDB, MSSQL, and Oracle XE; demo-local and `scripts/generate_synthetic_image_blob_db.py` support acceptance without containers. Docs: [USAGE.md](docs/USAGE.md) · [USAGE.pt_BR.md](docs/USAGE.pt_BR.md).
 
 - **Object storage (S3-class, Enterprise, #2306):** read-only `object_storage` targets with drivers `s3` (AWS) and `s3_compatible` (HTTPS `endpoint_url`), in-tree SigV4 signing, env-only credentials, per-target limits with partial-coverage reporting, and filesystem-equivalent findings. Not in this drop: per-scan limit override (#2313), object versions, or anonymous access.
