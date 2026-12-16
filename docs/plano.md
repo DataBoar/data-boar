@@ -316,3 +316,4 @@ Exigências do operador para o upload (13/dez): efêmero, destruição de tudo, 
 | 5.26 | CI: a matriz Linux roda 3.13 nos jobs 3.12 e 3.14 | #2587 | Não iniciada | backend |
 | 5.27 | Follow-ups da revisão do #2589: Datadog e pacote de extras | #2590 | Parcial: `:latest` e `hostPath` ficam no exemplo | backend |
 | 5.28 | Planilha ilegível não grava falha de varredura | #2591 | Não iniciada | backend |
+| 5.29 | Endurecimento que sobrou da revisão do #2592 | #2593 | Não iniciada | backend |
