@@ -40,9 +40,21 @@ spec:
       labels:
         app: data-boar-nosql
     spec:
+      # The image already runs as nonroot uid 65532; make the cluster enforce it.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: data-boar
+          # Pin a released tag or digest (1.8.1 or later) before production use.
           image: fabioleitao/data_boar:latest
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           ports:
             - containerPort: 8088
           env:
@@ -70,6 +82,7 @@ spec:
         - name: config
           configMap:
             name: data-boar-config
+        # hostPath is for a single lab node; use a read-only PVC on a real cluster.
         - name: extras-pack
           hostPath:
             path: /srv/data-boar/extras-pack
