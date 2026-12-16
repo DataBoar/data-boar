@@ -1201,6 +1201,7 @@ mysql = [
     { name = "pymysql" },
 ]
 nosql = [
+    { name = "dnspython" },
     { name = "pymongo" },
     { name = "redis" },
 ]
@@ -1280,6 +1281,7 @@ requires-dist = [
     { name = "cycler", specifier = ">=0.12.1" },
     { name = "dbfread", marker = "extra == 'dataformats'", specifier = ">=2.0.7" },
     { name = "defusedxml", specifier = ">=0.7.1" },
+    { name = "dnspython", marker = "extra == 'nosql'", specifier = ">=2.6.1" },
     { name = "ebcdic", specifier = ">=1.1.1,<2" },
     { name = "et-xmlfile", specifier = ">=2.0.0" },
     { name = "extract-msg", specifier = ">=0.55.0" },

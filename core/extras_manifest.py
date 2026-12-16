@@ -38,6 +38,7 @@ _PACKAGE_IMPORT_ALIASES: dict[str, str] = {
     "snowflake-connector-python": "snowflake.connector",
     "sentence-transformers": "sentence_transformers",
     "gitpython": "git",
+    "dnspython": "dns",
     "webdavclient3": "webdav3.client",
     "requests_ntlm": "requests_ntlm",
     "mysqlclient": "MySQLdb",

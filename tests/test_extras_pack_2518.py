@@ -59,6 +59,7 @@ def test_extra_requirements_reads_pyproject_nosql() -> None:
     assert script.extra_requirements(REPO / "pyproject.toml", "nosql") == [  # type: ignore[attr-defined]
         "pymongo>=4.0",
         "redis>=8.1.0",
+        "dnspython>=2.6.1",
     ]
 
 
@@ -105,11 +106,12 @@ def test_build_with_umask_007_makes_pack_readable_by_uid_65532(tmp_path: Path) -
         'while [ "$#" -gt 0 ]; do\n'
         '  if [ "$1" = "--target" ]; then out="$2"; shift 2; else shift; fi\n'
         "done\n"
-        'mkdir -p "$out/pymongo" "$out/redis" "$out/fake-1.0.dist-info"\n'
+        'mkdir -p "$out/pymongo" "$out/redis" "$out/dns" "$out/fake-1.0.dist-info"\n'
         'printf "Tag: cp314-cp314t-manylinux_2_17_x86_64\\n" '
         '> "$out/fake-1.0.dist-info/WHEEL"\n'
         ': > "$out/pymongo/__init__.py"\n'
         ': > "$out/redis/__init__.py"\n'
+        ': > "$out/dns/__init__.py"\n'
         'printf "#!/bin/sh\\n" > "$out/tool"\n'
         'chmod 0770 "$out/tool"\n',
         encoding="utf-8",
@@ -185,3 +187,12 @@ def test_swarm_stack_override_mounts_pack_at_extras() -> None:
     assert any(isinstance(v, str) and v.endswith(":/extras:ro") for v in volumes), (
         volumes
     )
+
+
+def test_nosql_extra_lists_pymongo_runtime_dependency():
+    """The pack installs with --no-deps, so dnspython must be listed (#2590)."""
+    import tomllib
+
+    data = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+    nosql = data["project"]["optional-dependencies"]["nosql"]
+    assert any(req.startswith("dnspython") for req in nosql), nosql
