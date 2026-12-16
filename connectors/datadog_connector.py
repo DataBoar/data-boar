@@ -107,7 +107,7 @@ def _env_credential(
     target: dict[str, Any], key: str, default_name: str
 ) -> tuple[str, str]:
     """Resolve (env var name, value) from the environment; never from config values."""
-    name = str(_auth_config(target).get(key) or target.get(key) or default_name).strip()
+    name = str(_auth_config(target).get(key) or default_name).strip()
     return name, (os.environ.get(name) or "").strip()
 
 

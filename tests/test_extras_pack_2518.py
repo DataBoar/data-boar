@@ -93,6 +93,7 @@ def test_validate_pack_rejects_missing_nosql_modules(tmp_path: Path) -> None:
         script.validate_pack(pack, ["pymongo", "redis"])  # type: ignore[attr-defined]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="needs /bin/sh and POSIX file modes")
 def test_build_with_umask_007_makes_pack_readable_by_uid_65532(tmp_path: Path) -> None:
     """#2518: host umask 007 must not leave 0770 dirs the image user cannot read."""
     script = _load_script()

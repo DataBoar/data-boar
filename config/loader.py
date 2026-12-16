@@ -2078,6 +2078,7 @@ def _normalize_config_body(
                 env_name = (auth.get(key) or "").strip()
                 if env_name:
                     _gate_non_rest_env_credential(t, env_name, f"auth.{key}")
+                    _warn_if_env_from_key_unset_or_empty(env_name, f"auth.{key}")
             _reject_reserved_interpolation(
                 auth.get("client_secret"), "auth.client_secret"
             )

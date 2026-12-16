@@ -143,3 +143,24 @@ def test_datadog_strict_credential_gate_uses_vendor_host(
     monkeypatch.setenv("DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS", "elsewhere.example")
     with pytest.raises(ValueError, match="allowlisted|allowed_hosts|credential"):
         load_config(_write_config(tmp_path))
+
+
+def test_unset_datadog_key_env_warns_at_load(tmp_path, monkeypatch, datadog_env):
+    """An unset *_from_env variable warns at config load, like the other auth keys."""
+    monkeypatch.delenv("DATADOG_API_KEY")
+    with pytest.warns(UserWarning, match="DATADOG_API_KEY"):
+        load_config(_write_config(tmp_path))
+
+
+def test_root_level_env_name_is_ignored(monkeypatch, datadog_env):
+    """Only auth.<key> names an env var: a root key would skip the loader gate."""
+    from connectors.datadog_connector import _env_credential
+
+    monkeypatch.setenv("UNRELATED_SECRET", "not-a-datadog-key")
+    name, value = _env_credential(
+        {"api_key_from_env": "UNRELATED_SECRET"},
+        "api_key_from_env",
+        "DATADOG_API_KEY",
+    )
+    assert name == "DATADOG_API_KEY"
+    assert value == _SYNTHETIC_API_KEY

@@ -94,7 +94,10 @@ def normalize_pack_permissions(pack: Path) -> None:
 
 
 def pip_command(out: Path, requirements: list[str], python: str) -> list[str]:
-    """Pip invocation that resolves wheels for the image interpreter, not the host."""
+    """Pip invocation that resolves wheels for the image interpreter, not the host.
+
+    pip runs with --no-deps: every runtime dependency must be listed in the extra.
+    """
     cmd = [
         python,
         "-m",
