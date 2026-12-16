@@ -298,7 +298,7 @@ def _odf14_start_key(password: str) -> bytes:
 
     LibreOffice / ODF 1.4 require this intermediate start key; Argon2id is the
     expensive KDF. This is the single product call site for that mandated step
-    (CodeQL alert 490 triaged as false positive). Callers must not reimplement
+    (CodeQL alerts 490 and 492 triaged as false positive). Callers must not reimplement
     ``hashlib.sha256(password)`` elsewhere.
     """
     return hashlib.sha256(password.encode("utf-8")).digest()
@@ -577,10 +577,8 @@ def _read_password_protected_odf14(
     ):
         return ""
 
-    try:
-        inner_zip = zipfile.ZipFile(io.BytesIO(plain_package))
-    except zipfile.BadZipFile:
-        return fail("decrypt_error", "decrypted content is not a valid ODF package")
+    # The pre-check above already refused a buffer that is not a ZIP.
+    inner_zip = zipfile.ZipFile(io.BytesIO(plain_package))
 
     # Check inner zip total declared size before reading
     try:
