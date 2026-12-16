@@ -86,11 +86,15 @@ def sample_epub_text(
                 if opf_raw is not None:
                     opf_xml = opf_raw.decode("utf-8", errors="replace")
                     # spine itemrefs -> hrefs (lightweight; namespaces vary)
-                    for m in re.finditer(
-                        r'href\s*=\s*["\']([^"\']+\.(?:xhtml|html|htm))["\']',
-                        opf_xml,
-                        re.I,
+                    for i, m in enumerate(
+                        re.finditer(
+                            r'href\s*=\s*["\']([^"\']+\.(?:xhtml|html|htm))["\']',
+                            opf_xml,
+                            re.I,
+                        )
                     ):
+                        if i >= 2000 or len(to_read) >= 200:
+                            break
                         href = m.group(1).split("/")[-1]
                         for n in names:
                             if n.endswith(href) or n.endswith("/" + href):
