@@ -196,6 +196,16 @@ def _read_password_protected_office(
     return None
 
 
+def _starts_like_zip(path: Path) -> bool:
+    """True when the file begins with a ZIP local header, as pandas sniffs it.
+
+    ``zipfile.is_zipfile`` searches the end of the file, so it also accepts a
+    legacy binary with a ZIP appended.
+    """
+    with path.open("rb") as handle:
+        return handle.read(4) == b"PK\x03\x04"
+
+
 def _is_odf_encrypted(path: Path) -> bool:
     """
     Check if an ODF file is encrypted by examining its manifest.
@@ -1564,7 +1574,7 @@ def _read_text_sample(
                     )
                 return finalize("")
         if ext in (".xls", ".xlsb") or (
-            ext in (".xlsx", ".xlsm") and not zipfile.is_zipfile(path)
+            ext in (".xlsx", ".xlsm") and not _starts_like_zip(path)
         ):
             # pandas picks the reader by content and loads the whole workbook, so
             # anything the ZIP pre-check cannot bound is capped on disk (#2586).

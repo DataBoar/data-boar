@@ -667,3 +667,25 @@ def test_spreadsheet_over_size_ceiling_is_refused_before_pandas(
     ]
     assert calls == [], "read_excel ran on an oversized file"
     assert len(over) == 1, db.failures
+
+
+@pytest.mark.parametrize("ext", [".xlsx", ".xlsm"])
+def test_spreadsheet_cap_ignores_a_zip_appended_to_a_non_zip(
+    tmp_path, monkeypatch, ext
+):
+    """pandas sniffs the leading bytes, so the cap must too (#2586)."""
+    import pandas as pd
+
+    calls = []
+    monkeypatch.setattr(pd, "read_excel", lambda *a, **k: calls.append(a))
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    tail = BytesIO()
+    with zipfile.ZipFile(tail, "w") as z:
+        z.writestr("a.txt", "x")
+    ole = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + os.urandom(1_200_000)
+    (data_dir / f"poly{ext}").write_bytes(ole + tail.getvalue())
+    yaml = f'  extensions: ["{ext}"]\n  max_inner_size: 1048576\n'
+    db, _peak = _run_with_peak(tmp_path, data_dir, yaml)
+    assert calls == [], "read_excel ran on an oversized file"
+    assert [f[1] for f in db.failures] == [SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED]
