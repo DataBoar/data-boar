@@ -86,6 +86,23 @@ def strip_interpreter_prefix(argv: list[str]) -> list[str]:
     return list(argv)
 
 
+def normalize_container_command(argv: list[str]) -> list[str]:
+    """Translate image CLI verbs into the CMD-shaped argv (#2544 / #1429).
+
+    ``docker run … :latest demo`` (README) and ``… data-boar --demo`` (#1429)
+    replace CMD. Without this, the verb is handed to CPython as a script path
+    (``can't open file '/app/demo'``); ``main.py`` only knows ``--demo``.
+    """
+    if not argv:
+        return list(argv)
+    verb, *tail = argv
+    if verb == "demo":
+        return ["main.py", "--demo", *tail]
+    if verb == "data-boar":
+        return ["main.py", *tail]
+    return list(argv)
+
+
 # Short options that CPython clusters without a following argument (not -c/-m/-W/-X).
 _NOARG_SHORT_OPTS = frozenset("bBdEhiIOqPsSuvVx")
 
@@ -186,7 +203,9 @@ def resolve_tier(cfg: dict[str, Any]) -> Tier:
 
 
 def main(argv: list[str] | None = None) -> None:
-    rest = strip_interpreter_prefix(list(sys.argv[1:] if argv is None else argv))
+    rest = normalize_container_command(
+        strip_interpreter_prefix(list(sys.argv[1:] if argv is None else argv))
+    )
     environ = dict(os.environ)
     cfg_path = config_path_from_argv(rest, environ)
     cfg = load_yaml_config(cfg_path)

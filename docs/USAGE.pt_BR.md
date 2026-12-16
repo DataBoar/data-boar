@@ -73,7 +73,7 @@ O ponto de entrada é `main.py`.
 | `--content-type-check`  | *(flag)*             | Sobrescrita pontual: inferência por magic bytes como se `file_scan.use_content_type` estivesse true (extensão vs formato real — disfarce simples). **Não** despacha arquivos compactados: extensão mentirosa ainda grava `archive_type_mismatch` em vez de expandir. |
 | `--scan-stego`          | *(flag)*             | Sobrescrita pontual: dicas de esteganografia (heurística de entropia de bytes) como se `file_scan.scan_for_stego` estivesse true — não prova dado oculto; pode aumentar leitura em imagens/áudio/vídeo.                                                                                                    |
 | `--scan-stdin`          | *(flag)*             | Opt-in pre-LLM text scan: lê texto de stdin e emite JSON com classes e contagens de achados apenas (nunca valores). Tamanho máximo: 10MB. Retorna objeto JSON vazio se nenhum PII detectado. Incompatível com `--web`. |
-| *Nota*                  |                      | **Conectores de log Datadog / Dynatrace NÃO estão implementados.** A flag `--scan-stdin` lê apenas de entrada padrão; não há conector integrado para buscar logs diretamente das APIs do Datadog ou Dynatrace. |
+| *Nota*                  |                      | O alvo `datadog` lê logs da API Logs v2 do Datadog ([#2521](https://github.com/DataBoar/data-boar/issues/2521)); **conectores de log Dynatrace NÃO estão implementados.** A flag `--scan-stdin` lê apenas a entrada padrão. |
 | `--jurisdiction-hint`   | *(flag)*             | Opt-in nesta execução: notas heurísticas de jurisdição na planilha **Report info** (ex.: EUA-CA CCPA/CPRA, Colorado, Japão APPI) quando metadados sugerem relevância. Não é conclusão jurídica. Equivale a `report.jurisdiction_hints.enabled: true` neste processo e grava o opt-in na sessão. |
 | `--validate-crypto`     | *(flag)*             | Opt-in nesta execução: ativa o wiring de validação de criptografia forte / controles (`scan.validate_crypto`). Desligado por padrão. A Fase 1 liga a flag e controla a coleta grosseira de sinais crypto; checagens TLS por conector e heurísticas de anonimização vêm depois. A CLI sobrescreve o config quando a flag está presente. Mesmo opt-in via caixa no dashboard ou `"validate_crypto": true` em **`POST /scan`** / **`POST /scan_database`**. |
 <!-- markdownlint-enable MD060 -->
@@ -1235,6 +1235,26 @@ Defina a variável (ex.: `API_OAUTH_SECRET`) no ambiente em que o processo sobe.
 ```
 
 Se você omitir `auth` mas definir `user`/`username` e `pass`/`password` no alvo, aplica-se **basic** auth.
+
+### Alvos: Datadog Logs (somente leitura)
+
+O conector `datadog` lê eventos de log da API Logs v2 do Datadog com até 5 requisições `GET` ao endpoint de listagem de eventos (paginado). Um `query` obrigatório e a janela `now-1h`/`now` (`time_from` / `time_to`) delimitam a leitura. O conector aceita apenas hosts oficiais da API do Datadog, em `https`, pelo mesmo guarda de fixação de host dos outros conectores de saída. Ele envia os cabeçalhos `DD-API-KEY` e `DD-APPLICATION-KEY` com valores que lê de variáveis de ambiente nomeadas no config (`auth.api_key_from_env`, `auth.app_key_from_env`; padrões `DATADOG_API_KEY`, `DATADOG_APP_KEY`); o loader recusa chaves inline. A chave de aplicação exige a permissão somente leitura `logs_read_data`, e o conector não usa escopo de escrita.
+
+```yaml
+targets:
+  - name: datadog-logs
+    type: datadog
+    query: "service:synthetic-audit"
+    auth:
+      api_key_from_env: DATADOG_API_KEY
+      app_key_from_env: DATADOG_APP_KEY
+```
+
+**O que o conector varre:** apenas `data[].attributes.message`, até 500 caracteres por evento, até `file_scan.sample_limit` mensagens (padrão 5, teto duro 100) e no máximo 5 páginas. Quando um teto interrompe a paginação, o motor registra `limit_reached` em `scan_failures`, e o relatório mostra cobertura parcial em vez de um silencioso "sem achados". Os achados entram em **Application findings** com `path=logs/events` e `file_name=message` e contêm só metadados: o conector não grava valores brutos de log em achados, falhas ou relatórios.
+
+**O que o conector não lê:** índices de log, dashboards, monitors, APM/RUM/traces, métricas, anexos, `tags`, `host`, `service` e os demais atributos do evento; corpos de resposta de erro; eventos além do teto de amostra, fora da janela ou fora do `query`. O conector não escreve, cria, exclui nem reconfigura nada no Datadog.
+
+**Não testado contra o serviço Datadog real:** a suíte de testes exercita apenas uma API simulada.
 
 ### Alvos: Power BI e Power Apps (Dataverse)
 

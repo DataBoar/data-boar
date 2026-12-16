@@ -1,0 +1,187 @@
+"""#2518: nosql via /extras pack (lean published image stays lean).
+
+The image installs only the base SQL groups; ``pymongo``/``redis`` arrive from a
+wheel pack built by a repository script for the image ABI (cp314t), mounted at
+``/extras`` in Docker/podman and Kubernetes.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import stat
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+SCRIPT = REPO / "scripts" / "build_extras_pack.py"
+
+
+def _load_script() -> object:
+    spec = importlib.util.spec_from_file_location("build_extras_pack", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _fake_pack(root: Path, tags: list[str], modules: list[str]) -> Path:
+    pack = root / "extras-pack"
+    dist = pack / "fake-1.0.dist-info"
+    dist.mkdir(parents=True)
+    (dist / "WHEEL").write_text(
+        "Wheel-Version: 1.0\n" + "".join(f"Tag: {tag}\n" for tag in tags),
+        encoding="utf-8",
+    )
+    for module in modules:
+        (pack / module).mkdir(parents=True, exist_ok=True)
+    return pack
+
+
+def test_script_exists_and_pins_image_abi() -> None:
+    assert SCRIPT.is_file(), "scripts/build_extras_pack.py must build the /extras pack"
+    body = SCRIPT.read_text(encoding="utf-8")
+    for flag in (
+        "--target",
+        "--python-version",
+        "--implementation",
+        "--abi",
+        "--platform",
+    ):
+        assert flag in body, flag
+    assert "cp314t" in body
+    assert "optional-dependencies" in body or "tomllib" in body
+
+
+def test_extra_requirements_reads_pyproject_nosql() -> None:
+    script = _load_script()
+    assert script.extra_requirements(REPO / "pyproject.toml", "nosql") == [  # type: ignore[attr-defined]
+        "pymongo>=4.0",
+        "redis>=8.1.0",
+    ]
+
+
+def test_validate_pack_accepts_cp314t_wheels(tmp_path: Path) -> None:
+    script = _load_script()
+    pack = _fake_pack(
+        tmp_path,
+        ["cp314-cp314t-manylinux_2_17_x86_64", "py3-none-any"],
+        ["pymongo", "redis"],
+    )
+    assert script.validate_pack(pack, ["pymongo", "redis"]) == [  # type: ignore[attr-defined]
+        "cp314-cp314t-manylinux_2_17_x86_64",
+        "py3-none-any",
+    ]
+
+
+def test_validate_pack_rejects_gil_on_wheels(tmp_path: Path) -> None:
+    script = _load_script()
+    pack = _fake_pack(
+        tmp_path,
+        ["cp314-cp314-manylinux_2_17_x86_64"],
+        ["pymongo", "redis"],
+    )
+    with pytest.raises(ValueError, match="cp314t"):
+        script.validate_pack(pack, ["pymongo", "redis"])  # type: ignore[attr-defined]
+
+
+def test_validate_pack_rejects_missing_nosql_modules(tmp_path: Path) -> None:
+    script = _load_script()
+    pack = _fake_pack(tmp_path, ["py3-none-any"], ["pymongo"])
+    with pytest.raises(ValueError, match="redis"):
+        script.validate_pack(pack, ["pymongo", "redis"])  # type: ignore[attr-defined]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs /bin/sh and POSIX file modes")
+def test_build_with_umask_007_makes_pack_readable_by_uid_65532(tmp_path: Path) -> None:
+    """#2518: host umask 007 must not leave 0770 dirs the image user cannot read."""
+    script = _load_script()
+    fake_python = tmp_path / "python"
+    fake_python.write_text(
+        "#!/bin/sh\n"
+        "umask 007\n"
+        'out=""\n'
+        'while [ "$#" -gt 0 ]; do\n'
+        '  if [ "$1" = "--target" ]; then out="$2"; shift 2; else shift; fi\n'
+        "done\n"
+        'mkdir -p "$out/pymongo" "$out/redis" "$out/fake-1.0.dist-info"\n'
+        'printf "Tag: cp314-cp314t-manylinux_2_17_x86_64\\n" '
+        '> "$out/fake-1.0.dist-info/WHEEL"\n'
+        ': > "$out/pymongo/__init__.py"\n'
+        ': > "$out/redis/__init__.py"\n'
+        'printf "#!/bin/sh\\n" > "$out/tool"\n'
+        'chmod 0770 "$out/tool"\n',
+        encoding="utf-8",
+    )
+    fake_python.chmod(0o755)
+    pack = tmp_path / "extras-pack"
+    old_umask = os.umask(0o007)
+    try:
+        assert script.main(["--out", str(pack), "--python", str(fake_python)]) == 0  # type: ignore[attr-defined]
+    finally:
+        os.umask(old_umask)
+
+    for directory in (
+        pack,
+        pack / "pymongo",
+        pack / "redis",
+        pack / "fake-1.0.dist-info",
+    ):
+        assert stat.S_IMODE(directory.stat().st_mode) == 0o755, directory
+    for file in (
+        pack / "pymongo" / "__init__.py",
+        pack / "redis" / "__init__.py",
+        pack / "fake-1.0.dist-info" / "WHEEL",
+        pack / "extras-pack.json",
+    ):
+        assert stat.S_IMODE(file.stat().st_mode) == 0o644, file
+    assert stat.S_IMODE((pack / "tool").stat().st_mode) == 0o755
+
+
+def test_docs_document_docker_and_kubernetes_extras_pack() -> None:
+    script_name = "scripts/build_extras_pack.py"
+    for name in (
+        "docs/DOCKER_SETUP.md",
+        "docs/DOCKER_SETUP.pt_BR.md",
+        "deploy/README.md",
+        "deploy/README.pt_BR.md",
+    ):
+        path = REPO / name
+        assert path.is_file(), f"{name} must exist"
+        text = path.read_text(encoding="utf-8")
+        assert script_name in text, f"{name} must name the pack script"
+        assert "nosql" in text, f"{name} must name the nosql extra"
+        assert "pymongo" in text and "redis" in text, f"{name} must name both packages"
+        assert "/extras:ro" in text, f"{name} must show the read-only mount"
+        assert "Kubernetes" in text or "kubernetes" in text, (
+            f"{name} must link Kubernetes"
+        )
+        assert "docker stack deploy" in text or "Swarm" in text.lower(), (
+            f"{name} must cover the Swarm stack"
+        )
+        assert "65532" in text, f"{name} must state the pack is readable by UID 65532"
+
+
+def test_kubernetes_extras_example_mounts_pack_at_extras() -> None:
+    path = REPO / "deploy" / "kubernetes" / "extras-nosql.example.yaml"
+    assert path.is_file(), "Kubernetes extras example must exist"
+    text = path.read_text(encoding="utf-8")
+    assert "mountPath: /extras" in text
+    assert "readOnly: true" in text
+    assert "nosql" in text
+    assert "redis" in text.lower() and "mongodb" in text.lower()
+
+
+def test_swarm_stack_override_mounts_pack_at_extras() -> None:
+    import yaml
+
+    path = REPO / "deploy" / "docker-compose.extras-nosql.example.yml"
+    assert path.is_file(), "Swarm stack override must exist"
+    text = path.read_text(encoding="utf-8")
+    assert "docker stack deploy" in text
+    data = yaml.safe_load(text)
+    volumes = data["services"]["data-boar"]["volumes"]
+    assert any(isinstance(v, str) and v.endswith(":/extras:ro") for v in volumes), (
+        volumes
+    )

@@ -107,6 +107,19 @@ def test_dockerfile_extras_runtime_extension_point() -> None:
     assert "assert_in_artifact_imports" in smoke
 
 
+def test_dockerfiles_stay_lean_nosql_comes_from_extras_pack() -> None:
+    """#2518: published image stays lean; nosql is a /extras pack from a repo script."""
+    for dockerfile in (DOCKERFILE, REPO_ROOT / "Dockerfile.nogil"):
+        text = dockerfile.read_text(encoding="utf-8")
+        assert '"/app[sql-community,mssql,oracle]"' in text
+        assert "nosql" not in text
+    script = REPO_ROOT / "scripts" / "build_extras_pack.py"
+    assert script.is_file(), "nosql must ship via the /extras pack script"
+    body = script.read_text(encoding="utf-8")
+    assert "nosql" in body
+    assert "cp314t" in body
+
+
 def test_collect_runtime_rootfs_script_bundles_tls_and_db_libs() -> None:
     text = COLLECT_SCRIPT.read_text(encoding="utf-8")
     assert "ca-certificates.crt" in text
