@@ -125,7 +125,6 @@ class DatadogConnector:
         self.config = target_config
         self.scanner = scanner
         self.db_manager = db_manager
-        self.sample_limit = sample_limit
         self.detection_config = detection_config or {}
         self.sample_limit = min(max(int(sample_limit), 1), _SAMPLE_HARD_CAP)
         self._client: Any = None
