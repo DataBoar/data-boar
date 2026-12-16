@@ -61,11 +61,13 @@
       "extra": "nosql",
       "packages": [
         "pymongo>=4.0",
-        "redis>=8.1.0"
+        "redis>=8.1.0",
+        "dnspython>=2.6.1"
       ],
       "modules": [
         "pymongo",
-        "redis"
+        "redis",
+        "dns"
       ]
     },
     "data-boar-richmedia": {
