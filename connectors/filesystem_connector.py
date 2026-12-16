@@ -1563,7 +1563,17 @@ def _read_text_sample(
                         f"{path}: unreadable ODF content ({type(exc).__name__})",
                     )
                 return finalize("")
-        if ext in (".xlsx", ".xls", ".xlsm"):
+        if ext in (".xlsx", ".xls", ".xlsm", ".xlsb"):
+            # pandas loads the whole workbook: cap the file on disk first (#2586).
+            size_limit = max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE
+            size = path.stat().st_size
+            if size > size_limit:
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                        f"{path.name}: file size exceeded ({size} > {size_limit})",
+                    )
+                return finalize("")
             # Check OOXML archive limits before document reader opens it (#2288)
             if not _check_ooxml_archive_limits(
                 path,
@@ -1575,6 +1585,7 @@ def _read_text_sample(
                 is_document=True,
             ):
                 return finalize("")
+        if ext in (".xlsx", ".xls", ".xlsm"):
             # Try password-protected Office file first
             result = _read_password_protected_office(
                 path,
