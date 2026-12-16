@@ -632,3 +632,17 @@ def test_mammoth_doc_non_zip_still_reaches_mammoth(tmp_path, monkeypatch):
     assert called["n"] == 1
     assert _CPF in text
     assert barriers == []
+
+
+@pytest.mark.parametrize("value", [".inf", "-.inf", ".nan"])
+def test_loader_non_finite_max_depth_falls_back_to_default(tmp_path, value):
+    """A non-finite max_depth must not crash config loading (#2586 item 5)."""
+    from config.loader import load_config
+
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(
+        f"targets:\n  - name: fs\n    type: filesystem\n    path: {tmp_path}\n"
+        f"file_scan:\n  max_depth: {value}\n",
+        encoding="utf-8",
+    )
+    assert load_config(cfg)["file_scan"]["max_depth"] is None

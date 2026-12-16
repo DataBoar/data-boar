@@ -1895,7 +1895,7 @@ def _normalize_config_body(
             return None
         try:
             n = int(val)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
         if n < _MIN_MAX_DEPTH:
             return _MIN_MAX_DEPTH
