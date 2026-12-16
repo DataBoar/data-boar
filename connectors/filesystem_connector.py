@@ -1657,6 +1657,7 @@ def _read_text_sample(
                     )
                     slide_limit = max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE
                     parts = []
+                    slides_total = 0
                     for info in z.infolist():
                         name = info.filename
                         if name.startswith("ppt/slides/slide") and name.endswith(
@@ -1690,6 +1691,14 @@ def _read_text_sample(
                                         e.reason, f"{path.name}|{name}: {e.detail}"
                                     )
                                 continue
+                            slides_total += len(raw)
+                            if slides_total > slide_limit:
+                                if on_read_barrier is not None:
+                                    on_read_barrier(
+                                        SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                        f"{path.name}: total slide size exceeded ({slides_total} > {slide_limit})",
+                                    )
+                                return finalize("")
                             data = raw.decode("utf-8", errors="replace")
                             import re
 

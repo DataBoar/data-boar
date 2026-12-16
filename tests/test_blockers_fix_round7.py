@@ -12,6 +12,7 @@ pre-check before ``mammoth.extract_raw_text``; non-ZIP OLE still reaches mammoth
 
 from __future__ import annotations
 
+import os
 import struct
 import sys
 import types
@@ -511,6 +512,31 @@ def test_b17_docx_encrypted_member_with_password_still_fails(tmp_path):
     ]
     assert len(enc_fails) == 1, enc_fails
     assert any("word/document.xml" in d for _, _, d in enc_fails), enc_fails
+
+
+def test_b17_pptx_zipcrypto_total_slide_size_exceeds_limit(tmp_path):
+    """Each slide fits max_inner_size, the sum does not (#2586 item 2)."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    members = [
+        {
+            "name": f"ppt/slides/slide{i}.xml",
+            "data": f"<a>{os.urandom(350_000).hex()}</a>".encode(),
+            "password": _PW_ZIP.encode(),
+        }
+        for i in (1, 2)
+    ]
+    _build_zip(data_dir / "deck.pptx", members)
+    yaml = (
+        f'  extensions: [".pptx"]\n  file_passwords:\n    ".pptx": "{_PW_ZIP}"\n'
+        "  max_inner_size: 1048576\n"
+    )
+    db, _peak = _run_with_peak(tmp_path, data_dir, yaml)
+    over = [
+        f for f in db.failures if f[1] == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
+    ]
+    assert len(over) == 1, db.failures
+    assert "total slide size exceeded" in over[0][2]
 
 
 # --- Mammoth .doc: ZIP (misnamed OOXML) must use shared pre-check --------------
