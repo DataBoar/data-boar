@@ -519,3 +519,93 @@ def test_iter_messages_cap_exact_page_no_truncated(datadog_keys):
 
     assert len(collected) == 5
     assert cursor_left is False  # Not truncated, exactly at cap with no more items
+
+
+def test_run_missing_env_key_records_config_error(datadog_keys):
+    """Missing env var for credentials -> config_error, not unreachable."""
+    import os
+
+    # Remove the env vars that the fixture set
+    os.environ.pop(_DEFAULT_API_KEY_ENV, None)
+    os.environ.pop(_DEFAULT_APP_KEY_ENV, None)
+
+    dbm = MagicMock()
+    connector = DatadogConnector(_cfg(), _scanner_mock(), dbm)
+    connector.run()
+
+    assert dbm.save_failure.called
+    call = dbm.save_failure.call_args_list[0]
+    assert call.args[0] == "datadog-logs"
+    assert call.args[1] == "config_error"
+    assert _DEFAULT_API_KEY_ENV in str(call.args[2])
+
+
+def test_run_empty_query_records_config_error(datadog_keys):
+    """Empty query in config -> config_error, not unreachable."""
+    dbm = MagicMock()
+    connector = DatadogConnector(_cfg(query="  "), _scanner_mock(), dbm)
+    connector.run()
+
+    assert dbm.save_failure.called
+    call = dbm.save_failure.call_args_list[0]
+    assert call.args[0] == "datadog-logs"
+    assert call.args[1] == "config_error"
+    assert "query" in str(call.args[2]).lower()
+
+
+def test_run_unresolvable_host_records_unreachable(datadog_keys):
+    """DNS resolution failure -> unreachable, not config_error."""
+    dbm = MagicMock()
+    connector = DatadogConnector(_cfg(), _scanner_mock(), dbm)
+
+    with patch(
+        "connectors.datadog_connector.resolve_and_validate_outbound_url",
+        return_value=(
+            "base_url rejected: DNS resolution failed for host 'nonexistent.invalid' "
+            "(...). Fail-closed — refusing outbound connect. (#1552)",
+            [],
+        ),
+    ):
+        connector.run()
+
+    assert dbm.save_failure.called
+    call = dbm.save_failure.call_args_list[0]
+    assert call.args[0] == "datadog-logs"
+    assert call.args[1] == "unreachable"
+
+
+def test_run_http_403_failure_does_not_leak_keys(datadog_keys):
+    """HTTP 403 from events endpoint -> failure detail contains neither key value."""
+    import ipaddress
+
+    dbm = MagicMock()
+    connector = DatadogConnector(_cfg(), _scanner_mock(), dbm)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"error": "forbidden"}, request=request)
+
+    def client_factory(**kwargs):
+        return httpx.Client(
+            base_url=kwargs["base_url"],
+            headers=kwargs["headers"],
+            transport=httpx.MockTransport(handler),
+        )
+
+    with (
+        patch(
+            "connectors.datadog_connector.resolve_and_validate_outbound_url",
+            return_value=(None, [ipaddress.ip_address("104.16.0.1")]),
+        ),
+        patch(
+            "connectors.datadog_connector.build_pinned_httpx_client",
+            side_effect=client_factory,
+        ),
+    ):
+        connector.run()
+
+    assert dbm.save_failure.called
+    call = dbm.save_failure.call_args_list[0]
+    assert call.args[0] == "datadog-logs"
+    detail = str(call.args[2])
+    assert _SYNTHETIC_API_KEY not in detail
+    assert _SYNTHETIC_APP_KEY not in detail

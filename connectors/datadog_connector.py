@@ -165,6 +165,9 @@ class DatadogConnector:
             self._base_url, allow_private=allow_private, label="base_url"
         )
         if err:
+            # DNS resolution failures -> unreachable; private address rejections -> config_error
+            if "DNS resolution failed" in err or "resolved to no addresses" in err:
+                raise RuntimeError(err)
             raise ValueError(err)
         host_pins: dict[str, list[str]] = {}
         merge_host_pins(host_pins, self._base_url, ips)
@@ -271,6 +274,9 @@ class DatadogConnector:
             return
         try:
             self.connect()
+        except ValueError as e:
+            self.db_manager.save_failure(target_name, "config_error", clean_error(e))
+            return
         except Exception as e:
             self.db_manager.save_failure(target_name, "unreachable", clean_error(e))
             return
