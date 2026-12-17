@@ -6,6 +6,7 @@ Optional dependencies: ``pyarrow``, ``fastavro``, ``dbfread`` (install ``pip ins
 
 from __future__ import annotations
 
+import posixpath
 import re
 import zipfile
 from collections.abc import Callable
@@ -98,11 +99,19 @@ def sample_epub_text(
                         "utf-8", errors="replace"
                     )
                     # spine itemrefs -> hrefs (lightweight; namespaces vary).
-                    # Match by exact basename only, so an href "1.xhtml" never
-                    # pulls an unrelated "ch11.xhtml" that merely ends with it.
-                    by_base: dict[str, str] = {}
+                    # Resolve each href relative to the OPF's own directory
+                    # first (EPUB hrefs are OPF-relative paths); fall back to
+                    # an unambiguous basename match only when exactly one
+                    # archive member shares that basename. This keeps href
+                    # "1.xhtml" from pulling an unrelated "ch11.xhtml" that
+                    # merely ends with it, and keeps two different
+                    # directories that share a basename (e.g. "A/ch1.xhtml"
+                    # vs "B/ch1.xhtml") from colliding into one member.
+                    names_set = set(names)
+                    opf_dir = posixpath.dirname(opf_names[0])
+                    by_base: dict[str, list[str]] = {}
                     for n in names:
-                        by_base.setdefault(n.split("/")[-1], n)
+                        by_base.setdefault(n.split("/")[-1], []).append(n)
                     for i, m in enumerate(
                         re.finditer(
                             r'href\s*=\s*["\']([^"\']+\.(?:xhtml|html|htm))["\']',
@@ -112,8 +121,15 @@ def sample_epub_text(
                     ):
                         if i >= 2000 or len(to_read) >= 200:
                             break
-                        href = m.group(1).split("/")[-1]
-                        n = by_base.get(href)
+                        href_raw = m.group(1)
+                        resolved = posixpath.normpath(posixpath.join(opf_dir, href_raw))
+                        n: str | None = None
+                        if resolved in names_set:
+                            n = resolved
+                        else:
+                            candidates = by_base.get(href_raw.split("/")[-1])
+                            if candidates is not None and len(candidates) == 1:
+                                n = candidates[0]
                         if n is not None:
                             to_read.append(n)
             for name in to_read[:200]:

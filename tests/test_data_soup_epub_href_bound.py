@@ -135,3 +135,45 @@ def test_epub_opf_href_matches_exact_basename_only(tmp_path: Path) -> None:
         z.writestr("META-INF/ch11.xhtml", "<p>MUST-NOT-BE-READ</p>")
 
     assert "MUST-NOT-BE-READ" not in sample_epub_text(src, max_chars=5000)
+
+
+def test_epub_opf_same_basename_different_dirs_both_read(tmp_path: Path) -> None:
+    """Two manifest hrefs with the same basename in different dirs must both resolve.
+
+    The OPF lives in META-INF/ so its hrefs are relative to META-INF/, and the
+    chapters live in META-INF/ too: html_names skips META-INF/, so only the
+    OPF href loop reads them. Before the fix both hrefs collapsed to the first
+    "ch1.xhtml" member and "CHAPTER-B-ONLY" was never read.
+    """
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(
+            "META-INF/content.opf",
+            '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf">'
+            "<manifest>"
+            '<item id="a" href="A/ch1.xhtml" media-type="application/xhtml+xml"/>'
+            '<item id="b" href="B/ch1.xhtml" media-type="application/xhtml+xml"/>'
+            "</manifest>"
+            "<spine>"
+            '<itemref idref="a"/>'
+            '<itemref idref="b"/>'
+            "</spine></package>",
+        )
+        z.writestr(
+            "META-INF/A/ch1.xhtml",
+            '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml">'
+            "<body><p>CHAPTER-A-ONLY</p></body></html>",
+        )
+        z.writestr(
+            "META-INF/B/ch1.xhtml",
+            '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml">'
+            "<body><p>CHAPTER-B-ONLY</p></body></html>",
+        )
+
+    epub_path = tmp_path / "same-base.epub"
+    epub_path.write_bytes(buf.getvalue())
+
+    text = sample_epub_text(epub_path, 5000)
+
+    assert "CHAPTER-A-ONLY" in text
+    assert "CHAPTER-B-ONLY" in text
