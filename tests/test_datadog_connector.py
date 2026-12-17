@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 
+from config.loader import OperatorCredentialHostError
 from connectors.datadog_connector import (
     _DEFAULT_API_KEY_ENV,
     _DEFAULT_APP_KEY_ENV,
@@ -213,11 +214,9 @@ def test_inline_credentials_refused_before_any_client(datadog_keys):
     assert "literal-secret-must-not-be-used" not in str(exc.value)
 
 
-def test_connect_requires_env_var_names_and_never_copies_values():
-    import os
-
-    os.environ.pop(_DEFAULT_API_KEY_ENV, None)
-    os.environ.pop(_DEFAULT_APP_KEY_ENV, None)
+def test_connect_requires_env_var_names_and_never_copies_values(monkeypatch):
+    monkeypatch.delenv(_DEFAULT_API_KEY_ENV, raising=False)
+    monkeypatch.delenv(_DEFAULT_APP_KEY_ENV, raising=False)
     with pytest.raises(ValueError, match=_DEFAULT_API_KEY_ENV):
         DatadogConnector(_cfg(), _scanner_mock(), MagicMock()).connect()
 
@@ -347,7 +346,9 @@ def test_strict_credential_gate_default_env_names_datadog(monkeypatch):
         path = f.name
 
     try:
-        with pytest.raises(ValueError, match="allowlisted|allowed_hosts|credential"):
+        with pytest.raises(
+            OperatorCredentialHostError, match="allowlisted|allowed_hosts|credential"
+        ):
             load_config(path)
     finally:
         os.unlink(path)
@@ -375,7 +376,9 @@ def test_strict_credential_gate_default_env_names_hubspot(monkeypatch):
         path = f.name
 
     try:
-        with pytest.raises(ValueError, match="allowlisted|allowed_hosts|credential"):
+        with pytest.raises(
+            OperatorCredentialHostError, match="allowlisted|allowed_hosts|credential"
+        ):
             load_config(path)
     finally:
         os.unlink(path)
@@ -519,3 +522,183 @@ def test_iter_messages_cap_exact_page_no_truncated(datadog_keys):
 
     assert len(collected) == 5
     assert cursor_left is False  # Not truncated, exactly at cap with no more items
+
+
+def test_run_missing_env_key_records_config_error(monkeypatch):
+    """Missing env var for credentials -> config_error, not unreachable."""
+    # Remove the env vars that the fixture set
+    monkeypatch.delenv(_DEFAULT_API_KEY_ENV, raising=False)
+    monkeypatch.delenv(_DEFAULT_APP_KEY_ENV, raising=False)
+
+    dbm = MagicMock()
+    connector = DatadogConnector(_cfg(), _scanner_mock(), dbm)
+    connector.run()
+
+    assert dbm.save_failure.called
+    call = dbm.save_failure.call_args_list[0]
+    assert call.args[0] == "datadog-logs"
+    assert call.args[1] == "config_error"
+    assert _DEFAULT_API_KEY_ENV in str(call.args[2])
+
+
+def test_run_empty_query_records_config_error(datadog_keys):
+    """Empty query in config -> config_error, not unreachable."""
+    dbm = MagicMock()
+    connector = DatadogConnector(_cfg(query="  "), _scanner_mock(), dbm)
+    connector.run()
+
+    assert dbm.save_failure.called
+    call = dbm.save_failure.call_args_list[0]
+    assert call.args[0] == "datadog-logs"
+    assert call.args[1] == "config_error"
+    assert "query" in str(call.args[2]).lower()
+
+
+def test_run_unresolvable_host_records_unreachable(datadog_keys):
+    """DNS resolution failure -> unreachable, not config_error."""
+    dbm = MagicMock()
+    connector = DatadogConnector(_cfg(), _scanner_mock(), dbm)
+
+    with patch(
+        "connectors.datadog_connector.resolve_and_validate_outbound_url",
+        return_value=(
+            "base_url rejected: DNS resolution failed for host 'nonexistent.invalid' "
+            "(...). Fail-closed — refusing outbound connect. (#1552)",
+            [],
+        ),
+    ):
+        connector.run()
+
+    assert dbm.save_failure.called
+    call = dbm.save_failure.call_args_list[0]
+    assert call.args[0] == "datadog-logs"
+    assert call.args[1] == "unreachable"
+
+
+def test_run_private_loopback_address_records_config_error(datadog_keys):
+    """Private/loopback resolved address -> config_error, not unreachable."""
+    dbm = MagicMock()
+    connector = DatadogConnector(_cfg(), _scanner_mock(), dbm)
+
+    with patch(
+        "connectors.datadog_connector.resolve_and_validate_outbound_url",
+        return_value=(
+            "base_url rejected: private address 127.0.0.1 is not allowed",
+            [ipaddress.ip_address("127.0.0.1")],
+        ),
+    ):
+        connector.run()
+
+    assert dbm.save_failure.called
+    call = dbm.save_failure.call_args_list[0]
+    assert call.args[0] == "datadog-logs"
+    assert call.args[1] == "config_error"
+    assert (
+        "private" in str(call.args[2]).lower()
+        or "loopback" in str(call.args[2]).lower()
+    )
+
+
+def test_run_http_403_failure_does_not_leak_keys(datadog_keys):
+    """HTTP 403 from events endpoint -> failure detail contains neither key value."""
+    import ipaddress
+
+    dbm = MagicMock()
+    connector = DatadogConnector(_cfg(), _scanner_mock(), dbm)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"error": "forbidden"}, request=request)
+
+    def client_factory(**kwargs):
+        return httpx.Client(
+            base_url=kwargs["base_url"],
+            headers=kwargs["headers"],
+            transport=httpx.MockTransport(handler),
+        )
+
+    with (
+        patch(
+            "connectors.datadog_connector.resolve_and_validate_outbound_url",
+            return_value=(None, [ipaddress.ip_address("104.16.0.1")]),
+        ),
+        patch(
+            "connectors.datadog_connector.build_pinned_httpx_client",
+            side_effect=client_factory,
+        ),
+    ):
+        connector.run()
+
+    assert dbm.save_failure.called
+    call = dbm.save_failure.call_args_list[0]
+    assert call.args[0] == "datadog-logs"
+    detail = str(call.args[2])
+    assert _SYNTHETIC_API_KEY not in detail
+    assert _SYNTHETIC_APP_KEY not in detail
+
+
+def test_connect_refuses_non_approved_host_for_default_credentials(monkeypatch):
+    """connect() refuses non-approved host for default credential env names with OperatorCredentialHostError."""
+    monkeypatch.setenv("DATA_BOAR_CREDENTIAL_STRICT", "1")
+    monkeypatch.setenv("DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS", "approved.example")
+    monkeypatch.setenv(_DEFAULT_API_KEY_ENV, "fake-key")
+    monkeypatch.setenv(_DEFAULT_APP_KEY_ENV, "fake-app-key")
+
+    dbm = MagicMock()
+    connector = DatadogConnector(_cfg(), _scanner_mock(), dbm)
+
+    with patch(
+        "connectors.datadog_connector.resolve_and_validate_outbound_url",
+        return_value=(None, [ipaddress.ip_address("1.2.3.4")]),
+    ):
+        with pytest.raises(
+            OperatorCredentialHostError,
+            match="outside DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS",
+        ):
+            connector.connect()
+
+
+def test_connect_accepts_eu_base_url_when_approved(monkeypatch):
+    """A .eu Datadog base_url that is approved loads and connects (mock transport, mock resolve)."""
+    monkeypatch.setenv("DATA_BOAR_CREDENTIAL_STRICT", "1")
+    monkeypatch.setenv("DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS", "api.datadoghq.eu")
+    monkeypatch.setenv(_DEFAULT_API_KEY_ENV, "fake-key")
+    monkeypatch.setenv(_DEFAULT_APP_KEY_ENV, "fake-app-key")
+
+    dbm = MagicMock()
+    scanner = MagicMock()
+    scanner.scan_column.return_value = {
+        "sensitivity_level": "LOW",
+        "pattern_detected": "",
+        "norm_tag": "",
+        "ml_confidence": 0,
+    }
+    connector = DatadogConnector(
+        _cfg(base_url="https://api.datadoghq.eu"), scanner, dbm
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json={"data": [], "meta": {"page": {}}}, request=request
+        )
+
+    def client_factory(**kwargs):
+        return httpx.Client(
+            base_url=kwargs["base_url"],
+            headers=kwargs["headers"],
+            transport=httpx.MockTransport(handler),
+        )
+
+    with (
+        patch(
+            "connectors.datadog_connector.resolve_and_validate_outbound_url",
+            return_value=(None, [ipaddress.ip_address("104.16.0.1")]),
+        ),
+        patch(
+            "connectors.datadog_connector.build_pinned_httpx_client",
+            side_effect=client_factory,
+        ),
+    ):
+        connector.connect()
+        # If we get here without exception, the .eu base_url was accepted
+        assert connector._base_url == "https://api.datadoghq.eu"
+        connector.close()

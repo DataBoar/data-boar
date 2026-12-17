@@ -12,6 +12,7 @@ pre-check before ``mammoth.extract_raw_text``; non-ZIP OLE still reaches mammoth
 
 from __future__ import annotations
 
+import os
 import struct
 import sys
 import types
@@ -513,6 +514,31 @@ def test_b17_docx_encrypted_member_with_password_still_fails(tmp_path):
     assert any("word/document.xml" in d for _, _, d in enc_fails), enc_fails
 
 
+def test_b17_pptx_zipcrypto_total_slide_size_exceeds_limit(tmp_path):
+    """Each slide fits max_inner_size, the sum does not (#2586 item 2)."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    members = [
+        {
+            "name": f"ppt/slides/slide{i}.xml",
+            "data": f"<a>{os.urandom(350_000).hex()}</a>".encode(),
+            "password": _PW_ZIP.encode(),
+        }
+        for i in (1, 2)
+    ]
+    _build_zip(data_dir / "deck.pptx", members)
+    yaml = (
+        f'  extensions: [".pptx"]\n  file_passwords:\n    ".pptx": "{_PW_ZIP}"\n'
+        "  max_inner_size: 1048576\n"
+    )
+    db, _peak = _run_with_peak(tmp_path, data_dir, yaml)
+    over = [
+        f for f in db.failures if f[1] == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
+    ]
+    assert len(over) == 1, db.failures
+    assert "total slide size exceeded" in over[0][2]
+
+
 # --- Mammoth .doc: ZIP (misnamed OOXML) must use shared pre-check --------------
 
 
@@ -606,3 +632,181 @@ def test_mammoth_doc_non_zip_still_reaches_mammoth(tmp_path, monkeypatch):
     assert called["n"] == 1
     assert _CPF in text
     assert barriers == []
+
+
+@pytest.mark.parametrize("value", [".inf", "-.inf", ".nan"])
+def test_loader_non_finite_max_depth_falls_back_to_default(tmp_path, value):
+    """A non-finite max_depth must not crash config loading (#2586 item 5)."""
+    from config.loader import load_config
+
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(
+        f"targets:\n  - name: fs\n    type: filesystem\n    path: {tmp_path}\n"
+        f"file_scan:\n  max_depth: {value}\n",
+        encoding="utf-8",
+    )
+    assert load_config(cfg)["file_scan"]["max_depth"] is None
+
+
+@pytest.mark.parametrize("ext", [".xls", ".xlsb", ".xlsx", ".xlsm"])
+def test_spreadsheet_over_size_ceiling_is_refused_before_pandas(
+    tmp_path, monkeypatch, ext
+):
+    """A file above max_inner_size never reaches read_excel (#2586 item 7)."""
+    import pandas as pd
+
+    calls = []
+    monkeypatch.setattr(pd, "read_excel", lambda *a, **k: calls.append(a))
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / f"big{ext}").write_bytes(os.urandom(1_200_000))
+    yaml = f'  extensions: ["{ext}"]\n  max_inner_size: 1048576\n'
+    db, _peak = _run_with_peak(tmp_path, data_dir, yaml)
+    over = [
+        f for f in db.failures if f[1] == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
+    ]
+    assert calls == [], "read_excel ran on an oversized file"
+    assert len(over) == 1, db.failures
+
+
+@pytest.mark.parametrize("ext", [".xlsx", ".xlsm"])
+def test_spreadsheet_cap_ignores_a_zip_appended_to_a_non_zip(
+    tmp_path, monkeypatch, ext
+):
+    """pandas sniffs the leading bytes, so the cap must too (#2586)."""
+    import pandas as pd
+
+    calls = []
+    monkeypatch.setattr(pd, "read_excel", lambda *a, **k: calls.append(a))
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    tail = BytesIO()
+    with zipfile.ZipFile(tail, "w") as z:
+        z.writestr("a.txt", "x")
+    ole = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + os.urandom(1_200_000)
+    (data_dir / f"poly{ext}").write_bytes(ole + tail.getvalue())
+    yaml = f'  extensions: ["{ext}"]\n  max_inner_size: 1048576\n'
+    db, _peak = _run_with_peak(tmp_path, data_dir, yaml)
+    assert calls == [], "read_excel ran on an oversized file"
+    assert [f[1] for f in db.failures] == [SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED]
+
+
+# --- #2592 item 5: real ZIP .xlsx over on-disk max_inner_size, members within ---
+# --- the ZIP budgets still reaches pandas.read_excel ---------------------------
+
+
+def test_xlsx_oversized_on_disk_within_member_budgets_reaches_pandas(
+    tmp_path, monkeypatch
+):
+    """A real ZIP .xlsx whose ON-DISK size exceeds max_inner_size but whose
+    members are each within the ZIP per-member budget still reaches
+    pandas.read_excel — the on-disk cap applies only to non-ZIP payloads
+    (#2592 item 5)."""
+    import zipfile as _zipfile
+
+    import pandas as pd
+    from openpyxl import Workbook
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+
+    # Build a workbook whose compressed on-disk size exceeds 1048576 while every
+    # member's UNCOMPRESSED size stays under that same per-member limit.
+    wb = Workbook()
+    wb.remove(wb.worksheets[0])
+    for s in range(16):
+        ws = wb.create_sheet(f"sheet{s}")
+        for i in range(1000):
+            for j in range(12):
+                ws.cell(row=i + 1, column=j + 1, value=f"v{s}_{i}_{j}_{i * j}")
+    src = data_dir / "big.xlsx"
+    wb.save(str(src))
+
+    size = src.stat().st_size
+    assert size > 1_048_576, f"test needs on-disk > max_inner_size, got {size}"
+    with _zipfile.ZipFile(src) as z:
+        for info in z.infolist():
+            if not info.is_dir():
+                assert info.file_size <= 1_048_576, f"{info.filename}: {info.file_size}"
+
+    calls: list = []
+    real_read_excel = pd.read_excel
+
+    def _spy(*args, **kwargs):
+        calls.append(args[0])
+        return real_read_excel(*args, **kwargs)
+
+    monkeypatch.setattr(pd, "read_excel", _spy)
+
+    yaml = '  extensions: [".xlsx"]\n  max_inner_size: 1048576\n'
+    db, peak = _run_with_peak(tmp_path, data_dir, yaml)
+    assert peak < _PEAK_LIMIT
+    assert any(str(c) == str(src) for c in calls), (
+        f"pandas.read_excel was not reached for {src}; failures={db.failures}"
+    )
+    assert not any(
+        r == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED for _, r, _ in db.failures
+    ), db.failures
+
+
+# --- #2592 item 2: ZipCrypto .pptx pre-read bound -------------------------------
+
+
+def test_b17_pptx_zipcrypto_preread_bound_refuses_before_inflating(
+    tmp_path, monkeypatch
+):
+    """The pre-read bound refuses a deck whose declared slide sizes already
+    exceed max_inner_size, without inflating the offending slide (#2592 item 2).
+    S10: spy read_zip_member_bounded and assert slide2.xml is never read.
+    If the pre-read check is removed, this test must FAIL."""
+    import connectors.filesystem_connector as fc_module
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    # Two incompressible slides (~700 KB declared each): 700 007 + 700 007 >
+    # 1 048 576, while each slide alone stays under the per-member limit.
+    # Random hex keeps the expansion ratio under the default ceiling so the
+    # ZIP pre-check passes and the ZipCrypto reader's pre-read bound fires.
+    members = [
+        {
+            "name": "ppt/slides/slide1.xml",
+            "data": f"<a>{os.urandom(350_000).hex()}</a>".encode(),
+            "password": _PW_ZIP.encode(),
+        },
+        {
+            "name": "ppt/slides/slide2.xml",
+            "data": f"<b>{os.urandom(350_000).hex()}</b>".encode(),
+            "password": _PW_ZIP.encode(),
+        },
+    ]
+    _build_zip(data_dir / "deck.pptx", members)
+    yaml = (
+        f'  extensions: [".pptx"]\n  file_passwords:\n    ".pptx": "{_PW_ZIP}"\n'
+        "  max_inner_size: 1048576\n"
+    )
+
+    # S10: Spy on read_zip_member_bounded where the connector looks it up
+    calls: list[tuple] = []
+    real_read = fc_module.read_zip_member_bounded
+
+    def _spy(z, info, limit, pwd=None, max_dict_size=None):
+        calls.append((info.filename, limit))
+        return real_read(z, info, limit, pwd, max_dict_size=max_dict_size)
+
+    monkeypatch.setattr(fc_module, "read_zip_member_bounded", _spy)
+
+    db, _peak = _run_with_peak(tmp_path, data_dir, yaml)
+    over = [
+        f for f in db.failures if f[1] == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
+    ]
+    assert len(over) == 1, db.failures
+    assert "total slide size exceeded" in over[0][2]
+    projected = 700_007 * 2
+    assert f"{projected} > 1048576" in over[0][2], over[0][2]
+
+    # S10: Assert slide2.xml was never passed to read_zip_member_bounded
+    read_names = [c[0] for c in calls]
+    assert "ppt/slides/slide1.xml" in read_names, "slide1 should have been read"
+    assert "ppt/slides/slide2.xml" not in read_names, (
+        "slide2.xml must NOT be read by the pre-read bound"
+    )

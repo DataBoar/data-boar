@@ -196,6 +196,16 @@ def _read_password_protected_office(
     return None
 
 
+def _starts_like_zip(path: Path) -> bool:
+    """True when the file begins with a ZIP local header, as pandas sniffs it.
+
+    ``zipfile.is_zipfile`` searches the end of the file, so it also accepts a
+    legacy binary with a ZIP appended.
+    """
+    with path.open("rb") as handle:
+        return handle.read(4) == b"PK\x03\x04"
+
+
 def _is_odf_encrypted(path: Path) -> bool:
     """
     Check if an ODF file is encrypted by examining its manifest.
@@ -298,7 +308,7 @@ def _odf14_start_key(password: str) -> bytes:
 
     LibreOffice / ODF 1.4 require this intermediate start key; Argon2id is the
     expensive KDF. This is the single product call site for that mandated step
-    (CodeQL alert 490 triaged as false positive). Callers must not reimplement
+    (CodeQL alerts 490 and 492 triaged as false positive). Callers must not reimplement
     ``hashlib.sha256(password)`` elsewhere.
     """
     return hashlib.sha256(password.encode("utf-8")).digest()
@@ -577,10 +587,8 @@ def _read_password_protected_odf14(
     ):
         return ""
 
-    try:
-        inner_zip = zipfile.ZipFile(io.BytesIO(plain_package))
-    except zipfile.BadZipFile:
-        return fail("decrypt_error", "decrypted content is not a valid ODF package")
+    # The pre-check above already refused a buffer that is not a ZIP.
+    inner_zip = zipfile.ZipFile(io.BytesIO(plain_package))
 
     # Check inner zip total declared size before reading
     try:
@@ -1565,7 +1573,21 @@ def _read_text_sample(
                         f"{path}: unreadable ODF content ({type(exc).__name__})",
                     )
                 return finalize("")
-        if ext in (".xlsx", ".xls", ".xlsm"):
+        if ext in (".xls", ".xlsb") or (
+            ext in (".xlsx", ".xlsm") and not _starts_like_zip(path)
+        ):
+            # pandas picks the reader by content and loads the whole workbook, so
+            # anything the ZIP pre-check cannot bound is capped on disk (#2586).
+            size_limit = max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE
+            size = path.stat().st_size
+            if size > size_limit:
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                        f"{path.name}: file size exceeded ({size} > {size_limit})",
+                    )
+                return finalize("")
+        if ext in (".xlsx", ".xls", ".xlsm", ".xlsb"):
             # Check OOXML archive limits before document reader opens it (#2288)
             if not _check_ooxml_archive_limits(
                 path,
@@ -1577,6 +1599,7 @@ def _read_text_sample(
                 is_document=True,
             ):
                 return finalize("")
+        if ext in (".xlsx", ".xls", ".xlsm"):
             # Try password-protected Office file first
             result = _read_password_protected_office(
                 path,
@@ -1657,11 +1680,23 @@ def _read_text_sample(
                     )
                     slide_limit = max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE
                     parts = []
+                    slides_total = 0
                     for info in z.infolist():
                         name = info.filename
                         if name.startswith("ppt/slides/slide") and name.endswith(
                             ".xml"
                         ):
+                            # Pre-read bound: refuse before inflating a slide whose
+                            # declared size already pushes the running total past
+                            # the limit (the lying-size case is still caught by the
+                            # after-read check below; same limit, not a new one).
+                            if slides_total + info.file_size > slide_limit:
+                                if on_read_barrier is not None:
+                                    on_read_barrier(
+                                        SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                        f"{path.name}: total slide size exceeded ({slides_total + info.file_size} > {slide_limit})",
+                                    )
+                                return finalize("")
                             try:
                                 raw = read_zip_member_bounded(
                                     z,
@@ -1690,6 +1725,14 @@ def _read_text_sample(
                                         e.reason, f"{path.name}|{name}: {e.detail}"
                                     )
                                 continue
+                            slides_total += len(raw)
+                            if slides_total > slide_limit:
+                                if on_read_barrier is not None:
+                                    on_read_barrier(
+                                        SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                        f"{path.name}: total slide size exceeded ({slides_total} > {slide_limit})",
+                                    )
+                                return finalize("")
                             data = raw.decode("utf-8", errors="replace")
                             import re
 

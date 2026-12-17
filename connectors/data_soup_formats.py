@@ -6,6 +6,7 @@ Optional dependencies: ``pyarrow``, ``fastavro``, ``dbfread`` (install ``pip ins
 
 from __future__ import annotations
 
+import posixpath
 import re
 import zipfile
 from collections.abc import Callable
@@ -22,6 +23,10 @@ from core.archives import (
 
 # Per-member cap for EPUB chapters; same default as other ZIP-based documents.
 DEFAULT_MAX_EPUB_MEMBER_SIZE = 200 * 1024 * 1024
+
+
+# The OPF is a small manifest; the href regex must not scan 200 MiB of it (#2586).
+_MAX_OPF_SCAN_BYTES = 2 * 1024 * 1024
 
 
 def sample_epub_text(
@@ -84,18 +89,49 @@ def sample_epub_text(
             if not to_read and opf_names:
                 opf_raw = read_member(z, opf_names[0])
                 if opf_raw is not None:
-                    opf_xml = opf_raw.decode("utf-8", errors="replace")
-                    # spine itemrefs -> hrefs (lightweight; namespaces vary)
-                    for m in re.finditer(
-                        r'href\s*=\s*["\']([^"\']+\.(?:xhtml|html|htm))["\']',
-                        opf_xml,
-                        re.I,
+                    if len(opf_raw) > _MAX_OPF_SCAN_BYTES:
+                        record(
+                            SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                            f"{opf_names[0]}: OPF larger than "
+                            f"{_MAX_OPF_SCAN_BYTES} bytes, only the start is read",
+                        )
+                    opf_xml = opf_raw[:_MAX_OPF_SCAN_BYTES].decode(
+                        "utf-8", errors="replace"
+                    )
+                    # spine itemrefs -> hrefs (lightweight; namespaces vary).
+                    # Resolve each href relative to the OPF's own directory
+                    # first (EPUB hrefs are OPF-relative paths); fall back to
+                    # an unambiguous basename match only when exactly one
+                    # archive member shares that basename. This keeps href
+                    # "1.xhtml" from pulling an unrelated "ch11.xhtml" that
+                    # merely ends with it, and keeps two different
+                    # directories that share a basename (e.g. "A/ch1.xhtml"
+                    # vs "B/ch1.xhtml") from colliding into one member.
+                    names_set = set(names)
+                    opf_dir = posixpath.dirname(opf_names[0])
+                    by_base: dict[str, list[str]] = {}
+                    for n in names:
+                        by_base.setdefault(n.split("/")[-1], []).append(n)
+                    for i, m in enumerate(
+                        re.finditer(
+                            r'href\s*=\s*["\']([^"\']+\.(?:xhtml|html|htm))["\']',
+                            opf_xml,
+                            re.I,
+                        )
                     ):
-                        href = m.group(1).split("/")[-1]
-                        for n in names:
-                            if n.endswith(href) or n.endswith("/" + href):
-                                to_read.append(n)
-                                break
+                        if i >= 2000 or len(to_read) >= 200:
+                            break
+                        href_raw = m.group(1)
+                        resolved = posixpath.normpath(posixpath.join(opf_dir, href_raw))
+                        n: str | None = None
+                        if resolved in names_set:
+                            n = resolved
+                        else:
+                            candidates = by_base.get(href_raw.split("/")[-1])
+                            if candidates is not None and len(candidates) == 1:
+                                n = candidates[0]
+                        if n is not None:
+                            to_read.append(n)
             for name in to_read[:200]:
                 if total >= max_chars:
                     break
