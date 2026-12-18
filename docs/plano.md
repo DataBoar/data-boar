@@ -176,8 +176,8 @@ Itens abertos depois desta tabela (acrescentados em 12/dez/2026):
 | T19.16 | ODF 1.4 cifrado (AES-GCM + Argon2id) | #2513 | não | backend |
 | T19.17 | Testes do `SET LOCAL statement_timeout` | #2517 | não | backend |
 | 5.20 | `test_D2306_0a` determinístico com requisição de fora | #2479 | não | qa |
-| T20.1 | NIST AI RMF 1.0 por subcategoria no primer | #2497 | não | gestão |
-| T21.1 | Auditoria de utilidade dos testes e gates (parada até ordem) | #2500 | não | qa |
+| T20.1 | NIST AI RMF 1.0 por subcategoria no primer | #2497 | não | gestão (project-manager) |
+| T21.1 | Auditoria de utilidade dos testes e gates (parada até ordem) | #2500 | não | adiada (gestão) |
 
 Ordem: T19.5 → desenhos (S1, V1, V2) → testes do QA → T19.1 → T19.2 → T19.3 → T19.4; depois T19.6, T19.7, T19.8; T19.9 com a mesma PR épica. Perguntas ao cliente: P18 e P19 (seção 8).
 
