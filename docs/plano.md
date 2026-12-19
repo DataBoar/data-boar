@@ -319,3 +319,4 @@ Exigências do operador para o upload (13/dez): efêmero, destruição de tudo, 
 | 5.29 | Endurecimento que sobrou da revisão do #2592 | #2593 | Não iniciada | backend |
 | 5.30 | `_read_text_sample` engole falha de formato com `except Exception` genérico (ADR-0049) | #2610 | Não iniciada | backend |
 | 5.31 | Ampliar `redact_secrets_for_log` para header, JSON e Bearer em qualquer conector | #2611 | Não iniciada | backend |
+| 5.32 | Ligar `on_read_barrier` de `_read_text_sample` nos seis conectores remotos (Exchange Online, SMB, SharePoint, SharePoint Online, WebDAV, Object Storage) | #2618 | Não iniciada, depende da 5.30 | backend |
