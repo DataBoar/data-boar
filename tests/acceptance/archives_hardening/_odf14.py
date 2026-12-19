@@ -18,7 +18,6 @@ runtime (one-shot subprocess, no shared session), so a hand-written ``content.xm
 from __future__ import annotations
 
 import base64
-import hashlib
 import random
 import zipfile
 import zlib
@@ -101,10 +100,10 @@ def build_odf14_encrypted_odt(
     rng = random.Random(_RNG_SEED)
     salt = rng.randbytes(16)
     iv = rng.randbytes(12)
-    start_key = hashlib.sha256(password.encode("utf-8")).digest()
+    password_bytes = password.encode("utf-8")
     key = Argon2id(
         salt=salt, length=32, iterations=3, lanes=4, memory_cost=65536
-    ).derive(start_key)
+    ).derive(password_bytes)
     ciphertext = AESGCM(key).encrypt(iv, packed, None)
 
     manifest = (
