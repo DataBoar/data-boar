@@ -67,7 +67,15 @@ _COAUTHOR_LINE = re.compile(r"(?im)^\s*co-authored-by:\s*\S.*$")
 
 # preservado como evidencia do bug de co-author-injection do Cursor (Commit Attribution
 # toggle OFF mas injeta — forum #161253, SEV-1); history NUNCA reescrita
-_EVIDENCE_EXEMPT = {"b9ef0e14a54b249954e2431c3acc31af1feb0bfc"}
+#
+# 655ffd60: commit criado pelo botao "Create fix" do GitHub Code Scanning/Copilot
+# Autofix (web UI), fora dos hooks locais — trailer injetado pela plataforma, nao
+# pelo autor. Mesma classe do caso acima; history NUNCA reescrita. Decisao do
+# operador (FabioLeitao), 2026-12-19.
+_EVIDENCE_EXEMPT = {
+    "b9ef0e14a54b249954e2431c3acc31af1feb0bfc",
+    "655ffd60336aac1bc2aea46d601292b7545e9e19",
+}
 
 
 def _commit_range() -> str:
