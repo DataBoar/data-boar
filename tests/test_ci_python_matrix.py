@@ -28,7 +28,21 @@ def interpreter_matches(
     ``expected`` is ``"3.N"`` or ``"3.Nt"`` (the ``t`` suffix is the
     free-threaded/no-GIL build and requires ``gil_disabled=True``).
     """
-    raise NotImplementedError
+    match = _VERSION_RE.match(expected)
+    if match is None:
+        return False, f"unparseable DATA_BOAR_CI_PYTHON='{expected}'"
+
+    expected_minor = int(match.group(1))
+    expected_gil_disabled = match.group(2) == "t"
+    running = f"{version[0]}.{version[1]}" + (" (no GIL)" if gil_disabled else " (GIL)")
+
+    if (version[0], version[1]) != (3, expected_minor):
+        return False, f"expected {expected}, running {running}"
+
+    if expected_gil_disabled != gil_disabled:
+        return False, f"expected {expected}, running {running}"
+
+    return True, f"expected {expected}, running {running}"
 
 
 @pytest.mark.parametrize(
