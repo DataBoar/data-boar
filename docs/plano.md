@@ -313,10 +313,11 @@ Exigências do operador para o upload (13/dez): efêmero, destruição de tudo, 
 | 5.23 | CI: o job de testes no Windows (Python 3.12) bate no limite de 40 min | #2584 | Não iniciada | backend |
 | 5.24 | USAGE EN e pt-BR: pré-checagem de Office/ODF decifrados e `.doc` em ZIP | #2585 | Feita no branch da épica | dev externo (opencode) |
 | 5.25 | Endurecimento de arquivos compactados da rodada 7 | #2586 | Parcial no branch da épica (itens 1, 2, 5, 6, 7) | backend |
-| 5.26 | CI: a matriz Linux roda 3.13 nos jobs 3.12 e 3.14 | #2587 | Não iniciada | backend |
-| 5.27 | Follow-ups da revisão do #2589: Datadog e pacote de extras | #2590 | Parcial: `:latest` e `hostPath` ficam no exemplo | backend |
+| 5.26 | CI: a matriz Linux roda 3.13 nos jobs 3.12 e 3.14 | #2587 | Em andamento (backend-dev-senior, branch backend/5.26-ci-matrix-python; PR dedicada de gate, vai precisar de selo) | backend |
+| 5.27 | Follow-ups da revisão do #2589: Datadog e pacote de extras | #2590 | Em andamento (backend-dev-senior, branch backend/5.27-k8s-example-teste) | backend |
 | 5.28 | Planilha ilegível não grava falha de varredura | #2591 | Não iniciada | backend |
 | 5.29 | Endurecimento que sobrou da revisão do #2592 | #2593 | Não iniciada | backend |
 | 5.30 | `_read_text_sample` engole falha de formato com `except Exception` genérico (ADR-0049) | #2610 | Não iniciada | backend |
 | 5.31 | Ampliar `redact_secrets_for_log` para header, JSON e Bearer em qualquer conector | #2611 | Não iniciada | backend |
 | 5.32 | Ligar `on_read_barrier` de `_read_text_sample` nos seis conectores remotos (Exchange Online, SMB, SharePoint, SharePoint Online, WebDAV, Object Storage) | #2618 | Não iniciada, depende da 5.30 | backend |
+| 5.33 | Reforço dos testes de aceitação 5.25/5.28/5.29 (S1-S5 da revisão do PR #2619) | #2623 | Não iniciada | qa |
