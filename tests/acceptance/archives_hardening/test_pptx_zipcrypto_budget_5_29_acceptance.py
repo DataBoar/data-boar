@@ -44,7 +44,11 @@ def _build_deck(path):
     rng = random.Random(20250529)
     members = []
     for i in (1, 2, 3):
-        filler = rng.randbytes(340_000).hex().encode()  # ~680 KiB per slide
+        # O enchimento fica dentro de uma tag: como texto solto, ele enche o limite
+        # de caracteres do leitor antes de o CPF do slide 3 ser alcançado.
+        filler = (
+            b'<p:x v="' + rng.randbytes(340_000).hex().encode() + b'"/>'
+        )  # ~680 KiB
         data = filler if i != 3 else f"<a:t>{_CPF}</a:t>".encode() + filler
         members.append(
             {

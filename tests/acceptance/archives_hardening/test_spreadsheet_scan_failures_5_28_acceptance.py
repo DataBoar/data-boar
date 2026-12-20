@@ -22,6 +22,7 @@ depends on whether an engine gets installed later), so none is built here.
 from __future__ import annotations
 
 import random
+import re
 import zipfile
 
 import pytest
@@ -101,13 +102,17 @@ def scanned_folder(tmp_path_factory):
     return scan_failures(db), filesystem_findings(db)
 
 
+def _names_file(row: dict, name: str) -> bool:
+    """True if the row names exactly ``name`` (``corrompido.xls`` must not match ``corrompido.xlsb``)."""
+    text = (row.get("target_name", "") or "") + " " + (row.get("details") or "")
+    return re.search(re.escape(name) + r"(?![A-Za-z0-9])", text) is not None
+
+
 @PENDING_5_28
 def test_A5_28_1_corrupted_xls_records_archive_read_error(scanned_folder):
     fails, _finds = scanned_folder
     assert any(
-        f.get("reason") == "archive_read_error"
-        and "corrompido.xls"
-        in (f.get("target_name", "") or "") + (f.get("details") or "")
+        f.get("reason") == "archive_read_error" and _names_file(f, "corrompido.xls")
         for f in fails
     ), fails
 
@@ -116,9 +121,7 @@ def test_A5_28_1_corrupted_xls_records_archive_read_error(scanned_folder):
 def test_A5_28_2_corrupted_xlsb_records_archive_read_error(scanned_folder):
     fails, _finds = scanned_folder
     assert any(
-        f.get("reason") == "archive_read_error"
-        and "corrompido.xlsb"
-        in (f.get("target_name", "") or "") + (f.get("details") or "")
+        f.get("reason") == "archive_read_error" and _names_file(f, "corrompido.xlsb")
         for f in fails
     ), fails
 
