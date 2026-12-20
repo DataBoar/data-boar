@@ -60,6 +60,26 @@ def _build_deck(path):
     build_zip(path, members)
 
 
+def test_zipcrypto_plain_deck_decrypts_cpf_positive_control(tmp_path):
+    """Positive control (5.33/S1): the ZipCrypto deck WITHOUT ``max_inner_size``
+    and WITHOUT ``max_total_uncompressed`` (password configured only) still
+    decrypts and yields the ``LGPD_CPF`` finding for ``deck.pptx``.
+
+    Unmarked on purpose, so it RUNS (not xfail/skip): it is the canary that tells
+    the suite when the ZipCrypto read itself breaks.
+    """
+    data = tmp_path / "data"
+    data.mkdir()
+    _build_deck(data / "deck.pptx")
+    extra = f'  file_passwords:\n    default: "{_PASSWORD}"\n'
+    db = run_scan(tmp_path, data, extra_yaml=extra)
+    finds = filesystem_findings(db)
+    assert any(
+        f.get("file_name") == "deck.pptx" and f.get("pattern_detected") == "LGPD_CPF"
+        for f in finds
+    ), f"positive control: ZipCrypto deck stopped decrypting; got {finds}"
+
+
 @PENDING_5_29
 def test_A5_29_1_part_limit_alone_does_not_cap_the_total(tmp_path):
     data = tmp_path / "data"
