@@ -5,11 +5,13 @@ falhas do SQLite da sessão (ver a nota em ``_cli.py`` sobre por que não é o
 relatório Excel neste checkout).
 
 - A5.25-1: ODF 1.4 cifrado + um membro externo extra corrompido -> o relatório
-  mantém o achado do TEXTO do documento e ``scan_failures`` ganha uma linha
-  ``archive_read_error`` citando o membro. Pendente até C1
-  (`_read_odf_zip_members` ganhar ``on_member_read_error``): hoje o membro
-  corrompido derruba o pacote inteiro (``decrypt_error``) e o achado de
-  conteúdo (``LGPD_CPF``) vira um ``ML_DETECTED`` genérico, sem o CPF.
+  mantém o achado do TEXTO do documento, ``scan_failures`` tem a linha
+  ``archive_read_error`` citando o membro (que já existe hoje) e NADA de
+  ``decrypt_error`` para ``secret.odt``. O que ainda está pendente até C1
+  (``_read_odf_zip_members`` ganhar ``on_member_read_error`` e a leitura não
+  abortar): hoje o membro corrompido derruba o pacote inteiro (uma
+  ``decrypt_error`` para ``secret.odt``) e o achado de conteúdo (``LGPD_CPF``)
+  vira um ``ML_DETECTED`` genérico, sem o CPF.
 - A5.25-2: ``.xlsx`` com 1500 membros -> já funciona hoje (PR #2592, item 10
   do comentário da issue): escrito sem marca, como característica/regressão.
 - A5.25-3: ``max_inner_size: 1048576`` com um ODF 1.4 cifrado de >= 2 MiB.
@@ -74,7 +76,40 @@ def test_A5_25_1_corrupted_sibling_member_does_not_lose_the_content_finding(tmp_
         problems.append(
             f"no archive_read_error citing the corrupted member; failures={fails}"
         )
+    if any(
+        f.get("reason") == "decrypt_error" and "secret.odt" in (f.get("details") or "")
+        for f in fails
+    ):
+        problems.append(
+            f"a decrypt_error for secret.odt must not exist; failures={fails}"
+        )
     assert not problems, problems
+
+
+def test_odf14_plain_fixture_decrypts_cpf_positive_control(tmp_path):
+    """Positive control (5.33/S1): the ODF 1.4 fixture WITHOUT
+    ``extra_invalid_deflate_member`` and WITHOUT any budget limits still decrypts
+    and yields the ``LGPD_CPF`` finding for ``secret.odt``.
+
+    Unmarked on purpose, so it RUNS (not xfail/skip): it is the canary that tells
+    the suite when ODF 1.4 decryption itself breaks (a bad commit that broke it
+    once gave the 8 encrypted-archive tests the identical result, so they could
+    not tell that their fixture no longer decrypted).
+    """
+    data = tmp_path / "data"
+    data.mkdir()
+    build_odf14_encrypted_odt(
+        data / "secret.odt",
+        marker=_CPF,
+        password=_PASSWORD,
+    )
+    extra = f'  file_passwords:\n    default: "{_PASSWORD}"\n'
+    db = run_scan(tmp_path, data, extra_yaml=extra)
+    finds = filesystem_findings(db)
+    assert any(
+        f.get("file_name") == "secret.odt" and f.get("pattern_detected") == "LGPD_CPF"
+        for f in finds
+    ), f"positive control: ODF 1.4 fixture stopped decrypting; got {finds}"
 
 
 def _build_xlsx_with_n_members(path, extra_members: int) -> None:
@@ -143,10 +178,7 @@ def test_A5_25_2_xlsx_1500_members_budget_and_raised_ceiling(tmp_path):
         problems.append(
             f"default config: the planted CPF leaked despite the budget; {finds1}"
         )
-    if any(f.get("reason") == "archive_budget_exceeded" for f in fails2):
-        problems.append(
-            f"max_members=2000: unexpected archive_budget_exceeded; {fails2}"
-        )
+    assert not fails2, f"max_members=2000: no scan_failures rows expected; got {fails2}"
     if not any(f.get("pattern_detected") == "LGPD_CPF" for f in finds2):
         problems.append(f"max_members=2000: expected the CPF finding; got {finds2}")
     assert not problems, problems
@@ -181,6 +213,10 @@ def test_A5_25_3_odf14_2mib_with_max_inner_size(tmp_path):
     if not fails:
         problems.append(
             f"expected a scan_failures row for secret.odt; got none ({finds})"
+        )
+    if not any("secret.odt" in (f.get("details") or "") for f in fails):
+        problems.append(
+            f"no failure detail cites secret.odt explicitly; failures={fails}"
         )
     if any(f.get("pattern_detected") == "LGPD_CPF" for f in finds):
         problems.append(f"the planted CPF leaked despite max_inner_size; {finds}")
