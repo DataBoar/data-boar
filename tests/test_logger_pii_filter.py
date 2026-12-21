@@ -54,7 +54,6 @@ EXPECTED_STR_E_COUNTS: Counter[tuple[str, str, str]] = Counter(
         ("connectors/webdav_connector.py", "run", "persist"): 2,
         ("core/archives.py", "normalize_compressed_extensions", "inert"): 1,
         ("core/archives.py", "_norm_content_extensions", "inert"): 1,
-        ("core/archives.py", "classify_zip_member_read_failure", "inert"): 1,
         ("core/archives.py", "classify_7z_member_read_failure", "inert"): 1,
         ("core/detector.py", "_predict_ml_confidence", "logger"): 1,
         ("core/engine.py", "_compute_config_scope_hash", "inert"): 1,
@@ -173,7 +172,9 @@ def test_str_e_survey_matches_snapshot() -> None:
     kind_totals = Counter(s.kind for s in sites)
     assert kind_totals["logger"] == 1
     assert kind_totals["persist"] == 21  # +1 SMB walk onerror (#1447)
-    assert kind_totals["inert"] == 14
+    assert (
+        kind_totals["inert"] == 13
+    )  # -1 classify_zip_member_read_failure now decides by exception type (#2586)
 
 
 def test_logger_str_e_sites_are_allowlisted() -> None:

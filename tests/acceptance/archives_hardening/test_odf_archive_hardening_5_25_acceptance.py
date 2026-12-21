@@ -42,12 +42,7 @@ pytestmark = pytest.mark.usefixtures("hermetic_license_env")
 _CPF = "CPF 529.982.247-25"
 _PASSWORD = "odf-test-pass-5253"
 
-PENDING_5_25 = pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="pendente: tarefa 5.25 (#2586)"
-)
 
-
-@PENDING_5_25
 def test_A5_25_1_corrupted_sibling_member_does_not_lose_the_content_finding(tmp_path):
     data = tmp_path / "data"
     data.mkdir()

@@ -35,10 +35,6 @@ pytestmark = pytest.mark.usefixtures("hermetic_license_env")
 _PASSWORD = "pw-5293"
 _CPF = "CPF 529.982.247-25"
 
-PENDING_5_29 = pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="pendente: tarefa 5.29 (#2593)"
-)
-
 
 def _build_deck(path):
     rng = random.Random(20250529)
@@ -80,7 +76,6 @@ def test_zipcrypto_plain_deck_decrypts_cpf_positive_control(tmp_path):
     ), f"positive control: ZipCrypto deck stopped decrypting; got {finds}"
 
 
-@PENDING_5_29
 def test_A5_29_1_part_limit_alone_does_not_cap_the_total(tmp_path):
     data = tmp_path / "data"
     data.mkdir()

@@ -66,7 +66,7 @@ def _simulated_api(message: str):
 
     return (
         patch(
-            "connectors.datadog_connector.resolve_and_validate_outbound_url",
+            "connectors.datadog_connector.classify_outbound_url",
             return_value=(None, [ipaddress.ip_address("104.16.0.1")]),
         ),
         patch(
