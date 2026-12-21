@@ -150,7 +150,7 @@ def _read_password_protected_office(
             buffer=decrypted,
             display_name=path.name,
         ):
-            return ""
+            return None
     elif ext == ".xls":
         if not _check_decrypted_buffer_limits(
             decrypted,
@@ -1733,7 +1733,11 @@ def _read_text_sample(
                         if password
                         else None
                     )
-                    slide_limit = max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE
+                    # C4 (T5.29): per-part and total budgets are separate.
+                    # part_limit = max_inner_size or 200 MiB default.
+                    # total_limit = max_total_uncompressed or 200 MiB default.
+                    part_limit = max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE
+                    total_limit = max_total_uncompressed or DEFAULT_MAX_DOC_INNER_SIZE
                     parts = []
                     slides_total = 0
                     for info in z.infolist():
@@ -1742,23 +1746,23 @@ def _read_text_sample(
                             ".xml"
                         ):
                             # Pre-read bound: refuse before inflating a slide whose
-                            # declared size already pushes the running total past
-                            # the limit (the lying-size case is still caught by the
-                            # after-read check below; same limit, not a new one).
-                            if slides_total + info.file_size > slide_limit:
+                            # cumulative declared size pushes the running total past
+                            # the budget.
+                            if slides_total + info.file_size > total_limit:
                                 if on_read_barrier is not None:
                                     on_read_barrier(
                                         SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                                        f"{path.name}: total slide size exceeded ({slides_total + info.file_size} > {slide_limit})",
+                                        f"{path.name}: total slide size exceeded "
+                                        f"({slides_total + info.file_size} > {total_limit})",
                                     )
                                 return finalize("")
                             try:
                                 raw = read_zip_member_bounded(
                                     z,
                                     info,
-                                    slide_limit,
+                                    min(part_limit, total_limit - slides_total),
                                     pwd_bytes,
-                                    max_dict_size=zip_lzma_dict_ceiling(slide_limit),
+                                    max_dict_size=zip_lzma_dict_ceiling(part_limit),
                                 )
                             except ZipMemberBudgetExceeded as e:
                                 if on_read_barrier is not None:
@@ -1781,11 +1785,11 @@ def _read_text_sample(
                                     )
                                 continue
                             slides_total += len(raw)
-                            if slides_total > slide_limit:
+                            if slides_total > total_limit:
                                 if on_read_barrier is not None:
                                     on_read_barrier(
                                         SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                                        f"{path.name}: total slide size exceeded ({slides_total} > {slide_limit})",
+                                        f"{path.name}: total slide size exceeded ({slides_total} > {total_limit})",
                                     )
                                 return finalize("")
                             data = raw.decode("utf-8", errors="replace")

@@ -14,7 +14,7 @@ into SQLite or log files.
 from __future__ import annotations
 
 import re
-from typing import Pattern
+from typing import Iterable, Pattern
 
 from utils.luhn_card import CREDIT_CARD_PATTERN
 
@@ -123,12 +123,23 @@ def sanitize_log_text(text: str | None) -> str:
     return redact_pii_for_log(redact_secrets_for_log(text))
 
 
-def clean_error(exc: BaseException | None, *, max_length: int = 8192) -> str:
+def clean_error(
+    exc: BaseException | None,
+    *,
+    max_length: int = 8192,
+    known_secrets: Iterable[str] = (),
+) -> str:
     """
     Serialize an exception for logs or ``save_failure`` details: ``str(exc)``
     plus a short ``__cause__`` chain (httpx/SQLAlchemy often wrap the original
     error), then ``sanitize_log_text``. Never pass raw ``str(e)`` to SQLite or
     user-visible error banners if the string may contain response bodies or SQL.
+
+    ``known_secrets`` (#2593): each value with 8+ characters is replaced
+    literally (``str.replace``, before ``sanitize_log_text`` and the length cut)
+    by ``***REDACTED***``, closing the header-form / JSON / loose-value holes
+    that the shape-based rules do not mask. Shorter values are ignored so
+    common text fragments are never masked.
     """
     if exc is None:
         return ""
@@ -145,4 +156,7 @@ def clean_error(exc: BaseException | None, *, max_length: int = 8192) -> str:
         cur = cur.__cause__
         depth += 1
     merged = " | ".join(parts)
+    for secret in known_secrets:
+        if isinstance(secret, str) and len(secret) >= 8:
+            merged = merged.replace(secret, "***REDACTED***")
     return sanitize_log_text(merged)[: max(1, max_length)]
