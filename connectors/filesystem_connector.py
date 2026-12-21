@@ -187,7 +187,20 @@ def _read_password_protected_office(
         elif ext in (".xlsx", ".xls", ".xlsm"):
             import pandas as pd
 
-            df = pd.read_excel(BytesIO(decrypted), nrows=20, header=None)
+            try:
+                df = pd.read_excel(BytesIO(decrypted), nrows=20, header=None)
+            except ImportError:
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        "missing_optional_dependency",
+                        f"{path.name}: no reader installed for {ext} after decryption",
+                    )
+                return ""
+            except Exception as exc:
+                if on_read_barrier is not None:
+                    detail = f"{path.name}: unreadable spreadsheet after decryption ({type(exc).__name__})"
+                    on_read_barrier(SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR, detail)
+                return ""
             text = " ".join(df.astype(str).stack().tolist())
             return text[:max_chars] if max_chars else text
     except Exception:
@@ -1579,7 +1592,15 @@ def _read_text_sample(
             # pandas picks the reader by content and loads the whole workbook, so
             # anything the ZIP pre-check cannot bound is capped on disk (#2586).
             size_limit = max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE
-            size = path.stat().st_size
+            try:
+                size = path.stat().st_size
+            except OSError as exc:
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
+                        f"{path.name}: cannot stat file ({type(exc).__name__})",
+                    )
+                return finalize("")
             if size > size_limit:
                 if on_read_barrier is not None:
                     on_read_barrier(
@@ -1617,15 +1638,49 @@ def _read_text_sample(
             # Fallback to plain xlsx
             import pandas as pd
 
-            df = pd.read_excel(path, nrows=20, header=None)
+            try:
+                df = pd.read_excel(path, nrows=20, header=None)
+            except ImportError:
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        "missing_optional_dependency",
+                        f"{path.name}: no reader installed for {ext}",
+                    )
+                return finalize("")
+            except Exception as exc:
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
+                        f"{path.name}: unreadable spreadsheet ({type(exc).__name__})",
+                    )
+                return finalize("")
             return finalize(" ".join(df.astype(str).stack().tolist())[:max_chars])
         if ext == ".xlsb":
+            if not _starts_like_zip(path):
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
+                        f"{path.name}: unreadable spreadsheet (not a ZIP package)",
+                    )
+                return finalize("")
             try:
                 import pandas as pd
 
                 df = pd.read_excel(path, engine="pyxlsb", nrows=20, header=None)
                 return finalize(" ".join(df.astype(str).stack().tolist())[:max_chars])
-            except Exception:
+            except ImportError:
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        "missing_optional_dependency",
+                        f"{path.name}: no reader installed for {ext}",
+                    )
+                return finalize("")
+            except Exception as exc:
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
+                        f"{path.name}: unreadable spreadsheet ({type(exc).__name__})",
+                    )
                 return finalize("")
         if ext == ".pptx":
             # Check OOXML archive limits before document reader opens it (#2288).

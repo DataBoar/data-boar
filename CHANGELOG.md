@@ -4,6 +4,8 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 
 ## Unreleased
 
+- **Unreadable spreadsheets are reported (#2591):** `.xls` and `.xlsb` files, previously ignored in silence, now appear in the scan failures: `archive_read_error` when the content is unreadable, `missing_optional_dependency` when no reader is installed. `.xlsb` is now part of the default scanned extensions.
+
 - **Datadog and extras pack (#2590):** Datadog configuration errors are recorded as `config_error`; the `nosql` extras pack now includes `dnspython` and installs pinned, hashed versions from `uv.lock`.
 
 - **Stricter credential check for HubSpot (#2590):** with `DATA_BOAR_CREDENTIAL_STRICT=1`, a HubSpot target whose API host is not in `DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS` is refused.
