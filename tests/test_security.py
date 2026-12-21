@@ -337,6 +337,44 @@ def test_clean_error_walks_cause_chain_and_redacts():
     assert "outer" in msg or "***REDACTED***" in msg
 
 
+def test_D5_29_7_known_secret_values_are_masked():
+    """D5.29-7: a known key value is masked, including inside a __cause__."""
+    from core.validation import clean_error
+
+    msg = clean_error(
+        Exception("DD-API-KEY: synthetic-api-key-0001"),
+        known_secrets=["synthetic-api-key-0001"],
+    )
+    assert "synthetic-api-key-0001" not in msg
+    assert "***REDACTED***" in msg
+
+    class Inner(Exception):
+        pass
+
+    class Outer(Exception):
+        pass
+
+    try:
+        try:
+            raise Inner("body says synthetic-api-key-0001")
+        except Inner as inner:
+            raise Outer("wrapper") from inner
+    except Outer as outer:
+        msg = clean_error(outer, known_secrets=["synthetic-api-key-0001"])
+    assert "synthetic-api-key-0001" not in msg
+    assert "***REDACTED***" in msg
+
+
+def test_D5_29_8_short_known_secrets_are_ignored():
+    """D5.29-8: a known secret under 8 chars leaves the text untouched."""
+    from core.validation import clean_error
+
+    text = "password=short common word here"
+    assert clean_error(Exception(text), known_secrets=["short"]) == clean_error(
+        Exception(text)
+    )
+
+
 def _asgi_post_body(
     app,
     body_chunks: list[bytes],

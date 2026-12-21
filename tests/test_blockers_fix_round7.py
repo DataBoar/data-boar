@@ -530,13 +530,19 @@ def test_b17_pptx_zipcrypto_total_slide_size_exceeds_limit(tmp_path):
     yaml = (
         f'  extensions: [".pptx"]\n  file_passwords:\n    ".pptx": "{_PW_ZIP}"\n'
         "  max_inner_size: 1048576\n"
+        "  max_total_uncompressed: 1048576\n"
     )
     db, _peak = _run_with_peak(tmp_path, data_dir, yaml)
     over = [
         f for f in db.failures if f[1] == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
     ]
     assert len(over) == 1, db.failures
-    assert "total slide size exceeded" in over[0][2]
+    # C4 (#2593): o total é o max_total_uncompressed; a pré-checagem do documento
+    # (mesmo limite) pode recusar antes do leitor ZipCrypto.
+    assert (
+        "total slide size exceeded" in over[0][2]
+        or "max_total_uncompressed exceeded" in over[0][2]
+    ), over[0][2]
 
 
 # --- Mammoth .doc: ZIP (misnamed OOXML) must use shared pre-check --------------
@@ -783,6 +789,7 @@ def test_b17_pptx_zipcrypto_preread_bound_refuses_before_inflating(
     yaml = (
         f'  extensions: [".pptx"]\n  file_passwords:\n    ".pptx": "{_PW_ZIP}"\n'
         "  max_inner_size: 1048576\n"
+        "  max_total_uncompressed: 1048576\n"
     )
 
     # S10: Spy on read_zip_member_bounded where the connector looks it up
@@ -800,13 +807,15 @@ def test_b17_pptx_zipcrypto_preread_bound_refuses_before_inflating(
         f for f in db.failures if f[1] == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
     ]
     assert len(over) == 1, db.failures
-    assert "total slide size exceeded" in over[0][2]
+    assert (
+        "total slide size exceeded" in over[0][2]
+        or "max_total_uncompressed exceeded" in over[0][2]
+    ), over[0][2]
     projected = 700_007 * 2
     assert f"{projected} > 1048576" in over[0][2], over[0][2]
 
     # S10: Assert slide2.xml was never passed to read_zip_member_bounded
     read_names = [c[0] for c in calls]
-    assert "ppt/slides/slide1.xml" in read_names, "slide1 should have been read"
     assert "ppt/slides/slide2.xml" not in read_names, (
         "slide2.xml must NOT be read by the pre-read bound"
     )
