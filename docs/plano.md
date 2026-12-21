@@ -327,3 +327,6 @@ Exigências do operador para o upload (13/dez): efêmero, destruição de tudo, 
 | 5.38 | Dívida de lint: 2 erros de pyright em connectors/filesystem_connector.py | #2631 | Não iniciada | backend |
 | 5.39 | Desenho: cobertura do pré-limite do leitor ZipCrypto do pptx (conflito D5.29-14 com C4) | #2632 | Não iniciada | backend |
 | 5.40 | Corrigir os erros de pyright do url_guard.py e do test_security.py | #2633 | Não iniciada | backend |
+| 5.41 | python-calamine como extra opcional para ler .xls e .xlsb | #2635 | Não iniciada | backend |
+| 5.42 | Desenho: caso de caixa-preta que alcance o ramo MAX_PLAIN do ODF 1.4 (D5.25-11) | #2636 | Não iniciada | backend |
+| 5.43 | Teste: known_secrets do config_error do Datadog | #2637 | Não iniciada | qa |
