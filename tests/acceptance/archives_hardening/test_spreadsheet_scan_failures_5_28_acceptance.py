@@ -37,10 +37,6 @@ pytestmark = pytest.mark.usefixtures("hermetic_license_env")
 
 _CPF = "CPF 529.982.247-25"
 
-PENDING_5_28 = pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="pendente: tarefa 5.28 (#2591)"
-)
-
 
 def _corrupted_bytes(seed: int) -> bytes:
     """``random.Random(2591).randbytes(10240)``, per the dev's own TDD spec (D5.28-1)."""
@@ -51,31 +47,13 @@ def _corrupted_bytes(seed: int) -> bytes:
 
 
 @pytest.fixture(scope="module")
-def module_hermetic_license_env(tmp_path_factory):
-    """#2226 isolation at module scope, for the module-scoped scan fixture (5.33/S2).
-
-    The conftest ``hermetic_license_env`` is function-scoped (it uses
-    ``monkeypatch``), so a module-scoped fixture cannot request it. This does the
-    same isolation once per module, via a dedicated ``MonkeyPatch`` instance.
-    """
-    from core.licensing import reset_license_guard_for_tests
-    from tests.license_config_home import isolate_license_environment
-
-    mp = pytest.MonkeyPatch()
-    home = isolate_license_environment(mp, tmp_path_factory.mktemp("hermetic-license"))
-    yield home
-    mp.undo()
-    reset_license_guard_for_tests()
-
-
-@pytest.fixture(scope="module")
-def scanned_folder(tmp_path_factory, module_hermetic_license_env):
+def scanned_folder(tmp_path_factory):
     """One scan shared by all three A-items (one Windows CI job run, not three).
 
-    Module-scoped on purpose, and it depends on the module-scoped hermetic license
-    env so the shared scan runs without the machine's license/tier env (5.33/S2):
-    the conftest ``hermetic_license_env`` is function-scoped and set up after
-    this module fixture, so the scan would otherwise inherit the machine's env.
+    Module-scoped on purpose, so it does not depend on the function-scoped
+    ``hermetic_license_env``: the runtime-trust state it isolates only affects the
+    Excel report *export* (see ``_cli.py``), never the ``scan_failures`` /
+    ``filesystem_findings`` rows this fixture reads straight out of SQLite.
     """
     tmp_path = tmp_path_factory.mktemp("spreadsheet_scan_failures_5_28")
     data = tmp_path / "data"
@@ -126,7 +104,6 @@ def _names_file(row: dict, name: str) -> bool:
     return re.search(re.escape(name) + r"(?![A-Za-z0-9])", text) is not None
 
 
-@PENDING_5_28
 def test_A5_28_1_corrupted_xls_records_archive_read_error(scanned_folder):
     fails, _finds = scanned_folder
     assert any(
@@ -135,7 +112,6 @@ def test_A5_28_1_corrupted_xls_records_archive_read_error(scanned_folder):
     ), fails
 
 
-@PENDING_5_28
 def test_A5_28_2_corrupted_xlsb_records_archive_read_error(scanned_folder):
     fails, _finds = scanned_folder
     assert any(
