@@ -287,6 +287,7 @@ def _read_odf_zip_members(
     caps,
     total_cap,
     on_budget_exceeded,
+    on_member_read_error: Callable[[str, str], None] | None = None,
     *,
     max_dict_size: int | None = None,
 ):
@@ -299,18 +300,31 @@ def _read_odf_zip_members(
         cap = caps.get(info.filename, total_cap)
         member_total = 0
         parts = []
-        for chunk in _iter_odf_zip_member_chunks(
-            z, info, budget_cap=cap, max_dict_size=max_dict_size
-        ):
-            member_total += len(chunk)
-            total += len(chunk)
-            if member_total > cap or total > total_cap:
-                on_budget_exceeded(
-                    f"{info.filename}: decompression budget exceeded "
-                    f"(member={member_total} > {cap}, total={total} > {total_cap})"
-                )
-                raise _ODFZipBudgetExceeded
-            parts.append(chunk)
+        try:
+            for chunk in _iter_odf_zip_member_chunks(
+                z, info, budget_cap=cap, max_dict_size=max_dict_size
+            ):
+                member_total += len(chunk)
+                total += len(chunk)
+                if member_total > cap or total > total_cap:
+                    on_budget_exceeded(
+                        f"{info.filename}: decompression budget exceeded "
+                        f"(member={member_total} > {cap}, total={total} > {total_cap})"
+                    )
+                    raise _ODFZipBudgetExceeded
+                parts.append(chunk)
+        except _ODFZipBudgetExceeded:
+            raise
+        except Exception as exc:
+            if info.filename not in wanted:
+                if on_member_read_error is not None:
+                    on_member_read_error(
+                        "archive_read_error", f"{info.filename}: {type(exc).__name__}"
+                    )
+                # continue to next member
+                continue
+            else:
+                raise
         if info.filename in wanted:
             blobs[info.filename] = b"".join(parts)
     return blobs
@@ -368,14 +382,25 @@ def _read_password_protected_odf14(
             on_read_barrier(reason, f"{path}: ODF 1.4 password-protected: {why}")
         return ""
 
-    # Limits to prevent DoS via hostile KDF parameters / zip bombs
+    # Limits to prevent DoS via hostile KDF parameters / zip bombs.
+    # C3 (docs/desenho/5.25.md): the ODF 1.4 ceilings can only be lowered by
+    # the configuration (max_inner_size / max_total_uncompressed), never raised.
     MAX_MEMORY_KIB = 262144  # 256 MiB
     MAX_ITERATIONS = 16
     MAX_LANES = 16
-    MAX_PLAIN = 64 * 1024 * 1024  # 64 MiB max inflated package
-    MAX_MANIFEST = 1024 * 1024  # 1 MiB manifest cap
-    MAX_ENCRYPTED_PKG = 64 * 1024 * 1024  # 64 MiB encrypted-package cap
-    MAX_INNER_TOTAL = 64 * 1024 * 1024  # 64 MiB inner zip total cap
+    MAX_MANIFEST = 1024 * 1024  # 1 MiB manifest cap (structural, fixed)
+    DEFAULT_ODF_CEILING = 64 * 1024 * 1024  # 64 MiB
+    MAX_PLAIN = (
+        min(DEFAULT_ODF_CEILING, max_total_uncompressed)
+        if max_total_uncompressed is not None
+        else DEFAULT_ODF_CEILING
+    )
+    MAX_ENCRYPTED_PKG = (
+        min(DEFAULT_ODF_CEILING, max_inner_size)
+        if max_inner_size is not None
+        else DEFAULT_ODF_CEILING
+    )
+    MAX_INNER_TOTAL = MAX_PLAIN
     # Same LZMA dict ceiling the OOXML/ODF document pre-check uses (#2569 B16).
     inner_size_limit = max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE
     dict_ceiling = zip_lzma_dict_ceiling(inner_size_limit)
@@ -386,6 +411,16 @@ def _read_password_protected_odf14(
                 SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
                 f"{path.name}: ODF 1.4 password-protected: {detail}",
             )
+
+    def inner_member_error(reason: str, detail: str) -> None:
+        if on_read_barrier is not None:
+            on_read_barrier(reason, detail)
+
+    def outer_member_error(reason: str, detail: str) -> None:
+        inner_member_error(reason, f"{path.name}|{detail}")
+
+    def decrypted_member_error(reason: str, detail: str) -> None:
+        inner_member_error(reason, f"{path.name}|decrypted|{detail}")
 
     # Declared-size caps keep the original decrypt_error contract. Bounded
     # reads below then catch a *lying* size: declared small, inflated huge.
@@ -419,6 +454,7 @@ def _read_password_protected_odf14(
                     },
                     MAX_PLAIN,
                     budget_fail,
+                    outer_member_error,
                     max_dict_size=dict_ceiling,
                 )
             except _ODFZipBudgetExceeded:
@@ -576,7 +612,8 @@ def _read_password_protected_odf14(
         stream = zlib.decompressobj(-zlib.MAX_WBITS)
         plain_package = stream.decompress(packed, MAX_PLAIN + 1)
         if len(plain_package) > MAX_PLAIN or stream.unconsumed_tail:
-            return fail("decrypt_error", "decrypted package exceeds size limit")
+            budget_fail("decrypted package exceeds size limit")
+            return ""
         if not stream.eof:
             return fail("decrypt_error", "truncated deflate stream")
     except zlib.error as exc:
@@ -607,10 +644,10 @@ def _read_password_protected_odf14(
     try:
         inner_total = sum(info.file_size for info in inner_zip.infolist())
         if inner_total > MAX_INNER_TOTAL:
-            return fail(
-                "decrypt_error",
+            budget_fail(
                 f"inner package total size {inner_total} exceeds limit {MAX_INNER_TOTAL}",
             )
+            return ""
     except Exception:
         return fail("decrypt_error", "unreadable inner package manifest")
 
@@ -624,6 +661,7 @@ def _read_password_protected_odf14(
                 {},
                 MAX_INNER_TOTAL,
                 budget_fail,
+                decrypted_member_error,
                 max_dict_size=dict_ceiling,
             )
         except _ODFZipBudgetExceeded:

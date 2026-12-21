@@ -4,6 +4,7 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 
 ## Unreleased
 
+- **Archive hardening leftovers (#2586):** a corrupted member of an encrypted ODF 1.4 package is now reported as `archive_read_error` without losing the readable content of the package, a ZIP member failure is classified by the type of the error instead of its message, and the ODF 1.4 size ceilings follow `max_inner_size` and `max_total_uncompressed` downward only.
 - **Review leftovers (#2593):** the total size of the slides of a ZipCrypto `.pptx` follows `max_total_uncompressed` (200 MiB by default) instead of the per-part `max_inner_size`, so a deck of several small slides is no longer refused; the Datadog connector classifies a refused `base_url` by kind (DNS failure is `unreachable`, any other rejection is `config_error`) and masks its API and application keys in every failure detail.
 
 - **Unreadable spreadsheets are reported (#2591):** `.xls` and `.xlsb` files, previously ignored in silence, now appear in the scan failures: `archive_read_error` when the content is unreadable, `missing_optional_dependency` when no reader is installed. `.xlsb` is now part of the default scanned extensions.
