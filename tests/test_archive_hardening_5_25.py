@@ -212,7 +212,12 @@ def test_D5_25_5_odf14_decrypted_inner_corrupt_member_records_archive_read_error
     # Build an ODF 1.4 whose *inner* decrypted package contains a corrupted
     # member (Thumbnails/thumbnail.png). The content.xml is still readable.
     path = data / "secret.odt"
-    _build_odf14_with_inner_corruption(path, marker=_CPF, password=_PASSWORD)
+    build_odf14_encrypted_odt(
+        path,
+        marker=_CPF,
+        password=_PASSWORD,
+        inner_invalid_deflate_member="Thumbnails/thumbnail.png",
+    )
     text, barriers = _odf14_call(path, _PASSWORD)
     assert _CPF in text, f"Expected the document marker to be readable; got {text!r}"
     archive_errors = [
@@ -223,102 +228,6 @@ def test_D5_25_5_odf14_decrypted_inner_corrupt_member_records_archive_read_error
     ), (
         f"Expected an archive_read_error citing the inner corrupted member; got {barriers}"
     )
-
-
-def _build_odf14_with_inner_corruption(
-    path: Path, *, marker: str, password: str
-) -> None:
-    """Write an ODF 1.4 encrypted .odt whose decrypted inner package has a corrupt member."""
-    import base64
-    import hashlib
-    import random
-    import zlib
-
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
-
-    inner_zip = path.with_suffix(".inner")
-    inner_members = [
-        {"name": "mimetype", "data": b"application/vnd.oasis.opendocument.text"},
-        {
-            "name": "content.xml",
-            "data": (
-                '<?xml version="1.0" encoding="UTF-8"?>\n'
-                '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
-                'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3">\n'
-                "  <office:body><office:text>"
-                f"<text:p>{marker}</text:p>\n"
-                "  </office:text></office:body>\n"
-                "</office:document-content>\n"
-            ).encode(),
-        },
-        {
-            "name": "META-INF/manifest.xml",
-            "data": (
-                '<?xml version="1.0" encoding="UTF-8"?>\n'
-                '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" '
-                'manifest:version="1.3">\n'
-                '  <manifest:file-entry manifest:full-path="/" manifest:version="1.3"\n'
-                '   manifest:media-type="application/vnd.oasis.opendocument.text"/>\n'
-                '  <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>\n'
-                "</manifest:manifest>\n"
-            ).encode(),
-        },
-        {
-            "name": "Thumbnails/thumbnail.png",
-            "raw": INVALID_DEFLATE_STREAM,
-            "compress_type": zlib.DEFLATED,
-            "declared_size": 64,
-        },
-    ]
-    build_zip(inner_zip, inner_members)
-    plain_package = inner_zip.read_bytes()
-
-    compressor = zlib.compressobj(6, zlib.DEFLATED, -zlib.MAX_WBITS)
-    packed = compressor.compress(plain_package) + compressor.flush()
-
-    rng = random.Random(20250525)
-    salt = rng.randbytes(16)
-    iv = rng.randbytes(12)
-    start_key = hashlib.sha256(password.encode("utf-8")).digest()
-    key = Argon2id(
-        salt=salt, length=32, iterations=3, lanes=4, memory_cost=65536
-    ).derive(start_key)
-    ciphertext = AESGCM(key).encrypt(iv, packed, None)
-
-    manifest = (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        "<manifest:manifest xmlns:manifest="
-        '"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" '
-        'manifest:version="1.4" '
-        'xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0">\n'
-        ' <manifest:file-entry manifest:full-path="encrypted-package" '
-        'manifest:media-type="application/vnd.oasis.opendocument.text" '
-        f'manifest:size="{len(plain_package)}">\n'
-        "  <manifest:encryption-data>\n"
-        "   <manifest:algorithm manifest:algorithm-name="
-        '"http://www.w3.org/2009/xmlenc11#aes256-gcm" '
-        f'manifest:initialisation-vector="{base64.b64encode(iv).decode()}"/>\n'
-        "   <manifest:start-key-generation "
-        'manifest:start-key-generation-name="http://www.w3.org/2001/04/xmlenc#sha256" '
-        'manifest:key-size="32"/>\n'
-        "   <manifest:key-derivation manifest:key-derivation-name="
-        '"urn:org:documentfoundation:names:experimental:office:manifest:argon2id" '
-        'loext:argon2-iterations="3" loext:argon2-memory="65536" '
-        'loext:argon2-lanes="4" '
-        f'manifest:salt="{base64.b64encode(salt).decode()}" manifest:key-size="32"/>\n'
-        "  </manifest:encryption-data>\n"
-        " </manifest:file-entry>\n"
-        "</manifest:manifest>\n"
-    ).encode("utf-8")
-
-    members = [
-        {"name": "mimetype", "data": b"application/vnd.oasis.opendocument.text"},
-        {"name": "encrypted-package", "data": ciphertext},
-        {"name": "META-INF/manifest.xml", "data": manifest},
-    ]
-    build_zip(path, members)
-    inner_zip.unlink()
 
 
 # ---------------------------------------------------------------------------
