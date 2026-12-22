@@ -262,3 +262,19 @@ def test_quoted_secret_is_masked_in_every_quoting_form(template):
     assert value not in out
     assert "***REDACTED***" in out
     assert out.endswith("\nnext line kept")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{{"private_key": "-----BEGIN KEY-----\n{s}\n-----END KEY-----"}}',
+        "{{'password': 'first\r\n{s}'}}",
+        '{{"token": "{s}\\',
+        '{{"token": "{s}\r\nnext',
+    ],
+)
+def test_multiline_and_broken_quoted_secret_is_masked(text):
+    value = "sentinel-" + "not-a-real-value"
+    out = redact_secrets_for_log(text.replace("{s}", value))
+    assert value not in out
+    assert "***REDACTED***" in out
