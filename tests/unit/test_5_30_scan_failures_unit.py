@@ -242,15 +242,11 @@ def test_D5_30_6_data_formats_missing_reader_records_missing_optional_dependency
 
     get_license_guard({"licensing": {"mode": "open", "effective_tier": "pro"}})
 
-    # For pyarrow submodules, need parent package with submodule attribute
+    # None in sys.modules makes the import raise, installed or not. The exact
+    # submodule must be blocked: a cached one would be served otherwise.
+    monkeypatch.setitem(sys.modules, module, None)
     if parent_module:
-        fake_parent = types.SimpleNamespace()
-        # Set submodule to None to simulate missing optional dependency
-        setattr(fake_parent, module.split(".")[-1], None)
-        monkeypatch.setitem(sys.modules, parent_module, fake_parent)
-    else:
-        # For non-pyarrow modules, just set the module to None
-        monkeypatch.setitem(sys.modules, module, None)
+        monkeypatch.setitem(sys.modules, parent_module, None)
 
     barrier = _BarrierAccumulator()
     data = tmp_path / f"x{ext}"
