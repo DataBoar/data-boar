@@ -6,6 +6,8 @@ These tests correspond to the design test IDs D5.31-1 to D5.31-12.
 from __future__ import annotations
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from core.validation import clean_error, redact_secrets_for_log, sanitize_log_text
 
@@ -162,42 +164,57 @@ def test_D5_31_9_whitespace_only_space_not_newline() -> None:
 
 
 # ---- D5.31-9: Idempotence ----
-@pytest.mark.parametrize(
-    "text",
-    [
-        f"Authorization: {K}",
-        f'{{"api_key": "{K}"}}',
-        f"401 with Bearer {K} for url https://h/x",
-        "Bearer token missing",
-        '{"tokenizer": "word"}',
-    ],
+_IDEMPOTENCE_INPUTS = (
+    *(f"{name}: {K}" for name in _HEADER_NAMES),
+    *(f"{name.title()}:{K}" for name in _HEADER_NAMES),
+    f"request failed: Authorization: Bearer {K}\nnext line kept",
+    f"Cookie: a={K}; b=2",
+    f'{{"api_key": "{K}", "x": 1}}',
+    f'{{"apiKey":"{K}"}}',
+    f'{{"client_secret": "{A}"}}',
+    f'{{"Authorization": "Bearer {K}"}}',
+    f"{{'password': '{A}'}}",
+    '{"token": "a\\"' + K + '"}',
+    f"401 with Bearer {K} for url https://h/x",
+    "Bearer token missing",
+    "Bearer authentication failed",
+    'WWW-Authenticate: Bearer realm="api", error="invalid_token"',
+    "token: expired",
+    '{"tokenizer": "word"}',
+    '{"token_count": 5}',
+    "Authorization header missing",
+    "HTTP 403 Forbidden for url https://api.datadoghq.com/api/v2/logs",
+    "keyboard: us",
 )
+
+
+@pytest.mark.parametrize("text", _IDEMPOTENCE_INPUTS)
 def test_D5_31_9_idempotence(text: str) -> None:
-    """Applying twice gives same as applying once."""
+    """Applying twice gives same as applying once (every D5.31-1..8 input)."""
     once = redact_secrets_for_log(text)
-    twice = redact_secrets_for_log(once)
-    assert twice == once
+    assert redact_secrets_for_log(once) == once
 
 
 # ---- D5.31-10: Property test (hypothesis) ----
-# Note: The hypothesis test is marked as a property test that requires the hypothesis package.
-# For now we include a representative sample test.
+_AFFIX = st.text(alphabet=" .,;()", max_size=8)
 
 
-def test_D5_31_10_property_sample() -> None:
-    """Property test sample: prefix/suffix with known forms survive sanitize_log_text."""
-
-    prefixes = ["", " ", ",", ";", "(", ")", " .", ".,;()"]
-    suffixes = ["", " ", ",", ";", "(", ")", " .", ".,;()"]
-    forms = [f"Authorization: {K}", f'{{"api_key": "{K}"}}', f"Bearer {K}"]
-
-    for prefix in prefixes:
-        for suffix in suffixes:
-            for form in forms:
-                text = f"{prefix}{form}\n{suffix}"
-                out = sanitize_log_text(text)
-                assert K not in out, (text, out)
-                assert out.startswith(prefix), (text, out)
+@settings(derandomize=True)
+@given(
+    prefix=_AFFIX,
+    suffix=_AFFIX,
+    form=st.sampled_from(
+        (f"Authorization: {K}", f'{{"api_key": "{K}"}}', f"Bearer {K}")
+    ),
+)
+def test_D5_31_10_property_prefix_and_suffix_survive(
+    prefix: str, suffix: str, form: str
+) -> None:
+    """The secret is gone; the text before and after it survives."""
+    out = sanitize_log_text(f"{prefix}{form}\n{suffix}")
+    assert K not in out, out
+    assert out.startswith(prefix), out
+    assert out.endswith(suffix), out
 
 
 # ---- D5.31-11: known_secrets from 5.29 still covers loose values ----

@@ -607,3 +607,29 @@ def test_D5_30_13_test_sample_parquet_when_pyarrow_available(
     text = _read_text_sample(data, ".parquet", 1000, {}, on_read_barrier=None)
 
     assert text == ""
+
+
+def test_D5_30_every_unreadable_member_reports_its_own_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C3: the wrapper forwards every call, not only the first one."""
+    from connectors import data_soup_formats
+    from connectors.filesystem_connector import _read_text_sample
+
+    def two_bad_members(path, max_chars, on_read_barrier=None):
+        raise AssertionError("replaced below")
+
+    def fake_epub(path, max_chars, *args, **kwargs):
+        barrier = next(a for a in (*args, *kwargs.values()) if callable(a))
+        barrier("archive_read_error", "member one")
+        barrier("archive_read_error", "member two")
+        return ""
+
+    monkeypatch.setattr(data_soup_formats, "sample_epub_text", fake_epub)
+    path = tmp_path / "book.epub"
+    path.write_bytes(b"x")
+    calls: list[tuple[str, str]] = []
+    _read_text_sample(
+        path, ".epub", 1000, on_read_barrier=lambda r, d: calls.append((r, d))
+    )
+    assert [d for _, d in calls] == ["member one", "member two"]
