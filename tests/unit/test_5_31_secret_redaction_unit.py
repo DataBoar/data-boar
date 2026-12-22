@@ -217,6 +217,22 @@ def test_D5_31_10_property_prefix_and_suffix_survive(
     assert out.endswith(suffix), out
 
 
+# ---- D5.31-16: fail closed when the quote is not followed by a delimiter ----
+@pytest.mark.parametrize(
+    "inp,expected",
+    [
+        ('{"token": "abc" (code 401)', '{"token": "***REDACTED***'),
+        (
+            '{"token": "abc"} (code 401)',
+            '{"token": "***REDACTED***"} (code 401)',
+        ),
+    ],
+)
+def test_D5_31_16_text_after_value(inp: str, expected: str) -> None:
+    """Without a delimiter the rest is masked; with one it survives."""
+    assert redact_secrets_for_log(inp) == expected
+
+
 # ---- D5.31-11: known_secrets from 5.29 still covers loose values ----
 def test_D5_31_11_known_secrets_still_covers_loose_values() -> None:
     """Loose form 'invalid key K' not caught by shape rules; only clean_error with known_secrets masks it."""
