@@ -71,17 +71,16 @@ _SECRET_HEADER_NAMES = (
 # Rule 5: Bearer token alphabet per RFC 6750 b64token = [A-Za-z0-9-._~+/]+ with optional =
 _B64TOKEN_RE = r"[A-Za-z0-9\-._~+/]+=*"
 
-# Pre-compiled regex for rule 3: "key": "value" (or 'key': 'value')
-# Value accepts escaped quotes, ends at first unescaped quote, no newline crossing
-# Keys matched case-insensitively; capture spacing around colon to preserve it
-_JSON_KEY_ALTS = "|".join(re.escape(k) for k in _SECRET_JSON_KEYS)
-_JSON_PATTERN = re.compile(
-    rf'(?i)"(?P<key>{_JSON_KEY_ALTS})"(?P<ws1>\s*):(?P<ws2>\s*)"(?P<val>(?:[^"\\]|\\.)*)"'
+# Pre-compiled regex for rule 3: "key": "value" (JSON or dict repr)
+# Keys are both closed lists. Key and value quotes are independent (repr mixes
+# them), the value may carry a bytes prefix, and a truncated value is masked to
+# the end of its line. Value accepts escaped quotes and never crosses a line.
+_JSON_KEY_ALTS = "|".join(
+    re.escape(k) for k in dict.fromkeys(_SECRET_JSON_KEYS + _SECRET_HEADER_NAMES)
 )
-
-# Also handle single-quoted dict repr: 'key': 'value'
-_JSON_PATTERN_SQ = re.compile(
-    rf"(?i)'(?P<key>{_JSON_KEY_ALTS})'(?P<ws1>\s*):(?P<ws2>\s*)'(?P<val>(?:[^'\\]|\\.)*)'"
+_JSON_PATTERN = re.compile(
+    rf"""(?im)(?P<kq>["'])(?P<key>{_JSON_KEY_ALTS})(?P=kq)(?P<ws1>\s*):(?P<ws2>\s*)"""
+    r"""(?P<b>b?)(?P<vq>["'])(?:\\.|(?!(?P=vq))[^\\\r\n])*(?P<close>(?P=vq)|$)"""
 )
 
 # Pre-compiled regex for rule 4: header "Name: value"
@@ -179,17 +178,12 @@ def redact_secrets_for_log(text: str | None) -> str:
         flags=re.IGNORECASE,
     )
 
-    # Rule 3: JSON/dict-repr "key": "value" (double-quoted) — only mask value
+    # Rule 3: JSON/dict-repr "key": "value" — only mask value
     def _json_replacer(m: re.Match[str]) -> str:
-        return f'"{m.group("key")}"{m.group("ws1")}:{m.group("ws2")}"***REDACTED***"'
+        key = f"{m['kq']}{m['key']}{m['kq']}{m['ws1']}:{m['ws2']}"
+        return f"{key}{m['b']}{m['vq']}***REDACTED***{m['close']}"
 
     out = _JSON_PATTERN.sub(_json_replacer, out)
-
-    # Rule 3 (single-quoted): 'key': 'value' — only mask value
-    def _json_sq_replacer(m: re.Match[str]) -> str:
-        return f"'{m.group('key')}'{m.group('ws1')}:{m.group('ws2')}'***REDACTED***'"
-
-    out = _JSON_PATTERN_SQ.sub(_json_sq_replacer, out)
 
     # Rule 4: Header "Name: value" — mask value to end of line
     # Preserve exact colon and whitespace from input

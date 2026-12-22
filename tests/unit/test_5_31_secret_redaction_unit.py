@@ -243,3 +243,22 @@ def test_D5_31_12_clean_error_and_sanitize_still_pass() -> None:
     assert "dbpass" not in s
     assert "user@x.com" not in s
     assert "111.444.777-35" not in s
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        '{{"X-Api-Key": "{s}"}}',
+        "{{'Proxy-Authorization': '{s}'}}",
+        '{{"Set-Cookie": "{s}"}}',
+        "{{'password': \"{s}\"}}",
+        "{{'token': b'{s}'}}",
+        '{{"client_secret": "{s}',
+    ],
+)
+def test_quoted_secret_is_masked_in_every_quoting_form(template):
+    value = "sentinel-" + "not-a-real-value"
+    out = redact_secrets_for_log(template.format(s=value) + "\nnext line kept")
+    assert value not in out
+    assert "***REDACTED***" in out
+    assert out.endswith("\nnext line kept")
