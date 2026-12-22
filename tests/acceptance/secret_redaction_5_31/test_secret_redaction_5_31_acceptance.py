@@ -45,7 +45,6 @@ def test_pending_marker_is_strict_xfail():
     assert PENDING_5_31.kwargs.get("strict") is True
 
 
-@PENDING_5_31
 def test_redact_secrets_for_log_masks_known_header_names():
     """Header credential form ``Nome: valor`` (C2 rule 4) for every name,
     lowercase and Title-Case, with and without the space after the colon.
@@ -60,7 +59,6 @@ def test_redact_secrets_for_log_masks_known_header_names():
             assert redact_secrets_for_log(inp) == expected, inp
 
 
-@PENDING_5_31
 def test_redact_secrets_for_log_masks_header_in_mid_text():
     """D5.31-2 shape: a header in the middle of a message; the rest of the
     text is untouched, and ``Cookie`` masks the whole remainder of the line."""
@@ -73,7 +71,6 @@ def test_redact_secrets_for_log_masks_header_in_mid_text():
     assert out2 == "Cookie: ***REDACTED***", out2
 
 
-@PENDING_5_31
 def test_redact_secrets_for_log_masks_json_pairs():
     """JSON / dict-repr quoted pairs (C2 rule 3): only the value is masked,
     the key, the quotes and everything else stay; ``apiKey`` (case-insensitive)
@@ -90,7 +87,6 @@ def test_redact_secrets_for_log_masks_json_pairs():
         assert redact_secrets_for_log(inp) == expected, inp
 
 
-@PENDING_5_31
 def test_redact_secrets_for_log_masks_bearer_tokens():
     """Bare Bearer token (C2 rule 5): the token alphabet is b64token, and the
     synthetic K carries non-letter characters, so it must be masked even with
@@ -99,7 +95,6 @@ def test_redact_secrets_for_log_masks_bearer_tokens():
     assert out == "401 with Bearer ***REDACTED*** for url https://h/x", out
 
 
-@PENDING_5_31
 def test_redact_secrets_for_log_no_double_mask_on_bearer_in_header():
     """D5.31-7: ``Authorization: Bearer …`` is masked once, as a whole header
     line (rule 4 runs before rule 5), not twice."""
@@ -136,7 +131,6 @@ def test_current_rules_still_mask_url_credentials_and_key_equals():
     assert redact_secrets_for_log("api_key=abc123") == "api_key=***REDACTED***"
 
 
-@PENDING_5_31
 def test_sanitize_log_text_applies_the_widened_secret_mask_before_pii():
     """The full pipeline every connector uses on failure details (``clean_error``
     / ``sanitize_log_text``): the new mask must survive the chain, and the
