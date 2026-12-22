@@ -4,6 +4,8 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 
 ## Unreleased
 
+- **Secret redaction widened (#2611):** failure details and logs now mask credential headers (`Nome: valor`), JSON/dict-repr secret pairs (`"chave": "valor"`), and `Bearer <token>` tokens (length+char-class backstop to 5.29 value-based masking). Closed name/key lists from code grep; no ReDoS.
+
 - **Unreadable documents and data formats are reported (#2610):** `.docx`, `.doc`, `.pptx`, `.msg`, `.eml`, and the data formats (`.parquet`, `.feather`, `.orc`, `.avro`, `.dbf`), previously ignored in silence, now appear in `scan_failures`: `archive_read_error` when the content is unreadable, `missing_optional_dependency` when no reader is installed.
 
 - **Archive hardening leftovers (#2586):** a corrupted member of an encrypted ODF 1.4 package is now reported as `archive_read_error` without losing the readable content of the package, a ZIP member failure is classified by the type of the error instead of its message, and the ODF 1.4 size ceilings follow `max_inner_size` and `max_total_uncompressed` downward only.
