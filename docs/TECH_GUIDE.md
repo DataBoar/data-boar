@@ -23,7 +23,7 @@ Do **not** start from scattered snippets: use one tracked sample and edit paths/
 - **SQL databases**: PostgreSQL, MySQL, MariaDB, SQLite, Microsoft SQL Server, Oracle (via SQLAlchemy drivers).
 - **Power BI (optional)**: Discover workspaces, datasets, and tables via Power BI REST API; sample with DAX. Azure AD OAuth2 (client credentials). Findings in **Database findings** sheet; inventory metadata in **Data source inventory**.
 - **Power Apps / Dataverse (optional)**: Discover entities and attributes via Dataverse Web API; sample rows. Azure AD OAuth2 (client credentials). Findings in **Database findings** sheet; inventory metadata in **Data source inventory**.
-- **Object storage (Enterprise, optional)**: `type: object_storage` with drivers `s3` or `s3_compatible`; in-tree SigV4 (no `boto3` extra). See [Object storage](#object-storage-s3-class) and [USAGE.md](USAGE.md).
+- **Object storage (Enterprise, optional)**: `type: object_storage` with drivers `s3`, `s3_compatible` or `azure_blob`; in-tree SigV4 (no `boto3` extra). See [Object storage](#object-storage-s3-class) and [USAGE.md](USAGE.md).
 - **Remote shares (optional)**: SharePoint on-prem, WebDAV, SMB/CIFS, NFS — by FQDN or IP with credentials in config; install `.[shares]`.
 - **Microsoft Graph, delegated mode (`sharepoint_online`, Enterprise)**: one folder of the signed-in user's OneDrive, device code sign-in from a terminal; CI uses a simulated Graph; personal OneDrive proof through the connector is recorded in [m365_graph_onedrive_delegated_2260_2026-11-18.md](ops/evidence/m365_graph_onedrive_delegated_2260_2026-11-18.md) ([#2260](https://github.com/DataBoar/data-boar/issues/2260)).
 - **NoSQL (optional)**: MongoDB, Redis — install optional deps: `uv pip install -e ".[nosql]"`.
@@ -714,11 +714,26 @@ Read-only **ListObjectsV2-style listing** and object **GET** for one bucket, the
 | ------ | ------------- | ----------- | ----- |
 | **s3** | AWS virtual-hosted S3 endpoint for `bucket` + `region` | `auth.*_from_env` only (see [#1977](https://github.com/DataBoar/data-boar/issues/1977)) | No `endpoint_url` / `addressing_style` on this driver |
 | **s3_compatible** | `endpoint_url` (HTTPS, single host) | Same env pattern | `addressing_style` `path` (default) or `virtual`; `allow_private_networks` for lab endpoints |
-| **azure_blob** | Azure Blob container (`account_name` + `container_name`) | `auth.sas_token_from_env` (container SAS, read and list) | Only the SAS works today: Shared Key has a signing defect ([#2369](https://github.com/DataBoar/data-boar/issues/2369)) and Entra ID is not supported yet ([#2368](https://github.com/DataBoar/data-boar/issues/2368)) |
 
 **Network contract:** one pinned HTTPS peer per target; DNS validated via shared `url_guard`; **redirects are never followed**. Failures and inventory use fixed phrases (no server body text in findings). **Limits:** `max_objects`, `max_download_bytes`, `max_object_bytes`, connect/read timeouts; each may be `unlimited` explicitly (audited). Partial scans record **Target coverage** reasons in the Excel report (`report/generator.py`).
 
-**Status.** Acceptance and driver tests run against **`tests/s3_fake.py`** (simulated S3). Operator proof against **SeaweedFS 4.54** (Podman, TLS) is recorded in [object_storage_seaweedfs_2306_5_2026-11-20.md](ops/evidence/object_storage_seaweedfs_2306_5_2026-11-20.md). Amazon S3: operator proof against real service on **2026-11-25** (session `882f4d7642da_20261125_172825`, see [#2312](https://github.com/DataBoar/data-boar/issues/2312#issuecomment-7177171006)) with read-only IAM user. Azure Blob Storage: operator proof against real service on **2026-11-25** (session `882f4d7642da_20261125_172825`, see [#2312](https://github.com/DataBoar/data-boar/issues/2312#issuecomment-7177171006)) with synthetic data and a container SAS (`sp=rl`, `sr=c`, `spr=https`). MinIO / R2: **not tested against the real service** (API-compatible by design; vendor appliance proof is operator-owned). Design: `docs/desenho/2306.md`. YAML examples: [USAGE.md](USAGE.md). A JuiceFS ce-v1.4.2 S3 gateway (Podman, plaintext HTTP on loopback) was also read on **2026-12-12** with one synthetic CSV, and both refusals without the opt-in flags were confirmed ([#2519](https://github.com/DataBoar/data-boar/issues/2519)).
+**Status.** Acceptance and driver tests run against **`tests/s3_fake.py`** (simulated S3). Operator proof against **SeaweedFS 4.54** (Podman, TLS) is recorded in [object_storage_seaweedfs_2306_5_2026-11-20.md](ops/evidence/object_storage_seaweedfs_2306_5_2026-11-20.md). Amazon S3: operator proof against real service on **2026-11-25** (session `882f4d7642da_20261125_172825`, see [#2312](https://github.com/DataBoar/data-boar/issues/2312#issuecomment-7177171006)) with read-only IAM user. MinIO / R2: **not tested against the real service** (API-compatible by design; vendor appliance proof is operator-owned). Design: `docs/desenho/2306.md`. YAML examples: [USAGE.md](USAGE.md). A JuiceFS ce-v1.4.2 S3 gateway (Podman, plaintext HTTP on loopback) was also read on **2026-12-12** with one synthetic CSV, and both refusals without the opt-in flags were confirmed ([#2519](https://github.com/DataBoar/data-boar/issues/2519)).
+
+#### Azure Blob Storage (`driver: azure_blob`, Enterprise)
+
+Read-only listing (List Blobs) and download (Get Blob) of one container, with the same `file_scan` pipeline, limits and **Target coverage** reporting as the S3 drivers.
+
+| Key | Meaning |
+| --- | --- |
+| `account_name` | Storage account (3-24 lowercase letters or digits); part of the public hostname, not a secret |
+| `container_name` | Container to read |
+| `prefix` | Optional; set it when the SAS or listing scope requires it |
+| `endpoint_suffix` | Optional, closed list: `core.windows.net` (default), `core.usgovcloudapi.net`, `core.chinacloudapi.cn` |
+| `auth.sas_token_from_env` | Name of the environment variable holding the container SAS |
+
+**Credential:** container SAS with read and list only (`sp=rl`, `sr=c`), HTTPS only (`spr=https`), with an expiry date. Entra ID is not supported yet ([#2368](https://github.com/DataBoar/data-boar/issues/2368)). Shared Key (`account_key_from_env`) has a known signing defect and is rejected by Azure ([#2369](https://github.com/DataBoar/data-boar/issues/2369)).
+
+**Status:** tested against the real Azure Blob Storage service on **2026-11-25** (session `882f4d7642da_20261125_172825`, see [#2312](https://github.com/DataBoar/data-boar/issues/2312#issuecomment-7177171006)), synthetic data only, with a container SAS. Sovereign-cloud suffixes are accepted by configuration; no test against them is recorded. Validate in your account before production. YAML example: [USAGE.md](USAGE.md).
 
 **Strong crypto / controls validation (`scan.validate_crypto`, `--validate-crypto`):** Opt-in flag (off by default). When enabled via config, CLI, dashboard checkbox, or API body **`validate_crypto: true`**, the engine enables strong-crypto validation for that run (CLI / API / dashboard override config). When off or absent, that path is skipped — no behaviour change. **Phase 2 + Phase 3:** connectors honor transport crypto options and probe after connect; SQL/Mongo/Redis also run Phase 3 name-pattern inference (count-by-category into **`inferred_controls_summary`** — heuristic only, human review required). Persist in **`crypto_controls_audit`**; Excel sheet **Crypto & controls** (allowlisted details only — no secrets, tokens, URLs, or raw identifier lists). See [USAGE.md](USAGE.md) (*Strong crypto / controls*).
 
