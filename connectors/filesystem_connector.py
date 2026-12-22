@@ -1298,15 +1298,16 @@ def _read_text_sample(
 
         return append_stego_hint(path, ext, text, max_chars)
 
-    # C3: wrap the barrier to ensure at most one failure is recorded per call.
-    # Rebinding the parameter name covers every use in this function at once.
+    # C3: note that a failure was recorded so the outer classifier (C1) does not
+    # add a second one. Every call is still forwarded: containers report one
+    # failure per unreadable member.
     _barrier_recorded = False
     _caller_barrier = on_read_barrier
 
     def _barrier(reason: str, detail: str) -> None:
         nonlocal _barrier_recorded
-        if not _barrier_recorded and _caller_barrier is not None:
-            _barrier_recorded = True
+        _barrier_recorded = True
+        if _caller_barrier is not None:
             _caller_barrier(reason, detail)
 
     on_read_barrier = _barrier
@@ -1894,6 +1895,8 @@ def _read_text_sample(
     except Exception as e:
         # C1 (5.30): single outer classifier for every read error that escapes a
         # branch. Reasons already exist; no new reason code (DEC-2).
+        if _barrier_recorded:
+            return finalize("")
         if isinstance(e, ImportError):
             # ModuleNotFoundError is a subclass of ImportError
             from core.validation import clean_error
