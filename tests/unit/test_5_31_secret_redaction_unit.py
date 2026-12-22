@@ -253,7 +253,6 @@ def test_D5_31_12_clean_error_and_sanitize_still_pass() -> None:
         '{{"Set-Cookie": "{s}"}}',
         "{{'password': \"{s}\"}}",
         "{{'token': b'{s}'}}",
-        '{{"client_secret": "{s}',
     ],
 )
 def test_quoted_secret_is_masked_in_every_quoting_form(template):
@@ -271,6 +270,9 @@ def test_quoted_secret_is_masked_in_every_quoting_form(template):
         "{{'password': 'first\r\n{s}'}}",
         '{{"token": "{s}\\',
         '{{"token": "{s}\r\nnext',
+        '{{"client_secret": "{s}\nnext line',
+        '{{"private_key": "-----BEGIN KEY-----\n{s}',
+        '{{"token": "abc\n"password": "{s}"}}',
     ],
 )
 def test_multiline_and_broken_quoted_secret_is_masked(text):
