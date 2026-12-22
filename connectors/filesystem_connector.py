@@ -1298,6 +1298,19 @@ def _read_text_sample(
 
         return append_stego_hint(path, ext, text, max_chars)
 
+    # C3: wrap the barrier to ensure at most one failure is recorded per call.
+    # Rebinding the parameter name covers every use in this function at once.
+    _barrier_recorded = False
+    _caller_barrier = on_read_barrier
+
+    def _barrier(reason: str, detail: str) -> None:
+        nonlocal _barrier_recorded
+        if not _barrier_recorded and _caller_barrier is not None:
+            _barrier_recorded = True
+            _caller_barrier(reason, detail)
+
+    on_read_barrier = _barrier
+
     try:
         from connectors.rich_media_sample import build_rich_media_text_sample
         from core.rich_media_magic import IMAGE_EXTENSIONS, RICH_MEDIA_SCAN_EXTENSIONS
@@ -1547,21 +1560,16 @@ def _read_text_sample(
                 max_members,
                 max_total_uncompressed,
                 max_expansion_ratio,
-                on_read_barrier,
+                _barrier,
                 is_document=True,
             ):
                 return finalize("")
             # Optional mammoth handles OOXML; OLE binary typically fails at zip open — path/name still analyzed.
-            try:
-                import mammoth
-            except ImportError:
-                return finalize("")
-            try:
-                with path.open("rb") as fh:
-                    result = mammoth.extract_raw_text(fh)
-                raw = result.value or ""
-            except Exception:
-                return finalize("")
+            import mammoth
+
+            with path.open("rb") as fh:
+                result = mammoth.extract_raw_text(fh)
+            raw = result.value or ""
             return finalize(raw)
         if ext in (".odt", ".ods", ".odp"):
             # Check ODF archive limits before document reader opens it (#2288)
@@ -1753,102 +1761,93 @@ def _read_text_sample(
             if result is not None:
                 return finalize(result)
             # Fallback to ZIP-based password (legacy)
-            try:
-                with zipfile.ZipFile(path, "r") as z:
-                    password = pptx_password
-                    if password:
-                        z.setpassword(
-                            password.encode("utf-8")
-                            if isinstance(password, str)
-                            else password
-                        )
-                    pwd_bytes = (
-                        (
-                            password.encode("utf-8")
-                            if isinstance(password, str)
-                            else password
-                        )
-                        if password
-                        else None
+            with zipfile.ZipFile(path, "r") as z:
+                password = pptx_password
+                if password:
+                    z.setpassword(
+                        password.encode("utf-8")
+                        if isinstance(password, str)
+                        else password
                     )
-                    # C4 (T5.29): per-part and total budgets are separate.
-                    # part_limit = max_inner_size or 200 MiB default.
-                    # total_limit = max_total_uncompressed or 200 MiB default.
-                    part_limit = max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE
-                    total_limit = max_total_uncompressed or DEFAULT_MAX_DOC_INNER_SIZE
-                    parts = []
-                    slides_total = 0
-                    for info in z.infolist():
-                        name = info.filename
-                        if name.startswith("ppt/slides/slide") and name.endswith(
-                            ".xml"
-                        ):
-                            # Pre-read bound: refuse before inflating a slide whose
-                            # cumulative declared size pushes the running total past
-                            # the budget.
-                            if slides_total + info.file_size > total_limit:
-                                if on_read_barrier is not None:
-                                    on_read_barrier(
-                                        SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                                        f"{path.name}: total slide size exceeded "
-                                        f"({slides_total + info.file_size} > {total_limit})",
-                                    )
-                                return finalize("")
-                            try:
-                                raw = read_zip_member_bounded(
-                                    z,
-                                    info,
-                                    min(part_limit, total_limit - slides_total),
-                                    pwd_bytes,
-                                    max_dict_size=zip_lzma_dict_ceiling(part_limit),
+                pwd_bytes = (
+                    (
+                        password.encode("utf-8")
+                        if isinstance(password, str)
+                        else password
+                    )
+                    if password
+                    else None
+                )
+                # C4 (T5.29): per-part and total budgets are separate.
+                # part_limit = max_inner_size or 200 MiB default.
+                # total_limit = max_total_uncompressed or 200 MiB default.
+                part_limit = max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE
+                total_limit = max_total_uncompressed or DEFAULT_MAX_DOC_INNER_SIZE
+                parts = []
+                slides_total = 0
+                for info in z.infolist():
+                    name = info.filename
+                    if name.startswith("ppt/slides/slide") and name.endswith(".xml"):
+                        # Pre-read bound: refuse before inflating a slide whose
+                        # cumulative declared size pushes the running total past
+                        # the budget.
+                        if slides_total + info.file_size > total_limit:
+                            if on_read_barrier is not None:
+                                on_read_barrier(
+                                    SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                    f"{path.name}: total slide size exceeded "
+                                    f"({slides_total + info.file_size} > {total_limit})",
                                 )
-                            except ZipMemberBudgetExceeded as e:
-                                if on_read_barrier is not None:
-                                    on_read_barrier(
-                                        SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                                        f"{path.name}|{name}: {e}",
-                                    )
-                                return finalize("")
-                            except ZipMemberReadFailure as e:
-                                # Pre-check already records encrypted_no_password
-                                # once per file; do not duplicate here (#2569 B17).
-                                if (
-                                    e.reason
-                                    == SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD
-                                ):
-                                    continue
-                                if on_read_barrier is not None:
-                                    on_read_barrier(
-                                        e.reason, f"{path.name}|{name}: {e.detail}"
-                                    )
+                            return finalize("")
+                        try:
+                            raw = read_zip_member_bounded(
+                                z,
+                                info,
+                                min(part_limit, total_limit - slides_total),
+                                pwd_bytes,
+                                max_dict_size=zip_lzma_dict_ceiling(part_limit),
+                            )
+                        except ZipMemberBudgetExceeded as e:
+                            if on_read_barrier is not None:
+                                on_read_barrier(
+                                    SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                    f"{path.name}|{name}: {e}",
+                                )
+                            return finalize("")
+                        except ZipMemberReadFailure as e:
+                            # Pre-check already records encrypted_no_password
+                            # once per file; do not duplicate here (#2569 B17).
+                            if e.reason == SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD:
                                 continue
-                            slides_total += len(raw)
-                            if slides_total > total_limit:
-                                if on_read_barrier is not None:
-                                    on_read_barrier(
-                                        SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                                        f"{path.name}: total slide size exceeded ({slides_total} > {total_limit})",
-                                    )
-                                return finalize("")
-                            data = raw.decode("utf-8", errors="replace")
-                            import re
+                            if on_read_barrier is not None:
+                                on_read_barrier(
+                                    e.reason, f"{path.name}|{name}: {e.detail}"
+                                )
+                            continue
+                        slides_total += len(raw)
+                        if slides_total > total_limit:
+                            if on_read_barrier is not None:
+                                on_read_barrier(
+                                    SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                    f"{path.name}: total slide size exceeded ({slides_total} > {total_limit})",
+                                )
+                            return finalize("")
+                        data = raw.decode("utf-8", errors="replace")
+                        import re
 
-                            parts.append(re.sub(r"<[^>]+>", " ", data))
-                    return finalize(" ".join(parts)[:max_chars])
-            except Exception:
-                return finalize("")
+                        parts.append(re.sub(r"<[^>]+>", " ", data))
+                return finalize(" ".join(parts)[:max_chars])
         if ext == ".msg":
-            try:
-                import extract_msg
+            import extract_msg
 
-                msg = extract_msg.Message(path)
+            msg = extract_msg.Message(path)
+            try:
                 body = (msg.body or "") + " " + (msg.subject or "")
                 for att in (msg.attachments or [])[:3]:
                     body += " " + (getattr(att, "longFilename", "") or "")
+            finally:
                 msg.close()
-                return finalize(body[:max_chars])
-            except Exception:
-                return finalize("")
+            return finalize(body[:max_chars])
         if ext in (".eml", ".mht", ".mhtml"):
             with open(path, "r", encoding="utf-8", errors="replace") as f:
                 return finalize(f.read(max_chars))
@@ -1859,7 +1858,7 @@ def _read_text_sample(
                 sample_epub_text(
                     path,
                     max_chars,
-                    on_read_barrier,
+                    _barrier,
                     max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE,
                 )
             )
@@ -1873,26 +1872,48 @@ def _read_text_sample(
         if ext == ".parquet":
             from connectors.data_soup_formats import sample_parquet_text
 
-            return finalize(sample_parquet_text(path, max_chars))
+            return finalize(sample_parquet_text(path, max_chars, _barrier))
         if ext == ".feather":
             from connectors.data_soup_formats import sample_feather_text
 
-            return finalize(sample_feather_text(path, max_chars))
+            return finalize(sample_feather_text(path, max_chars, _barrier))
         if ext == ".orc":
             from connectors.data_soup_formats import sample_orc_text
 
-            return finalize(sample_orc_text(path, max_chars))
+            return finalize(sample_orc_text(path, max_chars, _barrier))
         if ext == ".avro":
             from connectors.data_soup_formats import sample_avro_text
 
-            return finalize(sample_avro_text(path, max_chars))
+            return finalize(sample_avro_text(path, max_chars, _barrier))
         if ext == ".dbf":
             from connectors.data_soup_formats import sample_dbf_text
 
-            return finalize(sample_dbf_text(path, max_chars))
+            return finalize(sample_dbf_text(path, max_chars, _barrier))
         # .sqlite, .db, .accdb, .mdb: path/name only for text; SQLite files scanned as DB in run() when scan_sqlite_as_db
         return finalize("")
-    except Exception:
+    except Exception as e:
+        # C1 (5.30): single outer classifier for every read error that escapes a
+        # branch. Reasons already exist; no new reason code (DEC-2).
+        if isinstance(e, ImportError):
+            # ModuleNotFoundError is a subclass of ImportError
+            from core.validation import clean_error
+
+            msg = clean_error(e)[:200]
+            _barrier(
+                "missing_optional_dependency",
+                f"{path.name}: no reader installed for {ext}: {msg}",
+            )
+        elif isinstance(e, PermissionError):
+            _barrier(
+                "permission_denied",
+                f"{path.name}: permission denied while reading",
+            )
+        else:
+            # No str(e) here: readers of .msg/.docx may quote file content.
+            _barrier(
+                SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
+                f"{path.name}: unreadable {ext} file ({type(e).__name__})",
+            )
         return finalize("")
 
 

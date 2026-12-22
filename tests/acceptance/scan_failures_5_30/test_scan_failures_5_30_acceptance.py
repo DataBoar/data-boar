@@ -88,7 +88,7 @@ def _make_encrypted_docx(
     raw = path.read_bytes()
     out = io.BytesIO()
     OOXMLFile(io.BytesIO(raw)).encrypt(password, out)
-    path.write_bytes(out.read())
+    path.write_bytes(out.getvalue())
 
 
 def _cites(row: dict, name: str) -> bool:
@@ -97,7 +97,6 @@ def _cites(row: dict, name: str) -> bool:
     return re.search(re.escape(name) + r"(?![A-Za-z0-9])", text) is not None
 
 
-@PENDING_5_30
 def test_A5_30_1_corrupted_docx_records_archive_read_error(tmp_path):
     data = tmp_path / "data"
     data.mkdir()
@@ -123,7 +122,6 @@ def test_A5_30_1_corrupted_docx_records_archive_read_error(tmp_path):
     assert not problems, problems
 
 
-@PENDING_5_30
 def test_A5_30_2_corrupted_pptx_records_archive_read_error(tmp_path):
     data = tmp_path / "data"
     data.mkdir()
@@ -149,7 +147,6 @@ def test_A5_30_2_corrupted_pptx_records_archive_read_error(tmp_path):
     assert not problems, problems
 
 
-@PENDING_5_30
 def test_A5_30_3_corrupted_msg_records_archive_read_error(tmp_path):
     data = tmp_path / "data"
     data.mkdir()
@@ -168,7 +165,6 @@ def test_A5_30_3_corrupted_msg_records_archive_read_error(tmp_path):
     assert not problems, problems
 
 
-@PENDING_5_30
 def test_A5_30_4_encrypted_docx_without_password_records_one_row(tmp_path):
     """A5.30-4: an msoffcrypto-encrypted .docx scanned with an empty
     ``file_passwords`` must record exactly one ``encrypted_no_password`` row
