@@ -73,17 +73,16 @@ _B64TOKEN_RE = r"[A-Za-z0-9\-._~+/]+=*"
 
 # Pre-compiled regex for rule 3: "key": "value" (JSON or dict repr)
 # Keys are both closed lists. Key and value quotes are independent (repr mixes
-# them) and the value may carry a bytes prefix. A closed value may span lines
-# (PEM keys) when a delimiter follows its closing quote; otherwise the value is
-# treated as unterminated and masked to the end of the text (fail closed).
+# them) and the value may carry a bytes prefix. A quote closes the value only when
+# a delimiter or the end of the text follows; otherwise the value is treated as
+# unterminated and masked to the end of the text (fail closed).
 _JSON_KEY_ALTS = "|".join(
     re.escape(k) for k in dict.fromkeys(_SECRET_JSON_KEYS + _SECRET_HEADER_NAMES)
 )
 _JSON_PATTERN = re.compile(
     rf"""(?i)(?P<kq>["'])(?P<key>{_JSON_KEY_ALTS})(?P=kq)(?P<ws1>\s*):(?P<ws2>\s*)"""
     r"""(?P<b>b?)(?P<vq>["'])"""
-    r"""(?:(?:\\.|(?!(?P=vq))[^\\\r\n])*(?P<close>(?P=vq))"""
-    r"""|(?:\\[\s\S]|(?!(?P=vq))[^\\])*(?P<close_ml>(?P=vq))(?=\s*(?:[,}\])]|\Z))"""
+    r"""(?:(?:\\[\s\S]|(?!(?P=vq))[^\\])*(?P<close>(?P=vq))(?=\s*(?:[,}\])]|\Z))"""
     r"""|[\s\S]*)"""
 )
 
@@ -158,8 +157,8 @@ def redact_secrets_for_log(text: str | None) -> str:
 
     Rules (in order, C2):
     1. URL with user:password@
+    3. JSON/dict-repr "key": "value" with closed secret key list (runs first)
     2. key=value (password, pass, api_key, client_secret, token)
-    3. JSON/dict-repr "key": "value" with closed secret key list
     4. Header "Name: value" with closed credential header name list
     5. Bearer <token> with length+char-class criterion
     """
@@ -174,6 +173,14 @@ def redact_secrets_for_log(text: str | None) -> str:
         out,
         flags=re.IGNORECASE,
     )
+
+    # Rule 3: JSON/dict-repr "key": "value" — only mask value
+    def _json_replacer(m: re.Match[str]) -> str:
+        key = f"{m['kq']}{m['key']}{m['kq']}{m['ws1']}:{m['ws2']}"
+        return f"{key}{m['b']}{m['vq']}***REDACTED***{m['close'] or ''}"
+
+    out = _JSON_PATTERN.sub(_json_replacer, out)
+
     # Rule 2: password=, pass=, api_key=, client_secret=, token= (key=value)
     out = re.sub(
         r"(password|pass|api_key|client_secret|token)(\s*=\s*)([^\s&]+)",
@@ -181,15 +188,6 @@ def redact_secrets_for_log(text: str | None) -> str:
         out,
         flags=re.IGNORECASE,
     )
-
-    # Rule 3: JSON/dict-repr "key": "value" — only mask value
-    def _json_replacer(m: re.Match[str]) -> str:
-        key = f"{m['kq']}{m['key']}{m['kq']}{m['ws1']}:{m['ws2']}"
-        return (
-            f"{key}{m['b']}{m['vq']}***REDACTED***{m['close'] or m['close_ml'] or ''}"
-        )
-
-    out = _JSON_PATTERN.sub(_json_replacer, out)
 
     # Rule 4: Header "Name: value" — mask value to end of line
     # Preserve exact colon and whitespace from input

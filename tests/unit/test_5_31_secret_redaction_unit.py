@@ -280,3 +280,16 @@ def test_multiline_and_broken_quoted_secret_is_masked(text):
     out = redact_secrets_for_log(text.replace("{s}", value))
     assert value not in out
     assert "***REDACTED***" in out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{{"connection_string": "Server=db;Password=abc", "client_secret": "{s}"}}',
+        '{{"token": "abc, "password": "{s}"}}',
+        "{{'token': 'x password=abc', 'client_secret': '{s}'}}",
+    ],
+)
+def test_neighbour_secret_survives_no_parser_desync(text):
+    value = "sentinel-" + "not-a-real-value"
+    assert value not in redact_secrets_for_log(text.format(s=value))
