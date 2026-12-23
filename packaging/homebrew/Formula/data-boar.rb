@@ -10,8 +10,8 @@ class DataBoar < Formula
 
   desc "Discover personal and sensitive data across files, databases, and APIs"
   homepage "https://github.com/DataBoar/data-boar"
-  url "https://files.pythonhosted.org/packages/ad/ad/ea0ff6e770702ffe24bc374209e73dd9812d42bb7cc13e6c3eab29c776ec/data_boar-1.7.4.post12.tar.gz"
-  sha256 "3e67e81d2e1d381780dc21240e6dfbb596fe8b3a32700e7aa2386daabdc17ec0"
+  url "https://files.pythonhosted.org/packages/1e/5a/8a1ee063ec18e65dd2c62869d0ef1c322e294d3dfb2a6dd8b022b55b07e9/data_boar-1.8.1.tar.gz"
+  sha256 "ef9c05ec0b2de937e3ee4ab1e6cca1531c929f01041d0dda6fb29fc36274d46b"
   license "BSD-3-Clause"
 
   livecheck do
