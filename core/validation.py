@@ -26,6 +26,82 @@ MAX_TENANT_TECHNICIAN_LENGTH = 255
 # adding new built-in high-confidence patterns intended for log redaction.
 _PII_LOG_PATTERNS: tuple[Pattern[str], ...] | None = None
 
+# ---- 5.31: secret redaction constants and compiled regex ----
+
+# Rule 3: JSON/dict-repr quoted pairs - closed key list from code grep (C2 rule 3)
+_SECRET_JSON_KEYS = (
+    "password",
+    "passwd",
+    "secret",
+    "client_secret",
+    "client_assertion",
+    "token",
+    "access_token",
+    "refresh_token",
+    "id_token",
+    "session_token",
+    "sas_token",
+    "api_key",
+    "apikey",
+    "app_key",
+    "appkey",
+    "application_key",
+    "applicationkey",
+    "account_key",
+    "secret_access_key",
+    "aws_secret_access_key",
+    "private_key",
+    "connection_string",
+    "authorization",
+)
+
+# Rule 4: Header credential names - closed name list from code grep (C2 rule 4)
+_SECRET_HEADER_NAMES = (
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "set-cookie",
+    "x-api-key",
+    "api-key",
+    "dd-api-key",
+    "dd-application-key",
+    "x-auth-token",
+)
+
+# Rule 5: Bearer token alphabet per RFC 6750 b64token = [A-Za-z0-9-._~+/]+ with optional =
+_B64TOKEN_RE = r"[A-Za-z0-9\-._~+/]+=*"
+
+# Pre-compiled regex for rule 3: "key": "value" (JSON or dict repr)
+# Keys are both closed lists. Key and value quotes are independent (repr mixes
+# them) and the value may carry a bytes prefix. A quote closes the value only when
+# a delimiter or the end of the text follows; otherwise the value is treated as
+# unterminated and masked to the end of the text (fail closed).
+_JSON_KEY_ALTS = "|".join(
+    re.escape(k) for k in dict.fromkeys(_SECRET_JSON_KEYS + _SECRET_HEADER_NAMES)
+)
+_JSON_PATTERN = re.compile(
+    rf"""(?i)(?P<kq>["'])(?P<key>{_JSON_KEY_ALTS})(?P=kq)(?P<ws1>\s*):(?P<ws2>\s*)"""
+    r"""(?P<b>b?)(?P<vq>["'])"""
+    r"""(?:(?:\\[\s\S]|(?!(?P=vq))[^\\])*(?P<close>(?P=vq))(?=\s*(?:[,}\])]|\Z))"""
+    r"""|[\s\S]*)"""
+)
+
+# Pre-compiled regex for rule 4: header "Name: value"
+# Name not preceded by word char or hyphen; followed by colon; value to end of line
+# Capture the whitespace after colon to preserve it
+# Sorted by length descending to match longer names first (e.g., proxy-authorization before proxy)
+_HEADER_NAME_ALTS = "|".join(
+    re.escape(n) for n in sorted(_SECRET_HEADER_NAMES, key=len, reverse=True)
+)
+_HEADER_PATTERN = re.compile(
+    rf"(?i)(?<![\w-])(?P<name>{_HEADER_NAME_ALTS})(?P<colon>:)(?P<ws>[ \t]*)(?P<val>.*)"
+)
+
+# Pre-compiled regex for rule 5: Bearer token
+# Bearer + space/tab + b64token, not preceded by word char or hyphen
+# Only mask if token (without trailing =) has >=8 chars with at least one non-letter, or >=20 chars
+_BEARER_PATTERN = re.compile(rf"(?i)(?<![\w-])Bearer[ \t]+(?P<token>{_B64TOKEN_RE})")
+
 
 def _pii_regexes_for_log() -> tuple[Pattern[str], ...]:
     global _PII_LOG_PATTERNS
@@ -78,25 +154,63 @@ def redact_secrets_for_log(text: str | None) -> str:
     Return a copy of text safe for logging: mask passwords, API keys, connection URLs
     with credentials, and similar secrets. Used for failure details and any log message
     that might contain config or exception content.
+
+    Rules (in order, C2):
+    1. URL with user:password@
+    3. JSON/dict-repr "key": "value" with closed secret key list (runs first)
+    2. key=value (password, pass, api_key, client_secret, token)
+    4. Header "Name: value" with closed credential header name list
+    5. Bearer <token> with length+char-class criterion
     """
     if not text:
         return ""
 
     out = text
-    # Connection URL with user:password@ (e.g. postgresql://u:secret@host/db)
+    # Rule 1: Connection URL with user:password@ (e.g. postgresql://u:secret@host/db)
     out = re.sub(
         r"([a-z][a-z0-9+.-]*://)([^@\s]+)(@[^\s]+)",
         r"\1***REDACTED***\3",
         out,
         flags=re.IGNORECASE,
     )
-    # password=, pass=, api_key=, client_secret=, token= (key=value)
+
+    # Rule 3: JSON/dict-repr "key": "value" — only mask value
+    def _json_replacer(m: re.Match[str]) -> str:
+        key = f"{m['kq']}{m['key']}{m['kq']}{m['ws1']}:{m['ws2']}"
+        return f"{key}{m['b']}{m['vq']}***REDACTED***{m['close'] or ''}"
+
+    out = _JSON_PATTERN.sub(_json_replacer, out)
+
+    # Rule 2: password=, pass=, api_key=, client_secret=, token= (key=value)
     out = re.sub(
         r"(password|pass|api_key|client_secret|token)(\s*=\s*)([^\s&]+)",
         r"\1\2***REDACTED***",
         out,
         flags=re.IGNORECASE,
     )
+
+    # Rule 4: Header "Name: value" — mask value to end of line
+    # Preserve exact colon and whitespace from input
+    def _header_replacer(m: re.Match[str]) -> str:
+        name = m.group("name")
+        ws = m.group("ws")
+        return f"{name}:{ws}***REDACTED***"
+
+    out = _HEADER_PATTERN.sub(_header_replacer, out)
+
+    # Rule 5: Bearer <token> — mask if token meets criteria
+    def _bearer_replacer(m: re.Match[str]) -> str:
+        token = m.group("token")
+        # Remove trailing = for length check
+        token_no_eq = token.rstrip("=")
+        # Criterion: >=8 chars with at least one non-letter, OR >=20 chars
+        has_non_letter = any(not c.isalpha() for c in token_no_eq)
+        if (len(token_no_eq) >= 8 and has_non_letter) or len(token_no_eq) >= 20:
+            return "Bearer ***REDACTED***"
+        return m.group(0)  # no mask
+
+    out = _BEARER_PATTERN.sub(_bearer_replacer, out)
+
     return out
 
 

@@ -39,7 +39,7 @@ Varreduras em filesystem **sempre** usam **caminho e nome do arquivo**. O **text
 
 **O que você ganha:** O mammoth lê **Office Open XML empacotado em ZIP** (a mesma família de contêiner que `.docx`). Isso cobre alguns `.doc` reais que são OOXML de fato, ou que foram renomeados.
 
-**Limitação:** O `.doc` **binário Word 97-2003** (arquivo composto OLE) **não** é ZIP; o mammoth em geral **não** abre, então a **amostra de conteúdo fica vazia** e só o nome/caminho entra nos achados.
+**Limitação:** O `.doc` **binário Word 97-2003** (arquivo composto OLE) **não** é ZIP; o mammoth em geral **não** abre, então a **amostra de conteúdo fica vazia**, só o nome/caminho entra nos achados, e o arquivo fica registrado em `scan_failures` (`archive_read_error`, ou `missing_optional_dependency` sem o `mammoth`).
 
 ### Extração nativa de corpo em `.doc` OLE/CFBF — decisão won't-fix
 

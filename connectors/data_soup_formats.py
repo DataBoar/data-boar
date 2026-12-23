@@ -159,84 +159,79 @@ def sample_epub_text(
     return out[:max_chars]
 
 
-def sample_parquet_text(path: Path, max_chars: int) -> str:
-    try:
-        import pyarrow.parquet as pq  # type: ignore[import-untyped]
-    except ImportError:
-        return ""
-    try:
-        pf = pq.ParquetFile(path)
-        parts: list[str] = [str(pf.schema_arrow)[:800]]
-        if pf.num_row_groups > 0:
-            table = pf.read_row_group(0)
-            parts.append(str(table.slice(0, 48).to_pydict()))
-        return " ".join(parts)[:max_chars]
-    except Exception:
-        return ""
+def sample_parquet_text(
+    path: Path,
+    max_chars: int,
+    on_read_barrier: Callable[[str, str], None] | None = None,
+) -> str:
+    import pyarrow.parquet as pq  # type: ignore[import-untyped]
+
+    pf = pq.ParquetFile(path)
+    parts: list[str] = [str(pf.schema_arrow)[:800]]
+    if pf.num_row_groups > 0:
+        table = pf.read_row_group(0)
+        parts.append(str(table.slice(0, 48).to_pydict()))
+    return " ".join(parts)[:max_chars]
 
 
-def sample_feather_text(path: Path, max_chars: int) -> str:
-    try:
-        import pyarrow.feather as feather  # type: ignore[import-untyped]
-    except ImportError:
-        return ""
-    try:
-        t = feather.read_table(path)
-        return str(t.slice(0, 50).to_pydict())[:max_chars]
-    except Exception:
-        return ""
+def sample_feather_text(
+    path: Path,
+    max_chars: int,
+    on_read_barrier: Callable[[str, str], None] | None = None,
+) -> str:
+    import pyarrow.feather as feather  # type: ignore[import-untyped]
+
+    t = feather.read_table(path)
+    return str(t.slice(0, 50).to_pydict())[:max_chars]
 
 
-def sample_orc_text(path: Path, max_chars: int) -> str:
-    try:
-        import pyarrow.orc as orc  # type: ignore[import-untyped]
-    except ImportError:
-        return ""
-    try:
-        with orc.ORCFile(path) as f:
-            t = f.read()
-        return str(t.slice(0, 50).to_pydict())[:max_chars]
-    except Exception:
-        return ""
+def sample_orc_text(
+    path: Path,
+    max_chars: int,
+    on_read_barrier: Callable[[str, str], None] | None = None,
+) -> str:
+    import pyarrow.orc as orc  # type: ignore[import-untyped]
+
+    with orc.ORCFile(path) as f:
+        t = f.read()
+    return str(t.slice(0, 50).to_pydict())[:max_chars]
 
 
-def sample_avro_text(path: Path, max_chars: int) -> str:
-    try:
-        import fastavro  # type: ignore[import-untyped]
-    except ImportError:
-        return ""
-    try:
-        with open(path, "rb") as fo:
-            reader = fastavro.reader(fo)
-            schema = str(reader.schema)[:800]
-            rows: list[str] = []
-            for i, rec in enumerate(reader):
-                rows.append(str(rec)[:400])
-                if i >= 24:
-                    break
-            return (schema + " " + " ".join(rows))[:max_chars]
-    except Exception:
-        return ""
+def sample_avro_text(
+    path: Path,
+    max_chars: int,
+    on_read_barrier: Callable[[str, str], None] | None = None,
+) -> str:
+    import fastavro  # type: ignore[import-untyped]
 
-
-def sample_dbf_text(path: Path, max_chars: int) -> str:
-    try:
-        from dbfread import DBF  # type: ignore[import-untyped]
-    except ImportError:
-        return ""
-    try:
-        table = DBF(
-            str(path),
-            encoding="utf-8",
-            ignore_missing_memofile=True,
-            char_decode_errors="replace",
-        )
-        field_names = [str(getattr(f, "name", f)) for f in table.fields[:80]]
-        parts: list[str] = [" ".join(field_names)]
-        for i, rec in enumerate(table):
-            parts.append(" ".join(str(v) for v in rec.values())[:500])
-            if i >= 40:
+    with open(path, "rb") as fo:
+        reader = fastavro.reader(fo)
+        schema = str(reader.schema)[:800]
+        rows: list[str] = []
+        for i, rec in enumerate(reader):
+            rows.append(str(rec)[:400])
+            if i >= 24:
                 break
-        return " ".join(parts)[:max_chars]
-    except Exception:
-        return ""
+        return (schema + " " + " ".join(rows))[:max_chars]
+
+
+def sample_dbf_text(
+    path: Path,
+    max_chars: int,
+    on_read_barrier: Callable[[str, str], None] | None = None,
+) -> str:
+    from dbfread import DBF  # type: ignore[import-untyped]
+
+    table = DBF(
+        str(path),
+        encoding="utf-8",
+        ignore_missing_memofile=True,
+        char_decode_errors="replace",
+    )
+    field_names = [str(getattr(f, "name", f)) for f in table.fields[:80]]
+    parts: list[str] = [" ".join(field_names)]
+    for i, rec in enumerate(table):
+        parts.append(" ".join(str(v) for v in rec.values())[:500])
+        if i >= 40:
+            break
+    return " ".join(parts)[:max_chars]
