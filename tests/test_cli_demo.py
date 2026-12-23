@@ -109,3 +109,21 @@ def test_prepare_demo_workspace_loopback_host() -> None:
         import shutil
 
         shutil.rmtree(demo_dir, ignore_errors=True)
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"), [(None, "127.0.0.1"), ("0.0.0.0", "0.0.0.0")]
+)
+def test_demo_bind_host(monkeypatch, env, expected) -> None:
+    """#2544: host runs stay on loopback; only the image env widens the bind."""
+    from core.demo.runtime import demo_bind_host
+
+    monkeypatch.delenv("DATA_BOAR_DEMO_HOST", raising=False)
+    if env:
+        monkeypatch.setenv("DATA_BOAR_DEMO_HOST", env)
+    assert demo_bind_host() == expected
+
+
+def test_dockerfile_declares_demo_host_env() -> None:
+    content = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "ENV DATA_BOAR_DEMO_HOST=0.0.0.0" in content

@@ -141,6 +141,8 @@ COPY --from=builder --chown=65532:65532 /app/EXTRAS_MANIFEST.json /app/EXTRAS_MA
 ENV CONFIG_PATH=/data/config.yaml
 ENV PYTHONUNBUFFERED=1
 ENV API_HOST=0.0.0.0
+# demo must be reachable through -p; host runs do not set it
+ENV DATA_BOAR_DEMO_HOST=0.0.0.0
 ENV PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # Build-time contract reminder (cext absent in this image); harmless at runtime.
 ENV DISABLE_SQLALCHEMY_CEXT=1

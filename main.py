@@ -1417,7 +1417,11 @@ def main() -> None:
                 file=sys.stderr,
             )
             sys.exit(2)
-        from core.demo.runtime import prepare_demo_workspace, print_demo_banner
+        from core.demo.runtime import (
+            demo_bind_host,
+            prepare_demo_workspace,
+            print_demo_banner,
+        )
 
         demo_dir, config_path, _preloaded = prepare_demo_workspace(
             port=args.port,
@@ -1428,10 +1432,10 @@ def main() -> None:
         args.allow_insecure_http = True
         if args.host and args.host not in ("127.0.0.1", "localhost", "::1"):
             print(
-                f"[demo] Ignoring --host {args.host!r}; demo binds loopback only.",
+                f"[demo] Ignoring --host {args.host!r}; demo chooses its own bind address.",
                 file=sys.stderr,
             )
-        args.host = "127.0.0.1"
+        args.host = demo_bind_host()
         print_demo_banner(args.port, demo_dir)
 
     if reconcile_anchor and (
@@ -2284,7 +2288,13 @@ def main() -> None:
 
         api_cfg = config.get("api", {})
         if demo_mode:
-            api_cfg = {**api_cfg, "host": "127.0.0.1", "allow_insecure_http": True}
+            from core.demo.runtime import demo_bind_host
+
+            api_cfg = {
+                **api_cfg,
+                "host": demo_bind_host(),
+                "allow_insecure_http": True,
+            }
             config["api"] = api_cfg
         if bool(api_cfg.get("require_api_key")) and not effective_api_key_configured(
             api_cfg
