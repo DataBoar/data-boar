@@ -25,12 +25,13 @@ NAMES = [
 class _Sink:
     def __init__(self) -> None:
         self.failures: list[tuple[str, str]] = []
+        self.findings: list[dict] = []
 
     def save_failure(self, target_name: str, reason: str, details: str) -> None:
         self.failures.append((reason, details))
 
     def save_finding(self, *args, **kwargs) -> None:
-        pass
+        self.findings.append(kwargs)
 
 
 @pytest.mark.parametrize(
@@ -53,3 +54,5 @@ def test_legacy_encrypted_odf_always_records_a_failure(
     ).run()
     assert [reason for reason, _ in sink.failures] == ["decrypt_error"]
     assert name in sink.failures[0][1]
+    # Unread content must never produce a finding (#2646).
+    assert sink.findings == []
