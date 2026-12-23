@@ -4,6 +4,8 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 
 ## Unreleased
 
+- **Unread encrypted ODF no longer produces findings (#2646):** an ODF that could not be decrypted records only the scan failure.
+- **S3-compatible storage (#2519) and Docker demo (#2544):** USAGE documents self-hosted HTTPS and internal HTTP endpoints; the README demo command uses `--network host`.
 - **Secret redaction widened (#2611):** failure details and logs now mask credential headers (`Nome: valor`), JSON/dict-repr secret pairs (`"chave": "valor"`), and `Bearer <token>` tokens (length+char-class backstop to 5.29 value-based masking). Closed name/key lists from code grep; no ReDoS.
 
 - **Unreadable documents and data formats are reported (#2610):** `.docx`, `.doc`, `.pptx`, `.msg`, `.eml`, and the data formats (`.parquet`, `.feather`, `.orc`, `.avro`, `.dbf`), previously ignored in silence, now appear in `scan_failures`: `archive_read_error` when the content is unreadable, `missing_optional_dependency` when no reader is installed. Expect new entries after upgrading: a binary Word 97-2003 `.doc` that used to look clean is now reported.

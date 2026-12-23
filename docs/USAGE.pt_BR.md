@@ -1440,7 +1440,36 @@ Use `driver: s3_compatible` e `endpoint_url` (muitas vezes `addressing_style: pa
 
 **Não testado contra MinIO real ou outros appliances** sem a sua própria prova. A evidência local do operador usou **SeaweedFS 4.54** (API compatível com S3), não MinIO.
 
-**Endpoint interno por HTTP sem TLS** (somente `s3_compatible`): `allow_private_networks: true` permite que o alvo acesse um endereço privado; `allow_insecure_http: true` aceita, além disso, um `endpoint_url` com `http://`. As credenciais e o conteúdo dos objetos trafegam então sem criptografia, a varredura emite um aviso e o inventário registra `transport_security: none`.
+### Exemplo — Endpoint S3-compatível auto-hospedado (HTTPS, ex.: SeaweedFS com TLS)
+
+O operador validou o conector S3 contra AWS S3, **SeaweedFS 4.54** e JuiceFS. O arquivo de evidência guardado neste repositório cobre o SeaweedFS por HTTPS com certificado autoassinado (2026-11-20): [object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md](ops/evidence/object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md). MinIO e Cloudflare R2 **não foram testados contra o serviço real**.
+
+```yaml
+- name: "seaweedfs-https"
+  type: object_storage
+  driver: s3_compatible
+  bucket: databoar-sintetico
+  region: us-east-1
+  endpoint_url: https://127.0.0.1:19443
+  addressing_style: path
+  auth:
+    access_key_id_from_env: DATA_BOAR_S3_ACCESS_KEY_ID
+    secret_access_key_from_env: DATA_BOAR_S3_SECRET_ACCESS_KEY
+  allow_private_networks: true      # obrigatório para endpoints RFC1918 / loopback
+  connect_timeout_seconds: 10
+  read_timeout_seconds: 60
+  max_objects: 10000
+  max_download_bytes: 1073741824
+  max_object_bytes: 104857600
+```
+
+- **TLS:** O exemplo usa certificado auto-assinado com `SSL_CERT_FILE` apontando para a CA local (sem `verify_ssl: false` no config). O driver nunca desabilita a verificação TLS.
+- **`allow_private_networks: true`** é obrigatório porque o endpoint resolve para endereço de loopback (`127.0.0.1`).
+- **`addressing_style: path`** é o padrão e funciona com SeaweedFS; `virtual` também é aceito.
+
+### Exemplo — Endpoint S3-compatível interno (HTTP sem TLS)
+
+Somente no `s3_compatible`, defina **ambos** `allow_private_networks: true` e `allow_insecure_http: true` para usar um endpoint `http://` em texto simples contra um endereço privado (RFC1918/ULA). O resolvedor deve devolver um endereço privado; IPs públicos são recusados. Endereços link-local (`169.254.0.0/16`) e de metadados de nuvem são recusados mesmo com as duas flags. A varredura emite um aviso e o inventário registra `transport_security: none`.
 
 ```yaml
 - name: "internal-s3-http"
@@ -1451,10 +1480,17 @@ Use `driver: s3_compatible` e `endpoint_url` (muitas vezes `addressing_style: pa
   endpoint_url: http://s3.internal.example:9000
   allow_insecure_http: true
   allow_private_networks: true
-  auth: {access_key_id_from_env: DATA_BOAR_S3_ACCESS_KEY_ID, secret_access_key_from_env: DATA_BOAR_S3_SECRET_ACCESS_KEY}
+  auth:
+    access_key_id_from_env: DATA_BOAR_S3_ACCESS_KEY_ID
+    secret_access_key_from_env: DATA_BOAR_S3_SECRET_ACCESS_KEY
 ```
 
-**Continua recusado:** `http://` sem as duas opções; por HTTP, qualquer host que resolva para um endereço não privado (inclusive público); endereços link-local e de metadados de nuvem, mesmo com as duas opções; redirecionamentos (nunca seguidos); e `allow_insecure_http` em `driver: s3`.
+**Continua recusado:**
+- `http://` sem as duas flags
+- Por HTTP, qualquer host que resolva para endereço não privado (inclusive público)
+- Endereços link-local (`169.254.0.0/16`) e de metadados de nuvem, mesmo com as duas flags
+- Redirecionamentos (nunca seguidos)
+- `allow_insecure_http` em `driver: s3`
 
 ### Exemplo — Cloudflare R2 (não testado contra o serviço R2 real)
 

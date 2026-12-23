@@ -1257,6 +1257,15 @@ EXTENSION_MIME = {
 }
 
 
+def _is_unread_encrypted_odf(ext: str, content: str, reasons: set[str]) -> bool:
+    """True when an encrypted ODF was not read: detection has nothing to judge (#2646)."""
+    return (
+        not content
+        and ext.lower() in (".odt", ".ods", ".odp")
+        and bool(reasons & {"decrypt_error", "encrypted_no_password"})
+    )
+
+
 def _read_text_sample(
     path: Path,
     ext: str,
@@ -2370,7 +2379,10 @@ class FilesystemConnector:
         except OSError:  # noqa: BLE001
             pass  # stat() best-effort for file-identity metadata
 
+        barrier_reasons: set[str] = set()
+
         def _record_read_barrier(reason: str, details: str) -> None:
+            barrier_reasons.add(reason)
             sink.save_failure(target_name, reason, details)
 
         content = _read_text_sample(
@@ -2389,6 +2401,8 @@ class FilesystemConnector:
             max_total_uncompressed=self.max_total_uncompressed,
             max_expansion_ratio=self.max_expansion_ratio,
         )
+        if _is_unread_encrypted_odf(effective_ext, content, barrier_reasons):
+            return
         res = self.scanner.scan_file_content(content, file_path)
         if res is None:
             return
@@ -2710,9 +2724,16 @@ def scan_archive_at_path(
                     ext_use, use_content_type, tmp_path
                 )
 
+                barrier_reasons: set[str] = set()
+
                 def _on_read_barrier(
-                    reason: str, details: str, *, _member: str = member_name
+                    reason: str,
+                    details: str,
+                    *,
+                    _member: str = member_name,
+                    _reasons: set[str] = barrier_reasons,
                 ) -> None:
+                    _reasons.add(reason)
                     db_manager.save_failure(
                         target_name,
                         reason,
@@ -2735,6 +2756,8 @@ def scan_archive_at_path(
                     max_total_uncompressed=max_total_uncompressed,
                     max_expansion_ratio=max_expansion_ratio,
                 )
+                if _is_unread_encrypted_odf(ext_use, content, barrier_reasons):
+                    continue
                 res = scanner.scan_file_content(content, member_name)
                 if res is None:
                     continue
