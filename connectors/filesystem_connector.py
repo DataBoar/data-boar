@@ -150,7 +150,7 @@ def _read_password_protected_office(
             buffer=decrypted,
             display_name=path.name,
         ):
-            return None
+            return ""
     elif ext == ".xls":
         if not _check_decrypted_buffer_limits(
             decrypted,
@@ -644,10 +644,10 @@ def _read_password_protected_odf14(
     try:
         inner_total = sum(info.file_size for info in inner_zip.infolist())
         if inner_total > MAX_INNER_TOTAL:
-            budget_fail(
+            return fail(
+                "decrypt_error",
                 f"inner package total size {inner_total} exceeds limit {MAX_INNER_TOTAL}",
             )
-            return ""
     except Exception:
         return fail("decrypt_error", "unreadable inner package manifest")
 

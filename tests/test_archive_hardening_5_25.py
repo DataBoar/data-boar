@@ -412,3 +412,33 @@ def test_D5_25_11_odf14_max_total_uncompressed_bounds_the_decrypted_package(tmp_
     text, barriers = _odf14_call(path, _PASSWORD, max_total_uncompressed=1048576)
     assert _CPF not in text
     assert any(reason == "archive_budget_exceeded" for reason, _ in barriers), barriers
+    # The document pre-check refuses first, so the MAX_PLAIN branch ("decrypted
+    # package exceeds size limit") is not reachable from this case. Design gap for
+    # the architect (review S1 of #2634); this asserts what the case does reach.
+    assert any(
+        "decompression budget exceeded" in (detail or "") for _, detail in barriers
+    ), barriers
+
+
+def test_clean_error_masks_the_longest_secret_first():
+    """S5 of #2634: a short secret that prefixes a longer one must not leave a suffix."""
+    from core.validation import clean_error
+
+    longer = "redactme-redactme-TAIL"
+    out = clean_error(
+        RuntimeError(f"connect failed: {longer}"),
+        known_secrets=["redactme", longer],
+    )
+    assert "TAIL" not in out, out
+    assert "redactme" not in out, out
+
+
+def test_clean_error_secret_crossing_max_length_is_masked_before_truncation():
+    """S2 of #2634: masking runs before the cut, so no secret fragment survives it."""
+    from core.validation import clean_error
+
+    secret = "s3cr3t-value-0123456789"
+    out = clean_error(
+        RuntimeError("x" * 20 + secret), known_secrets=[secret], max_length=30
+    )
+    assert "s3cr3t" not in out and "0123456789" not in out, out
