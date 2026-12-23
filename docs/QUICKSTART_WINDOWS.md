@@ -158,7 +158,8 @@ Se o instalador **reclamar de “compilar”** algo (raro — máquina bem antig
 <summary>Alternativa Docker (só se você JÁ usa Docker)</summary>
 
 ```powershell
-docker run --rm -p 127.0.0.1:8088:8088 fabioleitao/data_boar:latest demo
+# Requer "Enable host networking" nas configurações do Docker Desktop
+docker run --rm --network host fabioleitao/data_boar:latest demo
 ```
 
 Abra `http://127.0.0.1:8088`. O caminho **pipx** acima é o **recomendado** para este público; Docker fica de reserva.

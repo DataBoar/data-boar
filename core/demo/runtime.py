@@ -122,8 +122,3 @@ def prepare_demo_workspace(
         register_demo_cleanup(demo_dir)
 
     return demo_dir, config_path, config
-
-
-def demo_bind_host() -> str:
-    """Demo dashboard bind address: loopback, unless the container image sets it."""
-    return os.environ.get("DATA_BOAR_DEMO_HOST", "127.0.0.1")
