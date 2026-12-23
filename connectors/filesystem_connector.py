@@ -1262,7 +1262,7 @@ def _is_unread_encrypted_odf(ext: str, content: str, reasons: set[str]) -> bool:
     return (
         not content
         and ext.lower() in (".odt", ".ods", ".odp")
-        and "decrypt_error" in reasons
+        and bool(reasons & {"decrypt_error", "encrypted_no_password"})
     )
 
 
