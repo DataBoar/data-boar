@@ -41,7 +41,7 @@ OpenSSF Scorecard deste repositório (badge depois do publish; API JSON): [visua
 | **1.8.1** (GA **2026-12-23**: GitHub Release **`v1.8.1`**; PyPI **1.8.1** publicado sem o manifesto de integridade assinado, corrigido pela **1.8.1.post1**; Docker Hub ainda na **1.8.0**) | **Suportada** — última versão publicada |
 | **1.8.0** (GA **2026-11-01**: PyPI, Docker Hub `fabioleitao/data_boar` **1.8.0**, GitHub Release **`v1.8.0`**) | **Suportada** — versão estável anterior |
 | **1.7.4.x** (estável **1.7.4**, incluindo PyPI **1.7.4.postN**; Docker Hub `fabioleitao/data_boar` **1.7.4** / `latest` quando essas tags estão publicadas) <!-- politica 1.7.4.x pendente: operador --> | **Suportada** — correções de segurança nesta linha estável |
-| **`main`** (árvore de trabalho; atualmente **1.8.1.post1**, a versão da apresentação — só git, não é release) | **Suportada** — correções entram aqui primeiro, depois no estável quando couber |
+| **`main`** (árvore de trabalho; atualmente **1.8.1.post1**, a build para o PyPI da linha pública **1.8.1** — só git, não é release) | **Suportada** — correções entram aqui primeiro, depois no estável quando couber |
 
 **Não suportado:** tags e imagens **anteriores a 1.7.4**; forks ou imagens reconstruídas não oficiais; espelhos não oficiais; qualquer versão pública com quarto segmento “1.7.4.N” (este projeto não publica esse esquema — veja [docs/VERSIONING.pt_BR.md](docs/VERSIONING.pt_BR.md)).
 

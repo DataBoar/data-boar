@@ -18,7 +18,7 @@
 | **GitHub Release Latest** (published) | [**v1.8.1**](https://github.com/DataBoar/data-boar/releases/tag/v1.8.1) — title **Data Boar 1.8.1** (not pre-release), published **2026-12-23T23:04:07Z**. |
 | **Docker Hub** (published) | **`fabioleitao/data_boar:1.8.0`** + **`latest`** = `sha256:1f7a8a32b2fced12969382579721d6311a6b4f3fd98d2e6ffca921da47ec6ebc` (linux/amd64, ~281 MB compressed, pushed **2026-11-01T23:28Z**; `1.8.1` **not yet pushed**). |
 | **Wheelhouse** | [**`wheelhouse-x86-64-v1-2026-07-29`**](https://github.com/DataBoar/data-boar-site/releases/tag/wheelhouse-x86-64-v1-2026-07-29) — **58** `.whl` (incl. **14× `cp314t`**: 10 ML + 4 SQL extras `linux_x86_64`); predates `1.8.1`. |
-| **Next publishable** | **`1.8.1.post1`** — operator signs the integrity manifest manually (key TBD, ADR-0093), then TestPyPI → PyPI. Historical published line: **`1.7.4.post12`**. |
+| **Next publishable** | **`1.8.1.post1`** — operator signs the integrity manifest manually with the existing Ed25519 license-issuer key (ADR-0093, `scripts/sign-integrity-manifest.py`), then TestPyPI → PyPI. Historical published line: **`1.7.4.post12`**. |
 
 ---
 

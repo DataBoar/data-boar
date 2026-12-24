@@ -41,7 +41,7 @@ OpenSSF Scorecard for this repository (badge after publish; JSON API): [Scorecar
 | **1.8.1** (GA **2026-12-23**: GitHub Release **`v1.8.1`**; PyPI **1.8.1** shipped without the signed integrity manifest, fixed by **1.8.1.post1**; Docker Hub still at **1.8.0**) | **Supported** — latest published release |
 | **1.8.0** (GA **2026-11-01**: PyPI, Docker Hub `fabioleitao/data_boar` **1.8.0**, GitHub Release **`v1.8.0`**) | **Supported** — previous stable release |
 | **1.7.4.x** (stable **1.7.4**, including PyPI **1.7.4.postN**; Docker Hub `fabioleitao/data_boar` **1.7.4** / `latest` when those tags are published) <!-- politica 1.7.4.x pendente: operador --> | **Supported** — security fixes for this stable line |
-| **`main`** (working tree; currently **1.8.1.post1**, the presentation version — git-only, not a release) | **Supported** — fixes land here first, then stable as appropriate |
+| **`main`** (working tree; currently **1.8.1.post1**, the PyPI build of the public line **1.8.1** — git-only, not a release) | **Supported** — fixes land here first, then stable as appropriate |
 
 **Not supported:** tags and images **older than 1.7.4**; unofficial forks or rebuilt images; unofficial mirrors; any fourth-segment “1.7.4.N” public version (this project does not publish that scheme — see [docs/VERSIONING.md](docs/VERSIONING.md)).
 
