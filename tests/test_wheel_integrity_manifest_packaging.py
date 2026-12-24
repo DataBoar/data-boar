@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -83,6 +84,50 @@ def test_wheel_includes_integrity_manifest_when_file_exists_on_disk(
     assert _manifest_in_wheel(wheel), (
         f"{WHEEL_ENTRY_SUFFIX} missing from wheel; "
         "hatch must not drop git-ignored integrity_manifest.json"
+    )
+
+
+def _build_all(project_root: Path, out_dir: Path) -> list[Path]:
+    """Mirror publish-pypi.yml: plain `uv build` (sdist + wheel, wheel built from sdist)."""
+    if shutil.which("uv") is None:
+        pytest.skip("uv is required to build the dist")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    result = subprocess.run(
+        ["uv", "build", "--out-dir", str(out_dir)],
+        cwd=project_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        pytest.fail(
+            f"uv build failed:\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+        )
+    return sorted(out_dir.iterdir())
+
+
+def _manifest_in_sdist(sdist: Path) -> bool:
+    with tarfile.open(sdist) as archive:
+        return any(name.endswith(WHEEL_ENTRY_SUFFIX) for name in archive.getnames())
+
+
+def test_plain_uv_build_ships_manifest_in_sdist_and_wheel(tmp_path: Path) -> None:
+    """B1 (PR #2652): the publish workflow runs plain `uv build`, which builds the
+    wheel from the sdist. The manifest must survive in BOTH artifacts, otherwise the
+    release ships unsigned even when the asset was attached and verified."""
+    stage = tmp_path / "src-plain-build"
+    _stage_tracked_tree(stage, include_manifest=True)
+    artifacts = _build_all(stage, tmp_path / "dist-plain-build")
+    sdists = [p for p in artifacts if p.name.endswith(".tar.gz")]
+    wheels = [p for p in artifacts if p.name.endswith(".whl")]
+    assert len(sdists) == 1, f"expected one sdist, got {artifacts!r}"
+    assert len(wheels) == 1, f"expected one wheel, got {artifacts!r}"
+    assert _manifest_in_sdist(sdists[0]), (
+        f"{WHEEL_ENTRY_SUFFIX} missing from sdist; add it to "
+        "[tool.hatch.build.targets.sdist] artifacts"
+    )
+    assert _manifest_in_wheel(wheels[0]), (
+        f"{WHEEL_ENTRY_SUFFIX} missing from wheel built by plain uv build"
     )
 
 
