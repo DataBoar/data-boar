@@ -1,7 +1,7 @@
 name: data-boar-shares
 arch: ${NFPM_ARCH}
 platform: linux
-version: 1.8.1.post1
+version: ${NFPM_VERSION}
 version_schema: none
 release: '1'
 section: utils
@@ -28,7 +28,7 @@ overrides:
     - data-boar = 1.8.1.post1-1
   apk:
     depends:
-    - data-boar=1.8.1.post1-r1
+    - data-boar=1.8.1_p1-r1
   archlinux:
     depends:
     - data-boar=1.8.1.post1-1
