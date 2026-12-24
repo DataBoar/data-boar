@@ -64,16 +64,25 @@ def pep440_to_xbps_version(pep440: str) -> str:
     """Map PEP 440 to a void-packages ``version=`` token (no hyphen).
 
     ``1.8.0-beta`` → ``1.8.0beta1``; ``1.8.0-rc1`` → ``1.8.0rc1``; stable unchanged.
+    ``1.8.1.post1`` (PyPI publish-counter post-release, ADR-0073) → unchanged:
+    dots are valid in a void-packages ``version=`` token, so no mapping is needed.
     """
     raw = pep440.strip()
     match = re.fullmatch(
-        r"(\d+(?:\.\d+)*)(?:-(alpha|beta|rc)(?:\.?(\d+))?)?$",
+        r"(\d+(?:\.\d+)*)(?:-(alpha|beta|rc)(?:\.?(\d+))?|\.post(\d+))?$",
         raw,
         flags=re.IGNORECASE,
     )
     if not match:
         raise ValueError(f"unsupported native version for xbps: {pep440!r}")
-    base, pre, num = match.group(1), match.group(2), match.group(3)
+    base, pre, num, post = (
+        match.group(1),
+        match.group(2),
+        match.group(3),
+        match.group(4),
+    )
+    if post:
+        return f"{base}.post{post}"
     if not pre:
         return base
     suffix = pre.lower()

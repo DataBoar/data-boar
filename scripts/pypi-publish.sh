@@ -54,6 +54,12 @@ case "$TARGET" in
     ;;
 esac
 
+# B2 (PR #2652): production PyPI is irreversible; it only ships from a release tag.
+if [[ "$TARGET" == "pypi" && ! "$REF" =~ ^v[0-9] ]]; then
+  echo "pypi-publish.sh: production PyPI needs a release tag: -r v<version> (got ref: $REF)" >&2
+  exit 2
+fi
+
 if ! command -v gh >/dev/null 2>&1; then
   echo "pypi-publish.sh: gh not on PATH (install GitHub CLI; gh auth login)" >&2
   exit 1

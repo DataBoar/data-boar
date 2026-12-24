@@ -79,6 +79,38 @@ jobs:
           packages: curl ca-certificates binutils file build-essential
           no-install-recommends: "true"
 
+      # S5 (PR #2652): the staged wheel reads core/licensing/integrity_manifest.json from
+      # this checkout, so the release manifest must be here before staging (ADR-0093;
+      # same fail-closed idiom as publish-pypi.yml). Untagged runs warn, as before.
+      - name: Fetch signed integrity manifest (ADR-0093; fail closed)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG="$RELEASE_TAG"
+          if [ -z "$TAG" ]; then
+            TAG="$(git describe --tags --exact-match 2>/dev/null || true)"
+          fi
+          if [ -n "$TAG" ] && ! [[ "$TAG" =~ ^v?[0-9][0-9A-Za-z.+_-]*$ ]]; then
+            echo "::error title=invalid release tag::Refusing to use unexpected tag name."
+            exit 1
+          fi
+          if [ -z "$TAG" ]; then
+            echo "::warning title=no signed integrity manifest::Not a tagged build; native packages ship without the ADR-0093 manifest (-alpha/TAMPER)."
+            exit 0
+          fi
+          DL="$(mktemp -d)"
+          trap 'rm -rf "$DL"' EXIT
+          if ! gh release download "$TAG" --repo "$REPO" \
+            --pattern 'integrity_manifest.json' --dir "$DL"; then
+            echo "::error title=integrity manifest download failed::Refusing to build $TAG without the signed manifest. Attach it to the release first: gh release upload $TAG core/licensing/integrity_manifest.json"
+            exit 1
+          fi
+          test -s "$DL/integrity_manifest.json"
+          cp "$DL/integrity_manifest.json" core/licensing/integrity_manifest.json
+
       - name: Populate staging (cp314t + wheelhouse — fail-closed)
         run: bash scripts/native-nfpm-populate-staging.sh
 
@@ -115,7 +147,14 @@ jobs:
           fi
           test -f staging/usr/lib/data-boar/python3.14t/lib/python3.14t/EXTERNALLY-MANAGED
           export NFPM_ARCH
+          # S6 (PR #2652): apk refuses PEP 440 .postN; it takes _pN (1.8.1.post1 -> 1.8.1_p1).
+          NFPM_PEP_VERSION="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["project"]["version"])' "${GITHUB_WORKSPACE}/pyproject.toml")"
+          NFPM_APK_VERSION="${NFPM_PEP_VERSION//.post/_p}"
+          test -n "${NFPM_PEP_VERSION}"
           for packager in deb rpm apk archlinux; do
+            NFPM_VERSION="${NFPM_PEP_VERSION}"
+            if [ "${packager}" = apk ]; then NFPM_VERSION="${NFPM_APK_VERSION}"; fi
+            export NFPM_VERSION
             nfpm package \
               --config generated/data-boar.yaml \
               --packager "${packager}" \

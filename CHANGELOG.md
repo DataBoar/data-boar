@@ -2,6 +2,10 @@
 
 Human-readable summary of user-facing changes. **Detailed release notes:** [docs/releases/](docs/releases/) (full checklists, Docker publish commands, GitHub Release text).
 
+## 1.8.1.post1 (prepared, not yet published)
+
+- **Fix: PyPI `1.8.1` wheel/sdist shipped without the signed integrity manifest.** The published `1.8.1` package reported `-alpha`/`TAMPER DETECTED` and withheld scan findings because `core/licensing/integrity_manifest.json` (ADR-0093) never reached the `publish-pypi.yml` build. `1.8.1.post1` ships the signed manifest. See [docs/releases/1.8.1.post1.md](docs/releases/1.8.1.post1.md).
+
 ## Unreleased
 
 - **Unread encrypted ODF no longer produces findings (#2646):** an ODF that could not be decrypted records only the scan failure.
