@@ -7,6 +7,7 @@ triggers a real workflow run.
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -17,11 +18,16 @@ SCRIPT = REPO / "scripts" / "pypi-publish.sh"
 
 
 def _run(tmp_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    # Resolve bash from the real PATH before the wrapper gets an empty one.
+    # Windows runners have no /bin/bash; Git for Windows ships bash on PATH.
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("bash not available on this platform")
     empty_bin = tmp_path / "empty-bin"
     empty_bin.mkdir(exist_ok=True)
     env = {"PATH": str(empty_bin), "HOME": str(tmp_path)}
     return subprocess.run(
-        ["/bin/bash", str(SCRIPT), *args],
+        [bash, str(SCRIPT), *args],
         capture_output=True,
         text=True,
         env=env,
