@@ -112,6 +112,11 @@ def _dump_yaml(doc: dict[str, Any]) -> str:
     )
 
 
+def apk_version(version: str) -> str:
+    """PEP 440 post-release counter to an apk-valid version (``1.8.1.post1`` -> ``1.8.1_p1``)."""
+    raise NotImplementedError
+
+
 def build_core_nfpm_doc(*, version: str) -> dict[str, Any]:
     """Core package: embed prefix + layer-1 staging + layer-2 Depends overrides."""
     prefix = EMBEDDED_INTERPRETER_NATIVE["prefix"]
