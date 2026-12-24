@@ -154,7 +154,7 @@ gh workflow list --all
 | Job | Pin do binário (`scripts/tool-pins.sh`) | Scan |
 | --- | --------------------------------------- | ---- |
 | **Secret scan (Gitleaks)** | gitleaks **8.30.1**, `DB_GITLEAKS_LINUX_X64_BINARY_SHA256` | `gitleaks git . --config security/gitleaks.toml --ignore-gitleaks-allow` depois de `rm -f .gitleaks.toml .gitleaksignore` |
-| **OSV dependency scan** | osv-scanner **2.6.0**, `DB_OSV_SCANNER_LINUX_AMD64_SHA256` | `osv-scanner scan source -r . --config=security/osv-scanner.toml` |
+| **OSV dependency scan** | osv-scanner **2.8.1**, `DB_OSV_SCANNER_LINUX_AMD64_SHA256` | `osv-scanner scan source -r . --config=security/osv-scanner.toml` |
 
 **`check-all` local:** o tier de segurança padrão roda Bandit + Zizmor + `scripts/run-gitleaks-strict.sh` (bootstrap em `scripts/.cache/`). **OSV** e Semgrep só com **`--enforced`** / **`-Enforced`** (`scripts/check-all-security-scans.sh`). A política fica em **`security/gitleaks.toml`** (kombi `no-coauthorship-at-all`); um `.gitleaks.toml` na raiz é **bypass** e os scripts estritos apagam o arquivo antes do scan.
 
