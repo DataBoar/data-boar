@@ -54,6 +54,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
           REPO: ${{ github.repository }}
+          TARGET: ${{ github.event.inputs.target }}
         run: |
           set -euo pipefail
           TAG="$RELEASE_TAG"
@@ -62,6 +63,11 @@ jobs:
           fi
           if [ -n "$TAG" ] && ! [[ "$TAG" =~ ^v?[0-9][0-9A-Za-z.+_-]*$ ]]; then
             echo "::error title=invalid release tag::Refusing to use unexpected tag name."
+            exit 1
+          fi
+          if [ -z "$TAG" ] && [ "$TARGET" = "pypi" ]; then
+            # B2 (PR #2652): production PyPI is irreversible; it never ships untagged.
+            echo "::error title=production PyPI needs a release tag::Refusing to upload to PyPI from an untagged ref. Dispatch with -r <tag>."
             exit 1
           fi
           if [ -z "$TAG" ]; then
@@ -76,10 +82,72 @@ jobs:
             test -s /tmp/intman/integrity_manifest.json
             cp /tmp/intman/integrity_manifest.json core/licensing/integrity_manifest.json
             uv run python scripts/sign-integrity-manifest.py --verify-only
+            # S2 (PR #2652): --verify-only accepts any validated label; the label must be this release's version.
+            uv run python - "${TAG#v}" <<'PY'
+          import json
+          import sys
+          import tomllib
+
+          expected = sys.argv[1]
+          label = json.load(open("core/licensing/integrity_manifest.json", encoding="utf-8")).get("release_label")
+          version = tomllib.load(open("pyproject.toml", "rb"))["project"]["version"]
+          if label != expected or version != expected:
+              sys.exit(f"manifest release_label {label!r} / pyproject {version!r} != release {expected!r}")
+          print(f"manifest release_label matches release {expected}")
+          PY
           fi
 
       - name: Build sdist and wheel
         run: uv build
+
+      - name: Check integrity manifest is inside sdist and wheel (B1; PR #2652)
+        run: |
+          set -euo pipefail
+          if [ ! -f core/licensing/integrity_manifest.json ]; then
+            echo "::notice::No on-disk manifest (untagged build); nothing to check in dist/."
+            exit 0
+          fi
+          python3 - <<'PY'
+          import glob
+          import sys
+          import tarfile
+          import zipfile
+
+          SUFFIX = "core/licensing/integrity_manifest.json"
+          want = open(SUFFIX, "rb").read()
+          sdists = glob.glob("dist/*.tar.gz")
+          wheels = glob.glob("dist/*.whl")
+          if len(sdists) != 1 or len(wheels) != 1:
+              sys.exit(f"expected one sdist and one wheel in dist/, got {sdists} {wheels}")
+
+
+          def sdist_manifest(path):
+              with tarfile.open(path) as archive:
+                  for member in archive.getmembers():
+                      if member.name == SUFFIX or member.name.endswith("/" + SUFFIX):
+                          return archive.extractfile(member).read()
+              return None
+
+
+          def wheel_manifest(path):
+              with zipfile.ZipFile(path) as archive:
+                  for name in archive.namelist():
+                      if name == SUFFIX or name.endswith("/" + SUFFIX):
+                          return archive.read(name)
+              return None
+
+
+          problems = []
+          for kind, data in (("sdist", sdist_manifest(sdists[0])), ("wheel", wheel_manifest(wheels[0]))):
+              if data is None:
+                  problems.append(f"{kind}: manifest missing")
+              elif data != want:
+                  problems.append(f"{kind}: manifest differs from the signed file")
+          if problems:
+              print("::error title=integrity manifest not in dist::" + "; ".join(problems))
+              sys.exit(1)
+          print("integrity manifest present and identical in sdist and wheel")
+          PY
 
       - name: Validate dist (twine check)
         run: uvx twine check dist/*

@@ -326,6 +326,13 @@ ignore_missing_imports = true
 warn_unused_ignores = false
 show_error_codes = true
 
+# B1 (PR #2652): the manifest is git-ignored, so the sdist drops it unless listed
+# here. Plain `uv build` builds the wheel from the sdist, so the sdist must carry it.
+[tool.hatch.build.targets.sdist]
+artifacts = [
+    "core/licensing/integrity_manifest.json",
+]
+
 [tool.hatch.build.targets.wheel]
 packages = [
     "app",
