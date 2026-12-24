@@ -1,6 +1,6 @@
 [project]
 name = "data-boar"
-version = "1.8.1"
+version = "1.8.1.post1"
 description = "Data Boar — compliance-aware discovery and mapping of personal and sensitive data across databases, files, and APIs (LGPD, GDPR, CCPA, and configurable frameworks)."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -408,5 +408,7 @@ dev = [
 # Last beta reconciliation: maturity_build = 116 (2026-08-22). RC cut entered rc band at 127.
 # GA promotion resets into the release band at 200 (does not continue from 127).
 # Map / notes: docs/releases/1.8.0.md (rc: docs/releases/1.8.0-rc.md; beta: docs/releases/1.8.0-beta.md).
+# post1 fix: .201 — PyPI 1.8.1 wheel/sdist shipped without the signed integrity
+# manifest, so the installed package reported -alpha/TAMPER. Map: docs/releases/1.8.1.post1.md.
 [tool.databoar]
-maturity_build = 200
+maturity_build = 201
