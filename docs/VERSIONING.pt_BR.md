@@ -68,7 +68,7 @@ Sufixos (`-beta`, `-rc`, `-rc-N`) são obrigatórios em `main` enquanto um issue
 
 | Rótulo | Status |
 | --- | --- |
-| **Working tree `main`** | **`1.8.1`** no `pyproject.toml` — a versão da apresentação (#2240), só git, não é release até o ritual de release (`maturity_build = 200`; ADR-0073 L36). Última tag **`v1.8.0`** no commit `3b0170641f2ab7a1358058902e12ff3f1fc3f545`. |
+| **Working tree `main`** | **`1.8.1.post1`** no `pyproject.toml` — corrige o wheel/sdist `1.8.1` do PyPI, publicado sem o manifesto de integridade assinado (`maturity_build = 201`; ver [docs/releases/1.8.1.post1.md](releases/1.8.1.post1.md)). Última tag **`v1.8.1`**. |
 | **Canais publicados** | **`1.8.0`** / **`v1.8.0`** no PyPI + Hub + GitHub Release (**2026-11-01**). Histórico: **`1.7.4.post12`**, **`1.7.4`**, **`1.7.3`**. |
 | **#970** | Bump/tag stable prematuro sem release gate — corrigido por **ADR-0072** + gate **#406**; **`1.7.4` não é VOID** |
 | **Numeração pública pós-GA** | **Resolvido** (#977) — fix-line **`1.7.4`** usou **`.postN`** + octeto; **`.postN` não carrega** para a próxima linha pública (ex. **`1.8.1`**) |
