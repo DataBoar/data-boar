@@ -41,6 +41,43 @@ jobs:
         with:
           enable-cache: false
 
+      # ADR-0093: operator signs core/licensing/integrity_manifest.json on their
+      # TTY (no private key in CI) and attaches it as a release asset. Hatch
+      # ships the core package wholesale, so the file enters the wheel/sdist
+      # when it exists on disk at build time (ADR-0093 Consequences). Same
+      # fail-closed gh-release-download idiom as native-packages.yml's
+      # release-manifest.json step. Missing on a tagged release is a hard
+      # failure; on workflow_dispatch/HEAD (no tag) it's a warning, same as
+      # today — those builds already ship -alpha/TAMPER without the manifest.
+      - name: Download signed integrity manifest (ADR-0093; fail closed)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG="$RELEASE_TAG"
+          if [ -z "$TAG" ]; then
+            TAG="$(git describe --tags --exact-match 2>/dev/null || true)"
+          fi
+          if [ -n "$TAG" ] && ! [[ "$TAG" =~ ^v?[0-9][0-9A-Za-z.+_-]*$ ]]; then
+            echo "::error title=invalid release tag::Refusing to use unexpected tag name."
+            exit 1
+          fi
+          if [ -z "$TAG" ]; then
+            echo "::warning title=no signed integrity manifest::Not a tagged release; building without the ADR-0093 manifest (package reports -alpha/TAMPER)."
+          else
+            rm -rf /tmp/intman && mkdir -p /tmp/intman
+            if ! gh release download "$TAG" --repo "$REPO" \
+              --pattern 'integrity_manifest.json' --dir /tmp/intman; then
+              echo "::error title=integrity manifest download failed::Refusing to build $TAG without the signed manifest. Attach it to the release first: gh release upload $TAG core/licensing/integrity_manifest.json"
+              exit 1
+            fi
+            test -s /tmp/intman/integrity_manifest.json
+            cp /tmp/intman/integrity_manifest.json core/licensing/integrity_manifest.json
+            uv run python scripts/sign-integrity-manifest.py --verify-only
+          fi
+
       - name: Build sdist and wheel
         run: uv build
 
