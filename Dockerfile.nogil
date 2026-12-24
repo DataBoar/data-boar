@@ -16,16 +16,13 @@
 # -----------------------------------------------------------------------------
 FROM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS builder
 
-# uv 0.11.x cannot fetch cpython-3.14.6+freethreaded or newer; pin 0.13.8 + sha256 of the
+# uv 0.11.x cannot fetch cpython-3.14.6+freethreaded or newer; pin 0.14.0 + sha256 of the
 # official linux-gnu tarball (measured 2026-07-30).
-ARG UV_VERSION=0.13.8
-ARG UV_SHA256=5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91
-# 2026-11-13: 3.14.10 is the newest free-threaded CPython obtainable (uv 0.13.8 and
-# python-build-standalone 20261110 stop there; python:3.14-slim too). grype flags it
-# with a fix in 3.14.11 (one High finding) that does not exist yet: no ignore/VEX
-# is added. The gate (--fail-on high --only-fixed) goes green when 3.14.11 ships; bump
-# UV_PYTHON then (and UV_VERSION/UV_SHA256 if uv needs it).
-ARG UV_PYTHON=3.14.10+freethreaded
+ARG UV_VERSION=0.14.0
+ARG UV_SHA256=5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
+# 2026-12-23: CPython 3.14.11 free-threaded (python-build-standalone 20261215) needs
+# uv 0.14.0; it fixes the High finding grype reported on 3.14.10.
+ARG UV_PYTHON=3.14.11+freethreaded
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential gcc g++ pkg-config curl ca-certificates binutils \
