@@ -53,6 +53,7 @@ KNOWN_LINUX_X64_SHA256 = {
     "0.11.2": "7ac2ca0449c8d68dae9b99e635cd3bc9b22a4cb1de64b7c43716398447d42981",
     "0.12.0": "eaf842262aa1c418d8ecc5605f02ee1ebfd369124fa48548e85f9481a47831a9",
     "0.13.8": "5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91",
+    "0.14.0": "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9",
     "0.13.10": "bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c",
 }
 
@@ -70,6 +71,7 @@ KNOWN_ASSET_SHA256 = {
     "0.11.2/uv-x86_64-unknown-linux-gnu.tar.gz": "7ac2ca0449c8d68dae9b99e635cd3bc9b22a4cb1de64b7c43716398447d42981",
     "0.12.0/uv-x86_64-unknown-linux-gnu.tar.gz": "eaf842262aa1c418d8ecc5605f02ee1ebfd369124fa48548e85f9481a47831a9",
     "0.13.8/uv-x86_64-unknown-linux-gnu.tar.gz": "5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91",
+    "0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz": "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9",
     "0.13.10/uv-aarch64-apple-darwin.tar.gz": "e419bf07533bdbf48795fc793601c834dd79db57a8c49ce8e25cfe3a8639958d",
     "0.13.10/uv-aarch64-pc-windows-msvc.zip": "f223bcd3fa010174ffeeb885cc1d5334bb81388640c65baa5b8b42b47017337e",
     "0.13.10/uv-aarch64-unknown-linux-gnu.tar.gz": "14590f644805a6234ffe071154340669e38137f38e60aa9629690119704107d2",
@@ -308,7 +310,7 @@ def test_detects_prep_audit_sha_tamper(tree: Path) -> None:
 
 @pytest.mark.parametrize("rel", NATIVE_DOCKERFILES)
 def test_detects_dockerfile_sha_tamper(tree: Path, rel: str) -> None:
-    _sub(tree, rel, KNOWN_LINUX_X64_SHA256["0.13.8"], "f" * 64)
+    _sub(tree, rel, KNOWN_LINUX_X64_SHA256["0.14.0"], "f" * 64)
     assert any(rel in p for p in check_uv_pins(tree))
 
 
@@ -316,7 +318,7 @@ def test_detects_native_pins_disagreeing(tree: Path) -> None:
     _sub(
         tree,
         NATIVE_SCRIPT,
-        'UV_VERSION="${UV_VERSION:-0.13.8}"',
+        'UV_VERSION="${UV_VERSION:-0.14.0}"',
         'UV_VERSION="${UV_VERSION:-0.11.2}"',
     )
     assert any("disagree" in p for p in check_uv_pins(tree))
@@ -334,7 +336,7 @@ def test_detects_missing_exception_justification(tree: Path) -> None:
 
 
 def test_stale_exception_is_reported(tree: Path) -> None:
-    (tree / SOURCE_FILE).write_text("0.13.8\n", encoding="utf-8")
+    (tree / SOURCE_FILE).write_text("0.14.0\n", encoding="utf-8")
     assert any("stale" in p for p in check_uv_pins(tree))
 
 
@@ -598,7 +600,7 @@ def test_check_all_sh_resolves_the_pinned_uv_before_using_uv() -> None:
 
 @posix_only
 def test_pinned_uv_registry_and_native_exception_are_untouched() -> None:
-    """#2232 does not move the declared 0.13.8 exception (bumped from 0.12.0 in #2240)."""
+    """#2232 does not move the declared 0.14.0 exception (bumped from 0.13.8 in #2520)."""
     assert check_uv_pins(REPO_ROOT) == []
 
 

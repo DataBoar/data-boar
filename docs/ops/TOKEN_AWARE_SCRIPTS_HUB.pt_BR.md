@@ -44,7 +44,7 @@
 
 | Script | Função | Ligado a |
 | ------ | ------ | -------- |
-| `tool-pins.sh` | Versão + SHA256 do **binário** para gitleaks **8.30.1** e osv-scanner **2.6.0**; `DB_GITLEAKS_POLICY_CONFIG=security/gitleaks.toml` | Sourced pelos blocos `run:` do CI e pelo bootstrap |
+| `tool-pins.sh` | Versão + SHA256 do **binário** para gitleaks **8.30.1** e osv-scanner **2.8.1**; `DB_GITLEAKS_POLICY_CONFIG=security/gitleaks.toml` | Sourced pelos blocos `run:` do CI e pelo bootstrap |
 | `db-tool-bootstrap.sh` | Baixa CLIs pinadas em **`scripts/.cache/`** (gitignored) | `run-gitleaks-strict.sh`, `run-osv-scanner.sh` |
 | `run-gitleaks-strict.sh` | `rm -f .gitleaks.toml .gitleaksignore` e depois `gitleaks git . --ignore-gitleaks-allow` | Tier de segurança **padrão** do **`check-all`** |
 | `run-osv-scanner.sh` | `osv-scanner scan source -r . --config=security/osv-scanner.toml` | Só **`check-all --enforced`** |

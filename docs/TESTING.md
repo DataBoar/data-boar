@@ -176,7 +176,7 @@ Do **not** re-enable default setup while `codeql.yml` is the intended source. Co
 | Job | Binary pin (`scripts/tool-pins.sh`) | Scan |
 | --- | ----------------------------------- | ---- |
 | **Secret scan (Gitleaks)** | gitleaks **8.30.1**, `DB_GITLEAKS_LINUX_X64_BINARY_SHA256` | `gitleaks git . --config security/gitleaks.toml --ignore-gitleaks-allow` after `rm -f .gitleaks.toml .gitleaksignore` |
-| **OSV dependency scan** | osv-scanner **2.6.0**, `DB_OSV_SCANNER_LINUX_AMD64_SHA256` | `osv-scanner scan source -r . --config=security/osv-scanner.toml` |
+| **OSV dependency scan** | osv-scanner **2.8.1**, `DB_OSV_SCANNER_LINUX_AMD64_SHA256` | `osv-scanner scan source -r . --config=security/osv-scanner.toml` |
 
 **Local `check-all`:** default security tier runs Bandit + Zizmor + `scripts/run-gitleaks-strict.sh` (bootstrap into `scripts/.cache/`). **OSV** and Semgrep run only with **`--enforced`** / **`-Enforced`** (`scripts/check-all-security-scans.sh`). Policy file is **`security/gitleaks.toml`** (kombi `no-coauthorship-at-all`); a root `.gitleaks.toml` is a **bypass** and the strict scripts delete it before scanning.
 
