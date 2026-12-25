@@ -330,3 +330,4 @@ Exigências do operador para o upload (13/dez): efêmero, destruição de tudo, 
 | 5.44 | Sugestões da revisão do PR #2641 | #2643 | Não iniciada | backend |
 | 5.45 | .xlsx cifrado registra uma segunda falha errada | #2644 | Não iniciada | backend |
 | 5.46 | ODF cifrado legado sem achado sobre conteúdo não lido (mensagem de erro ainda a corrigir) | #2646 | No PR da 1.8.1 | backend |
+| 5.47 | Docker Hub 1.8.1.post1: gate do Grype falhava (contexto sujo, uv desatualizado, `_sqlite3`, krb5) | #2661 | No PR #2660, aguardando CI/merge | backend |
