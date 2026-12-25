@@ -2,7 +2,7 @@
   "schema_version": 1,
   "issue": 1403,
   "adr": "0084",
-  "version": "1.8.1",
+  "version": "1.8.1.post1",
   "packagers": [
     "deb",
     "rpm",
