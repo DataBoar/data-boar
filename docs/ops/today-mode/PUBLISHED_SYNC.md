@@ -12,13 +12,13 @@
 
 | Field | Value |
 | ----- | ----- |
-| **Verified** | **2026-12-24** |
+| **Verified** | **2026-12-25** |
 | **`pyproject.toml` on `main`** | **`1.8.1.post1`** (`maturity_build=201`) — fix: the published `1.8.1` PyPI wheel/sdist shipped without the signed integrity manifest (ADR-0093), so the installed package reports `-alpha`/`TAMPER`. Map: [`docs/releases/1.8.1.post1.md`](../../releases/1.8.1.post1.md). |
-| **PyPI** (published) | [**data-boar `1.8.1`**](https://pypi.org/project/data-boar/1.8.1/) — **defective** (wheel uploaded **2026-12-23T23:42:10Z** sha256 `b8d2fd931a0507e4836c610bf1351a2ed2cb23e01c460f4b6cd3073d6b610813`): shipped without the signed integrity manifest. `1.8.1.post1` fixes it and is **not yet published**; operator runs `scripts/pypi-publish.sh` (TestPyPI then PyPI) when ready. |
+| **PyPI** (published) | [**data-boar `1.8.1.post1`**](https://pypi.org/project/data-boar/1.8.1.post1/) — fixed, ships the signed integrity manifest (wheel uploaded **2026-12-24T22:50:19Z** sha256 `bd44ec1a105204f969a896146228a7ef6e8aa4550ec5cd97659945d32e117ad6`). The defective `1.8.1` wheel (uploaded 2026-12-23T23:42:10Z) remains on PyPI as a yanked/superseded release; never reupload to it. |
 | **GitHub Release Latest** (published) | [**v1.8.1.post1**](https://github.com/DataBoar/data-boar/releases/tag/v1.8.1.post1) — title **Data Boar 1.8.1.post1** (not pre-release), published **2026-12-24T22:21:45Z**. |
-| **Docker Hub** (published) | **`fabioleitao/data_boar:1.8.0`** + **`latest`** = `sha256:1f7a8a32b2fced12969382579721d6311a6b4f3fd98d2e6ffca921da47ec6ebc` (linux/amd64, ~281 MB compressed, pushed **2026-11-01T23:28Z**; `1.8.1` **not yet pushed**). |
+| **Docker Hub** (published) | **`fabioleitao/data_boar:1.8.1.post1`** + **`latest`** = `sha256:18e17ac45ae05090f1b473f4ddb7d1e3ffb81ed09a04129bc1fa4dd110c0bb83` (linux/amd64, pushed **2026-12-24T23:59:47Z**). |
 | **Wheelhouse** | [**`wheelhouse-x86-64-v1-2026-07-29`**](https://github.com/DataBoar/data-boar-site/releases/tag/wheelhouse-x86-64-v1-2026-07-29) — **58** `.whl` (incl. **14× `cp314t`**: 10 ML + 4 SQL extras `linux_x86_64`); predates `1.8.1`. |
-| **Next publishable** | **`1.8.1.post1`** — operator signs the integrity manifest manually with the existing Ed25519 license-issuer key (ADR-0093, `scripts/sign-integrity-manifest.py`), then TestPyPI → PyPI. Historical published line: **`1.7.4.post12`**. |
+| **Next publishable** | none pending — `1.8.1.post1` is live on PyPI, GitHub Release and Docker Hub. Historical published line: **`1.7.4.post12`**. |
 
 ---
 
