@@ -312,11 +312,21 @@ Exigências do operador para o upload (13/dez): efêmero, destruição de tudo, 
 |---|---|---|---|---|
 | 5.23 | CI: o job de testes no Windows (Python 3.12) bate no limite de 40 min | #2584 | Não iniciada | backend |
 | 5.24 | USAGE EN e pt-BR: pré-checagem de Office/ODF decifrados e `.doc` em ZIP | #2585 | Feita no branch da épica | dev externo (opencode) |
-| 5.25 | Endurecimento de arquivos compactados da rodada 7 | #2586 | Parcial no branch da épica (itens 1, 2, 5, 6, 7) | backend |
+| 5.25 | Endurecimento de arquivos compactados da rodada 7 | #2586 | Implementada no branch da épica (5.25, 5.28, 5.29), aguarda PR | backend |
 | 5.26 | CI: a matriz Linux roda 3.13 nos jobs 3.12 e 3.14 | #2587 | Não iniciada | backend |
 | 5.27 | Follow-ups da revisão do #2589: Datadog e pacote de extras | #2590 | Parcial: `:latest` e `hostPath` ficam no exemplo | backend |
-| 5.28 | Planilha ilegível não grava falha de varredura | #2591 | Não iniciada | backend |
-| 5.29 | Endurecimento que sobrou da revisão do #2592 | #2593 | Não iniciada | backend |
+| 5.28 | Planilha ilegível não grava falha de varredura | #2591 | Implementada no branch da épica, aguarda PR | backend |
+| 5.29 | Endurecimento que sobrou da revisão do #2592 | #2593 | Implementada no branch da épica, aguarda PR | backend |
 | 5.30 | `_read_text_sample` engole falha de formato com `except Exception` genérico (ADR-0049) | #2610 | Não iniciada | backend |
 | 5.31 | Ampliar `redact_secrets_for_log` para header, JSON e Bearer em qualquer conector | #2611 | Não iniciada | backend |
 | 5.32 | Ligar `on_read_barrier` de `_read_text_sample` nos seis conectores remotos (Exchange Online, SMB, SharePoint, SharePoint Online, WebDAV, Object Storage) | #2618 | Não iniciada, depende da 5.30 | backend |
+| 5.33 | Reforço dos testes de aceitação 5.25/5.28/5.29 (S1-S5 da revisão do PR #2619) | #2623 | Entregue (PR #2629) | qa |
+| 5.34 | lxml e openpyxl religam o GIL em 3.14t; trava da ADR-0091 só cobre SQLAlchemy | #2626 | Não iniciada | backend |
+| 5.35 | PytestUnraisableExceptionWarning intermitente em test_decompression_review só em cp314t | #2627 | Não iniciada | backend |
+| 5.37 | Follow-up do PR #2629: A5.25-3, desenho 5.25 e fixture de licença | #2630 | Não iniciada | qa |
+| 5.38 | Dívida de lint: 2 erros de pyright em connectors/filesystem_connector.py | #2631 | Não iniciada | backend |
+| 5.39 | Desenho: cobertura do pré-limite do leitor ZipCrypto do pptx (conflito D5.29-14 com C4) | #2632 | Não iniciada | backend |
+| 5.40 | Corrigir os erros de pyright do url_guard.py e do test_security.py | #2633 | Não iniciada | backend |
+| 5.44 | Sugestões da revisão do PR #2641 | #2643 | Não iniciada | backend |
+| 5.45 | .xlsx cifrado registra uma segunda falha errada | #2644 | Não iniciada | backend |
+| 5.46 | ODF cifrado legado sem achado sobre conteúdo não lido (mensagem de erro ainda a corrigir) | #2646 | No PR da 1.8.1 | backend |

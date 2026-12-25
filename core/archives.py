@@ -335,7 +335,7 @@ def iter_zip_member_chunks(
     if info.flag_bits & 0x40:
         raise NotImplementedError("strong encryption (flag bit 6)")
     if info.flag_bits & 0x1 and not pwd:
-        raise RuntimeError(
+        raise ZipMemberPasswordRequired(
             f"File {info.filename!r} is encrypted, password required for extraction"
         )
     if not zip_compression_method_supported(info.compress_type):
@@ -364,7 +364,7 @@ def iter_zip_member_chunks(
         else:
             check_byte = (info.CRC >> 24) & 0xFF
         if plain_header[11] != check_byte:
-            raise RuntimeError(f"Bad password for file {info.filename!r}")
+            raise ZipMemberWrongPassword(f"Bad password for file {info.filename!r}")
 
     def compressed_chunks() -> Iterator[bytes]:
         nonlocal remaining
@@ -507,11 +507,11 @@ def _consume_zip_member(
         if keep:
             parts.append(chunk)
     if total != info.file_size:
-        raise zipfile.BadZipFile(
+        raise ZipMemberSizeMismatch(
             f"member ended at {total} bytes, declared {info.file_size}"
         )
     if crc != info.CRC:
-        raise zipfile.BadZipFile(f"Bad CRC-32 for file {info.filename!r}")
+        raise ZipMemberCrcMismatch(f"Bad CRC-32 for file {info.filename!r}")
     return b"".join(parts)
 
 
@@ -528,6 +528,22 @@ class ZipMemberReadFailure(Exception):
         self.member = member
         self.reason = reason
         self.detail = detail
+
+
+class ZipMemberPasswordRequired(RuntimeError):
+    """A ZIP member is encrypted but no password was provided."""
+
+
+class ZipMemberWrongPassword(RuntimeError):
+    """A ZIP member is encrypted and a password was provided, but it is wrong."""
+
+
+class ZipMemberSizeMismatch(zipfile.BadZipFile):
+    """A ZIP member’s declared size does not match what was read."""
+
+
+class ZipMemberCrcMismatch(zipfile.BadZipFile):
+    """A ZIP member’s CRC-32 checksum does not match."""
 
 
 class ZipMemberUnverifiable(ZipMemberReadFailure):
@@ -824,12 +840,8 @@ def classify_zip_member_read_failure(
     if encrypted and not password_provided:
         return SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD
     if encrypted and password_provided:
-        msg = str(exc).lower()
-        if (
-            "bad password" in msg
-            or "incorrect password" in msg
-            or "bad crc-32" in msg
-            or "bad crc" in msg
+        if isinstance(exc, ZipMemberWrongPassword) or isinstance(
+            exc, ZipMemberCrcMismatch
         ):
             return SCAN_FAILURE_REASON_WRONG_PASSWORD
     return SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR

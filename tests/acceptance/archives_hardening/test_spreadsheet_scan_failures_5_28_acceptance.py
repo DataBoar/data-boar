@@ -37,10 +37,6 @@ pytestmark = pytest.mark.usefixtures("hermetic_license_env")
 
 _CPF = "CPF 529.982.247-25"
 
-PENDING_5_28 = pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="pendente: tarefa 5.28 (#2591)"
-)
-
 
 def _corrupted_bytes(seed: int) -> bytes:
     """``random.Random(2591).randbytes(10240)``, per the dev's own TDD spec (D5.28-1)."""
@@ -108,7 +104,6 @@ def _names_file(row: dict, name: str) -> bool:
     return re.search(re.escape(name) + r"(?![A-Za-z0-9])", text) is not None
 
 
-@PENDING_5_28
 def test_A5_28_1_corrupted_xls_records_archive_read_error(scanned_folder):
     fails, _finds = scanned_folder
     assert any(
@@ -117,7 +112,6 @@ def test_A5_28_1_corrupted_xls_records_archive_read_error(scanned_folder):
     ), fails
 
 
-@PENDING_5_28
 def test_A5_28_2_corrupted_xlsb_records_archive_read_error(scanned_folder):
     fails, _finds = scanned_folder
     assert any(

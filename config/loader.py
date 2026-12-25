@@ -1915,6 +1915,7 @@ def _normalize_config_body(
         ".xls",
         ".xlsx",
         ".xlsm",
+        ".xlsb",
         ".ppt",
         ".pptx",
         ".sqlite",

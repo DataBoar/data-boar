@@ -756,7 +756,7 @@ Em sessões de shell não-login (SSH, tmux), essas variáveis podem estar ausent
 - **Rich media (opt-in, Pro com licensing enforced):** `file_scan.scan_rich_media_metadata: true` lê amostras limitadas de metadados: EXIF de imagens (Pillow), tags de áudio (**mutagen** — `uv pip install -e ".[richmedia]"`) e tags de vídeo com **ffprobe** (binário no `PATH`). `file_scan.scan_image_ocr: true` aciona **Tesseract** numa miniatura limitada (`pytesseract` + pacote do sistema `tesseract-ocr`). Ambas as flags exigem **`rich_media_metadata`** / **`ocr_images`** no `FEATURE_TIER_MAP` (**Pro ou superior**). Lab `licensing.mode: open` continua liberando. **Privacidade:** OCR lê **pixels visíveis**; habilite só onde houver base legal e política clara. Padrão **false** para ambos. `ocr_lang` (padrão `eng`) e `ocr_max_dimension` (padrão 2000, entre 256 e 8000) ajustam o OCR.
 - **Legendas (padrão):** `.srt`, `.vtt`, `.ass`, `.ssa` entram na lista padrão de extensões e são lidas como texto UTF-8 (normalização de tempos), sem flag extra.
 - **Formatos adicionais (Tier 1 “data soup”):** **`.epub`** (ZIP/XHTML, stdlib) permanece Community. **`.parquet`**, **`.feather`**, **`.orc`**, **`.avro`**, **`.dbf`** (`uv pip install -e ".[dataformats]"`) exigem a feature **`data_soup_formats`** (**Pro ou superior** com licensing enforced; OPEN no lab libera). Sem extras ou sem esse degrau, a extração fica vazia nesses binários (análise por caminho/nome continua). Inclua essas extensões em `file_scan.extensions` se usar lista explícita.
-- **Extensão `.doc` (extra opcional `legacy-doc`):** amostra de corpo usa **`mammoth`** quando você instala **`pip install -e ".[legacy-doc]"`** ou `uv sync --extra legacy-doc`. O mammoth mira **OOXML em ZIP** (mesma família que `.docx`); `.doc` **binário Word 97-2003** em geral ainda gera amostra de conteúdo **vazia** — só caminho/nome entram na análise. Veja [TROUBLESHOOTING.pt_BR.md](TROUBLESHOOTING.pt_BR.md) (*Arquivos `.doc` legados*).
+- **Extensão `.doc` (extra opcional `legacy-doc`):** amostra de corpo usa **`mammoth`** quando você instala **`pip install -e ".[legacy-doc]"`** ou `uv sync --extra legacy-doc`. O mammoth mira **OOXML em ZIP** (mesma família que `.docx`); `.doc` **binário Word 97-2003** gera amostra de conteúdo **vazia** e, como não pode ser lido, fica registrado em `scan_failures`. O mesmo vale para outros documentos e formatos de dados: conteúdo ilegível grava `archive_read_error`, e um formato sem leitor instalado grava `missing_optional_dependency`. Veja [TROUBLESHOOTING.pt_BR.md](TROUBLESHOOTING.pt_BR.md) (*Arquivos `.doc` legados*).
 
 **Checagens de limite de arquivo para documentos Office e PDF:** Antes de abrir arquivos Office Open XML (`.docx`, `.xlsx`, `.xlsm`, `.pptx`) ou ODF (`.odt`, `.ods`, `.odp`) com seus respectivos leitores de documento, o conector aplica limites de nível de arquivo ao ZIP subjacente. Primeiro confere os tamanhos declarados; depois descomprime em blocos pequenos cada membro que não é cifrado no zip, contando os bytes reais, e um membro cujo fluxo tem mais bytes que o declarado registra `archive_budget_exceeded` antes de o leitor do documento abrir o arquivo. Qualquer outro erro ao descomprimir um membro (fluxo corrompido, CRC errado, método não suportado) registra esse membro em `scan_failures` (`archive_read_error`), e a checagem segue para o próximo membro: um membro ilegível nunca desliga a checagem dos outros. Só um arquivo que nem abre como ZIP (por exemplo um `.xls` antigo) fica para o leitor do documento. O caminho alternativo de senha de zip do `.pptx` e o leitor de `.epub` leem os membros do mesmo jeito, com o mesmo limite por parte. Para documentos Office, o limite padrão por parte é **200 MiB** (total acumulado também **200 MiB**); um `max_inner_size` configurado explicitamente sobrepõe esse padrão. Para arquivos PDF, apenas **`max_inner_size`** se aplica (via limites de configuração de stream do `pypdf`); os demais limites de arquivo (`max_members`, `max_total_uncompressed`, `max_expansion_ratio`) **não** se aplicam à estrutura do PDF. Os Form XObjects alcançáveis das 5 primeiras páginas são conferidos uma vez cada, também quando `/Resources` ou `/XObject` são objetos indiretos: um form acima de `max_inner_size` em qualquer nível de aninhamento, mais de **32** níveis de aninhamento ou mais de **1000** forms distintos registram `archive_budget_exceeded`. Se qualquer limite é excedido, uma entrada `scan_failures` com razão **`archive_budget_exceeded`** é registrada e o arquivo não é processado adiante. Isso impede que bombas ZIP/PDF contornem limites via o caminho do leitor de documento. Os mesmos limites se aplicam a arquivos aninhados varridos via `scan_compressed`.
 
@@ -1440,7 +1440,36 @@ Use `driver: s3_compatible` e `endpoint_url` (muitas vezes `addressing_style: pa
 
 **Não testado contra MinIO real ou outros appliances** sem a sua própria prova. A evidência local do operador usou **SeaweedFS 4.54** (API compatível com S3), não MinIO.
 
-**Endpoint interno por HTTP sem TLS** (somente `s3_compatible`): `allow_private_networks: true` permite que o alvo acesse um endereço privado; `allow_insecure_http: true` aceita, além disso, um `endpoint_url` com `http://`. As credenciais e o conteúdo dos objetos trafegam então sem criptografia, a varredura emite um aviso e o inventário registra `transport_security: none`.
+### Exemplo — Endpoint S3-compatível auto-hospedado (HTTPS, ex.: SeaweedFS com TLS)
+
+O operador validou o conector S3 contra AWS S3, **SeaweedFS 4.54** e JuiceFS. O arquivo de evidência guardado neste repositório cobre o SeaweedFS por HTTPS com certificado autoassinado (2026-11-20): [object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md](ops/evidence/object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md). MinIO e Cloudflare R2 **não foram testados contra o serviço real**.
+
+```yaml
+- name: "seaweedfs-https"
+  type: object_storage
+  driver: s3_compatible
+  bucket: databoar-sintetico
+  region: us-east-1
+  endpoint_url: https://127.0.0.1:19443
+  addressing_style: path
+  auth:
+    access_key_id_from_env: DATA_BOAR_S3_ACCESS_KEY_ID
+    secret_access_key_from_env: DATA_BOAR_S3_SECRET_ACCESS_KEY
+  allow_private_networks: true      # obrigatório para endpoints RFC1918 / loopback
+  connect_timeout_seconds: 10
+  read_timeout_seconds: 60
+  max_objects: 10000
+  max_download_bytes: 1073741824
+  max_object_bytes: 104857600
+```
+
+- **TLS:** O exemplo usa certificado auto-assinado com `SSL_CERT_FILE` apontando para a CA local (sem `verify_ssl: false` no config). O driver nunca desabilita a verificação TLS.
+- **`allow_private_networks: true`** é obrigatório porque o endpoint resolve para endereço de loopback (`127.0.0.1`).
+- **`addressing_style: path`** é o padrão e funciona com SeaweedFS; `virtual` também é aceito.
+
+### Exemplo — Endpoint S3-compatível interno (HTTP sem TLS)
+
+Somente no `s3_compatible`, defina **ambos** `allow_private_networks: true` e `allow_insecure_http: true` para usar um endpoint `http://` em texto simples contra um endereço privado (RFC1918/ULA). O resolvedor deve devolver um endereço privado; IPs públicos são recusados. Endereços link-local (`169.254.0.0/16`) e de metadados de nuvem são recusados mesmo com as duas flags. A varredura emite um aviso e o inventário registra `transport_security: none`.
 
 ```yaml
 - name: "internal-s3-http"
@@ -1451,10 +1480,17 @@ Use `driver: s3_compatible` e `endpoint_url` (muitas vezes `addressing_style: pa
   endpoint_url: http://s3.internal.example:9000
   allow_insecure_http: true
   allow_private_networks: true
-  auth: {access_key_id_from_env: DATA_BOAR_S3_ACCESS_KEY_ID, secret_access_key_from_env: DATA_BOAR_S3_SECRET_ACCESS_KEY}
+  auth:
+    access_key_id_from_env: DATA_BOAR_S3_ACCESS_KEY_ID
+    secret_access_key_from_env: DATA_BOAR_S3_SECRET_ACCESS_KEY
 ```
 
-**Continua recusado:** `http://` sem as duas opções; por HTTP, qualquer host que resolva para um endereço não privado (inclusive público); endereços link-local e de metadados de nuvem, mesmo com as duas opções; redirecionamentos (nunca seguidos); e `allow_insecure_http` em `driver: s3`.
+**Continua recusado:**
+- `http://` sem as duas flags
+- Por HTTP, qualquer host que resolva para endereço não privado (inclusive público)
+- Endereços link-local (`169.254.0.0/16`) e de metadados de nuvem, mesmo com as duas flags
+- Redirecionamentos (nunca seguidos)
+- `allow_insecure_http` em `driver: s3`
 
 ### Exemplo — Cloudflare R2 (não testado contra o serviço R2 real)
 

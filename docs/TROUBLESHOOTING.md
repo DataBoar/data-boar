@@ -39,7 +39,7 @@ Filesystem scans always use **path and filename**. **Body text** for the `.doc` 
 
 **What you get:** Mammoth reads **Office Open XML packaged as a ZIP** (the same container family as `.docx`). That covers some real-world `.doc` files that are actually OOXML, or were renamed.
 
-**Limitation:** Classic **Word 97-2003 binary** `.doc` (OLE compound file) is **not** a ZIP; mammoth typically cannot open it, so **content sample stays empty** and only the name/path contributes to findings.
+**Limitation:** Classic **Word 97-2003 binary** `.doc` (OLE compound file) is **not** a ZIP; mammoth typically cannot open it, so **content sample stays empty**, only the name/path contributes to findings, and the file is recorded in `scan_failures` (`archive_read_error`, or `missing_optional_dependency` without `mammoth`).
 
 ### `.doc` OLE/CFBF native body extraction — won't-fix decision
 

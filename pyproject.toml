@@ -1,6 +1,6 @@
 [project]
 name = "data-boar"
-version = "1.8.1"
+version = "1.8.1.post1"
 description = "Data Boar — compliance-aware discovery and mapping of personal and sensitive data across databases, files, and APIs (LGPD, GDPR, CCPA, and configurable frameworks)."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -87,7 +87,7 @@ dependencies = [
     "pydantic-core>=2.46.2",
     "pygments>=2.20.0",
     "pyparsing>=3.3.2",
-    "pypdf>=6.20.1",
+    "pypdf>=7.2.0",
     "pyjwt>=2.12.0",
     "python-dateutil>=2.9.0.post0",
     "python-docx>=1.2.0",
@@ -329,6 +329,13 @@ ignore_missing_imports = true
 warn_unused_ignores = false
 show_error_codes = true
 
+# B1 (PR #2652): the manifest is git-ignored, so the sdist drops it unless listed
+# here. Plain `uv build` builds the wheel from the sdist, so the sdist must carry it.
+[tool.hatch.build.targets.sdist]
+artifacts = [
+    "core/licensing/integrity_manifest.json",
+]
+
 [tool.hatch.build.targets.wheel]
 packages = [
     "app",
@@ -411,5 +418,7 @@ dev = [
 # Last beta reconciliation: maturity_build = 116 (2026-08-22). RC cut entered rc band at 127.
 # GA promotion resets into the release band at 200 (does not continue from 127).
 # Map / notes: docs/releases/1.8.0.md (rc: docs/releases/1.8.0-rc.md; beta: docs/releases/1.8.0-beta.md).
+# post1 fix: .201 — PyPI 1.8.1 wheel/sdist shipped without the signed integrity
+# manifest, so the installed package reported -alpha/TAMPER. Map: docs/releases/1.8.1.post1.md.
 [tool.databoar]
-maturity_build = 200
+maturity_build = 201

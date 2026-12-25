@@ -12,13 +12,13 @@
 
 | Field | Value |
 | ----- | ----- |
-| **Verified** | **2026-11-01** |
-| **`pyproject.toml` on `main`** | **`1.8.1`** (`maturity_build=200`) — `1.8.1` presentation version line on `main` (#2240, ADR-0073); **not published**: the published channels below stay on `1.8.0`. |
-| **PyPI** (published) | [**data-boar `1.8.0`**](https://pypi.org/project/data-boar/1.8.0/) — `pip install data-boar` (wheel `data_boar-1.8.0-py3-none-any.whl` **2026-11-01T23:15:29Z** sha256 `019e0d4227586f2113c791b513679fea0d01b40bd89bcf2521921446116c1799`; sdist `data_boar-1.8.0.tar.gz` **2026-11-01T23:15:32Z** sha256 `6fed428b8c73ff40bd6f240f1c17bf68d06d26d1693a8189c67501f9f545a49a`; `requires_python >=3.12`). TestPyPI **1.8.0**: wheel **2026-11-01T23:11:50Z**, sdist **2026-11-01T23:11:53Z**. Historical: [**`1.7.4.post12`**](https://pypi.org/project/data-boar/1.7.4.post12/). |
-| **GitHub Release Latest** (published) | [**v1.8.0**](https://github.com/DataBoar/data-boar/releases/tag/v1.8.0) — title **Data Boar 1.8.0** (not pre-release), published **2026-11-01T23:11:10Z**, annotated signed tag on commit `3b0170641f2ab7a1358058902e12ff3f1fc3f545` (notes: **`docs/releases/1.8.0.md`**, **`CHANGELOG.md`**). Historical Latest: [**v1.7.4.post12**](https://github.com/DataBoar/data-boar/releases/tag/v1.7.4.post12). |
-| **Docker Hub** (published) | **`fabioleitao/data_boar:1.8.0`** + **`latest`** = `sha256:1f7a8a32b2fced12969382579721d6311a6b4f3fd98d2e6ffca921da47ec6ebc` (linux/amd64, ~281 MB compressed, pushed **2026-11-01T23:28Z**; free-threaded **cp314t**, **x86-64-v2+**; **no** `-nogil` tag). Historical: **`1.7.4.post12`** (`sha256:ab8f5dad3e336…`, GIL, any x86-64), **`1.7.4`**, **`1.7.3`** intact. |
-| **Wheelhouse** | [**`wheelhouse-x86-64-v1-2026-07-29`**](https://github.com/DataBoar/data-boar-site/releases/tag/wheelhouse-x86-64-v1-2026-07-29) — **58** `.whl` (incl. **14× `cp314t`**: 10 ML + 4 SQL extras `linux_x86_64`) |
-| **Next publishable** | **`1.8.0`** is on PyPI + Hub + GitHub Release (**2026-11-01**). Historical published line: **`1.7.4.post12`**. |
+| **Verified** | **2026-12-24** |
+| **`pyproject.toml` on `main`** | **`1.8.1.post1`** (`maturity_build=201`) — fix: the published `1.8.1` PyPI wheel/sdist shipped without the signed integrity manifest (ADR-0093), so the installed package reports `-alpha`/`TAMPER`. Map: [`docs/releases/1.8.1.post1.md`](../../releases/1.8.1.post1.md). |
+| **PyPI** (published) | [**data-boar `1.8.1`**](https://pypi.org/project/data-boar/1.8.1/) — **defective** (wheel uploaded **2026-12-23T23:42:10Z** sha256 `b8d2fd931a0507e4836c610bf1351a2ed2cb23e01c460f4b6cd3073d6b610813`): shipped without the signed integrity manifest. `1.8.1.post1` fixes it and is **not yet published**; operator runs `scripts/pypi-publish.sh` (TestPyPI then PyPI) when ready. |
+| **GitHub Release Latest** (published) | [**v1.8.1**](https://github.com/DataBoar/data-boar/releases/tag/v1.8.1) — title **Data Boar 1.8.1** (not pre-release), published **2026-12-23T23:04:07Z**. |
+| **Docker Hub** (published) | **`fabioleitao/data_boar:1.8.0`** + **`latest`** = `sha256:1f7a8a32b2fced12969382579721d6311a6b4f3fd98d2e6ffca921da47ec6ebc` (linux/amd64, ~281 MB compressed, pushed **2026-11-01T23:28Z**; `1.8.1` **not yet pushed**). |
+| **Wheelhouse** | [**`wheelhouse-x86-64-v1-2026-07-29`**](https://github.com/DataBoar/data-boar-site/releases/tag/wheelhouse-x86-64-v1-2026-07-29) — **58** `.whl` (incl. **14× `cp314t`**: 10 ML + 4 SQL extras `linux_x86_64`); predates `1.8.1`. |
+| **Next publishable** | **`1.8.1.post1`** — operator signs the integrity manifest manually with the existing Ed25519 license-issuer key (ADR-0093, `scripts/sign-integrity-manifest.py`), then TestPyPI → PyPI. Historical published line: **`1.7.4.post12`**. |
 
 ---
 

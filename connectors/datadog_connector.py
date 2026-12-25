@@ -24,8 +24,8 @@ from core.validation import clean_error
 
 from .url_guard import (
     build_pinned_httpx_client,
+    classify_outbound_url,
     merge_host_pins,
-    resolve_and_validate_outbound_url,
     target_allows_private,
 )
 
@@ -132,6 +132,10 @@ class DatadogConnector:
         self._query = ""
         self._time_from = "now-1h"
         self._time_to = "now"
+        # Masking inputs for run() failure details (#2593): the two key values
+        # read from the environment in connect(); empty until then.
+        self._api_key = ""
+        self._app_key = ""
 
     def connect(self) -> None:
         if not _HTTPX_AVAILABLE or httpx is None:
@@ -148,6 +152,9 @@ class DatadogConnector:
         app_name, app_key = _env_credential(
             self.config, "app_key_from_env", _DEFAULT_APP_KEY_ENV
         )
+        # Keep the values so run() can mask them from every failure detail (#2593).
+        self._api_key = api_key
+        self._app_key = app_key
         for name, value in ((api_name, api_key), (app_name, app_key)):
             if not value:
                 raise ValueError(
@@ -160,14 +167,15 @@ class DatadogConnector:
         self._time_from = str(self.config.get("time_from") or "now-1h").strip()
         self._time_to = str(self.config.get("time_to") or "now").strip()
         allow_private = target_allows_private(self.config)
-        err, ips = resolve_and_validate_outbound_url(
+        rej, ips = classify_outbound_url(
             self._base_url, allow_private=allow_private, label="base_url"
         )
-        if err:
-            # DNS resolution failures -> unreachable; private address rejections -> config_error
-            if "DNS resolution failed" in err or "resolved to no addresses" in err:
-                raise RuntimeError(err)
-            raise ValueError(err)
+        if rej is not None:
+            # Structured routing (#2593): DNS / empty resolution -> unreachable;
+            # any other rejection (scheme, private address, ...) -> config_error.
+            if rej.kind in ("dns_failed", "no_addresses"):
+                raise RuntimeError(rej.message)
+            raise ValueError(rej.message)
         host_pins: dict[str, list[str]] = {}
         merge_host_pins(host_pins, self._base_url, ips)
         connect_s = float(self.config.get("connect_timeout_seconds", 25))
@@ -274,10 +282,18 @@ class DatadogConnector:
         try:
             self.connect()
         except ValueError as e:
-            self.db_manager.save_failure(target_name, "config_error", clean_error(e))
+            self.db_manager.save_failure(
+                target_name,
+                "config_error",
+                clean_error(e, known_secrets=(self._api_key, self._app_key)),
+            )
             return
         except Exception as e:
-            self.db_manager.save_failure(target_name, "unreachable", clean_error(e))
+            self.db_manager.save_failure(
+                target_name,
+                "unreachable",
+                clean_error(e, known_secrets=(self._api_key, self._app_key)),
+            )
             return
         try:
             samples, cursor_left = self._iter_messages()
@@ -291,7 +307,11 @@ class DatadogConnector:
             if samples:
                 self._report_finding(target_name, " ".join(samples))
         except Exception as e:
-            self.db_manager.save_failure(target_name, "error", clean_error(e))
+            self.db_manager.save_failure(
+                target_name,
+                "error",
+                clean_error(e, known_secrets=(self._api_key, self._app_key)),
+            )
         finally:
             self.close()
 

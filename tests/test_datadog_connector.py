@@ -20,6 +20,7 @@ from connectors.datadog_connector import (
     DatadogConnector,
     normalize_datadog_api_base_url,
 )
+from connectors.url_guard import OutboundUrlRejection
 from tests.fixtures.datadog.synthetic_logs import (
     SYNTHETIC_QUERY,
     logs_page,
@@ -91,7 +92,7 @@ def _run(pages, *, cfg=None, scanner=None, sample_limit=5, connect_only=False):
     )
     with (
         patch(
-            "connectors.datadog_connector.resolve_and_validate_outbound_url",
+            "connectors.datadog_connector.classify_outbound_url",
             return_value=(None, [ipaddress.ip_address("104.16.0.1")]),
         ) as mock_resolve,
         patch(
@@ -278,9 +279,7 @@ def test_base_url_rejects_key_exfiltration_hosts(bad, datadog_keys):
         normalize_datadog_api_base_url(bad)
     with (
         patch("connectors.datadog_connector.build_pinned_httpx_client") as mock_client,
-        patch(
-            "connectors.datadog_connector.resolve_and_validate_outbound_url"
-        ) as mock_resolve,
+        patch("connectors.datadog_connector.classify_outbound_url") as mock_resolve,
     ):
         with pytest.raises(ValueError, match="#2521"):
             DatadogConnector(_cfg(base_url=bad), _scanner_mock(), MagicMock()).connect()
@@ -464,7 +463,7 @@ def test_iter_messages_cap_hit_mid_page_reports_truncated(datadog_keys):
 
     with (
         patch(
-            "connectors.datadog_connector.resolve_and_validate_outbound_url",
+            "connectors.datadog_connector.classify_outbound_url",
             return_value=(None, [ipaddress.ip_address("104.16.0.1")]),
         ),
         patch("connectors.datadog_connector.build_pinned_httpx_client") as mock_client,
@@ -506,7 +505,7 @@ def test_iter_messages_cap_exact_page_no_truncated(datadog_keys):
 
     with (
         patch(
-            "connectors.datadog_connector.resolve_and_validate_outbound_url",
+            "connectors.datadog_connector.classify_outbound_url",
             return_value=(None, [ipaddress.ip_address("104.16.0.1")]),
         ),
         patch("connectors.datadog_connector.build_pinned_httpx_client") as mock_client,
@@ -560,10 +559,14 @@ def test_run_unresolvable_host_records_unreachable(datadog_keys):
     connector = DatadogConnector(_cfg(), _scanner_mock(), dbm)
 
     with patch(
-        "connectors.datadog_connector.resolve_and_validate_outbound_url",
+        "connectors.datadog_connector.classify_outbound_url",
         return_value=(
-            "base_url rejected: DNS resolution failed for host 'nonexistent.invalid' "
-            "(...). Fail-closed — refusing outbound connect. (#1552)",
+            OutboundUrlRejection(
+                "dns_failed",
+                "base_url rejected: DNS resolution failed for host "
+                "'nonexistent.invalid' (getaddrinfo failed). "
+                "Fail-closed — refusing outbound connect. (#1552)",
+            ),
             [],
         ),
     ):
@@ -581,10 +584,16 @@ def test_run_private_loopback_address_records_config_error(datadog_keys):
     connector = DatadogConnector(_cfg(), _scanner_mock(), dbm)
 
     with patch(
-        "connectors.datadog_connector.resolve_and_validate_outbound_url",
+        "connectors.datadog_connector.classify_outbound_url",
         return_value=(
-            "base_url rejected: private address 127.0.0.1 is not allowed",
-            [ipaddress.ip_address("127.0.0.1")],
+            OutboundUrlRejection(
+                "non_global",
+                "base_url rejected: host 'api.datadoghq.com' resolves to "
+                "127.0.0.1 [loopback]. Scanning internal/private networks "
+                "requires explicit opt-in — add 'allow_private_networks: true' "
+                "to this target. (#832)",
+            ),
+            [],
         ),
     ):
         connector.run()
@@ -618,7 +627,7 @@ def test_run_http_403_failure_does_not_leak_keys(datadog_keys):
 
     with (
         patch(
-            "connectors.datadog_connector.resolve_and_validate_outbound_url",
+            "connectors.datadog_connector.classify_outbound_url",
             return_value=(None, [ipaddress.ip_address("104.16.0.1")]),
         ),
         patch(
@@ -636,6 +645,173 @@ def test_run_http_403_failure_does_not_leak_keys(datadog_keys):
     assert _SYNTHETIC_APP_KEY not in detail
 
 
+# --- 5.29 (issue #2593): DNS vs config by structured kind; exact key masking --
+
+_D529_API_KEY = "synthetic-api-key-0001"
+_D529_APP_KEY = "synthetic-app-key-0002"
+
+
+def test_D5_29_6_dns_failure_kind_records_unreachable(datadog_keys):
+    """D5.29-6: a dns_failed kind (not the message text) routes to unreachable."""
+    dbm = MagicMock()
+    connector = DatadogConnector(_cfg(), _scanner_mock(), dbm)
+
+    with patch(
+        "connectors.datadog_connector.classify_outbound_url",
+        return_value=(
+            OutboundUrlRejection(
+                "dns_failed",
+                "base_url rejected: DNS resolution failed for host "
+                "'api.datadoghq.com' (getaddrinfo failed). "
+                "Fail-closed — refusing outbound connect. (#1552)",
+            ),
+            [],
+        ),
+    ):
+        connector.run()
+
+    assert dbm.save_failure.called
+    call = dbm.save_failure.call_args_list[0]
+    assert call.args[0] == "datadog-logs"
+    assert call.args[1] == "unreachable"
+
+
+def test_D5_29_6_no_addresses_kind_records_unreachable(datadog_keys):
+    """D5.29-6: a no_addresses kind routes to unreachable, like the DNS text did."""
+    dbm = MagicMock()
+    connector = DatadogConnector(_cfg(), _scanner_mock(), dbm)
+
+    with patch(
+        "connectors.datadog_connector.classify_outbound_url",
+        return_value=(
+            OutboundUrlRejection(
+                "no_addresses",
+                "base_url rejected: host 'api.datadoghq.com' resolved to no "
+                "addresses. Fail-closed — refusing outbound connect. (#1552)",
+            ),
+            [],
+        ),
+    ):
+        connector.run()
+
+    assert dbm.save_failure.called
+    call = dbm.save_failure.call_args_list[0]
+    assert call.args[0] == "datadog-logs"
+    assert call.args[1] == "unreachable"
+
+
+def test_D5_29_6_non_global_kind_records_config_error(datadog_keys):
+    """D5.29-6: a non_global kind (resolves to 10.0.0.1 [private]) -> config_error."""
+    dbm = MagicMock()
+    connector = DatadogConnector(_cfg(), _scanner_mock(), dbm)
+
+    with patch(
+        "connectors.datadog_connector.classify_outbound_url",
+        return_value=(
+            OutboundUrlRejection(
+                "non_global",
+                "base_url rejected: host 'api.datadoghq.com' resolves to "
+                "10.0.0.1 [private (RFC1918 / ULA)]. Scanning internal/private "
+                "networks requires explicit opt-in — add "
+                "'allow_private_networks: true' to this target. (#832)",
+            ),
+            [],
+        ),
+    ):
+        connector.run()
+
+    assert dbm.save_failure.called
+    call = dbm.save_failure.call_args_list[0]
+    assert call.args[0] == "datadog-logs"
+    assert call.args[1] == "config_error"
+
+
+def test_D5_29_9_403_body_keys_never_reach_scan_failures(monkeypatch):
+    """D5.29-9: a 403 whose body echoes the two keys leaves no key in any failure.
+
+    The connector does not put the response body in the exception today, so the
+    test raises the ``httpx.HTTPStatusError`` with that body as its message via
+    a ``side_effect`` on the client (design 5.29, C3/D5.29-9).
+    """
+    import httpx
+
+    monkeypatch.setenv(_DEFAULT_API_KEY_ENV, _D529_API_KEY)
+    monkeypatch.setenv(_DEFAULT_APP_KEY_ENV, _D529_APP_KEY)
+    dbm = MagicMock()
+    connector = DatadogConnector(_cfg(), _scanner_mock(), dbm)
+
+    body = {"errors": [f"invalid key {_D529_API_KEY} / {_D529_APP_KEY}"]}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json=body, request=request)
+
+    def client_factory(**kwargs):
+        client = httpx.Client(
+            base_url=kwargs["base_url"],
+            headers=kwargs["headers"],
+            transport=httpx.MockTransport(handler),
+        )
+
+        def _get(url, *args, **kwargs_):
+            request = client.build_request("GET", url)
+            response = handler(request)
+            raise httpx.HTTPStatusError(
+                f"403 {response.text}", request=request, response=response
+            )
+
+        client.get = _get
+        return client
+
+    with (
+        patch(
+            "connectors.datadog_connector.classify_outbound_url",
+            return_value=(None, [ipaddress.ip_address("104.16.0.1")]),
+        ),
+        patch(
+            "connectors.datadog_connector.build_pinned_httpx_client",
+            side_effect=client_factory,
+        ),
+    ):
+        connector.run()
+
+    assert dbm.save_failure.called
+    for call in dbm.save_failure.call_args_list:
+        detail = str(call.args[2])
+        assert _D529_API_KEY not in detail
+        assert _D529_APP_KEY not in detail
+        assert "***REDACTED***" in detail
+
+
+def test_D5_29_10_network_failure_masks_known_keys(monkeypatch):
+    """D5.29-10: a ConnectError whose message cites a key -> masked unreachable."""
+    import httpx
+
+    monkeypatch.setenv(_DEFAULT_API_KEY_ENV, _D529_API_KEY)
+    monkeypatch.setenv(_DEFAULT_APP_KEY_ENV, _D529_APP_KEY)
+    dbm = MagicMock()
+    connector = DatadogConnector(_cfg(), _scanner_mock(), dbm)
+
+    with (
+        patch(
+            "connectors.datadog_connector.classify_outbound_url",
+            return_value=(None, [ipaddress.ip_address("104.16.0.1")]),
+        ),
+        patch(
+            "connectors.datadog_connector.build_pinned_httpx_client",
+            side_effect=httpx.ConnectError(f"connect failed, key {_D529_API_KEY}"),
+        ),
+    ):
+        connector.run()
+
+    assert dbm.save_failure.called
+    call = dbm.save_failure.call_args_list[0]
+    assert call.args[0] == "datadog-logs"
+    assert call.args[1] == "unreachable"
+    detail = str(call.args[2])
+    assert _D529_API_KEY not in detail
+    assert "***REDACTED***" in detail
+
+
 def test_connect_refuses_non_approved_host_for_default_credentials(monkeypatch):
     """connect() refuses non-approved host for default credential env names with OperatorCredentialHostError."""
     monkeypatch.setenv("DATA_BOAR_CREDENTIAL_STRICT", "1")
@@ -647,7 +823,7 @@ def test_connect_refuses_non_approved_host_for_default_credentials(monkeypatch):
     connector = DatadogConnector(_cfg(), _scanner_mock(), dbm)
 
     with patch(
-        "connectors.datadog_connector.resolve_and_validate_outbound_url",
+        "connectors.datadog_connector.classify_outbound_url",
         return_value=(None, [ipaddress.ip_address("1.2.3.4")]),
     ):
         with pytest.raises(
@@ -690,7 +866,7 @@ def test_connect_accepts_eu_base_url_when_approved(monkeypatch):
 
     with (
         patch(
-            "connectors.datadog_connector.resolve_and_validate_outbound_url",
+            "connectors.datadog_connector.classify_outbound_url",
             return_value=(None, [ipaddress.ip_address("104.16.0.1")]),
         ),
         patch(

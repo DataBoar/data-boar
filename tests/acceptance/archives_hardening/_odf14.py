@@ -28,7 +28,10 @@ from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 
-from tests.acceptance.archives_hardening._zipcrypto import build_zip
+from tests.acceptance.archives_hardening._zipcrypto import (
+    INVALID_DEFLATE_STREAM,
+    build_zip,
+)
 
 # Fixed seed: fixture bytes must be reproducible across runs/platforms (no os.urandom).
 _RNG_SEED = 20250525
@@ -59,8 +62,17 @@ _MANIFEST_XML = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
-def _inner_package(marker: str, pad_chars: int) -> bytes:
-    """A real, minimal ``.odt`` zip (mimetype + content.xml + manifest.xml)."""
+def _inner_package(
+    marker: str,
+    pad_chars: int,
+    inner_invalid_deflate_member: str | None = None,
+    scratch: Path | None = None,
+) -> bytes:
+    """A real, minimal ``.odt`` zip (mimetype + content.xml + manifest.xml).
+
+    ``inner_invalid_deflate_member`` adds one more member declared as DEFLATE whose bytes
+    are undecodable; it needs ``scratch``, the path ``build_zip`` writes the zip to.
+    """
     pad_paragraph = ""
     if pad_chars:
         # High-entropy filler (base64 of seeded-random bytes) so raw DEFLATE cannot
@@ -70,6 +82,31 @@ def _inner_package(marker: str, pad_chars: int) -> bytes:
         ]
         pad_paragraph = f"   <text:p>{pad}</text:p>\n"
     content_xml = _CONTENT_XML.format(marker=marker, pad_paragraph=pad_paragraph)
+    if inner_invalid_deflate_member:
+        assert scratch is not None, (
+            "scratch is required with inner_invalid_deflate_member"
+        )
+        build_zip(
+            scratch,
+            [
+                {"name": "mimetype", "data": _MIMETYPE},
+                {"name": "content.xml", "data": content_xml.encode("utf-8")},
+                {
+                    "name": "META-INF/manifest.xml",
+                    "data": _MANIFEST_XML.encode("utf-8"),
+                },
+                {
+                    "name": inner_invalid_deflate_member,
+                    "raw": INVALID_DEFLATE_STREAM,
+                    "compress_type": zlib.DEFLATED,
+                    "declared_size": 64,
+                },
+            ],
+        )
+        try:
+            return scratch.read_bytes()
+        finally:
+            scratch.unlink()
     buf = BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("mimetype", _MIMETYPE)
@@ -85,6 +122,7 @@ def build_odf14_encrypted_odt(
     password: str,
     pad_chars: int = 0,
     extra_invalid_deflate_member: str | None = None,
+    inner_invalid_deflate_member: str | None = None,
 ) -> None:
     """Write a password-protected ODF 1.4 ``.odt`` with ``marker`` in its text body.
 
@@ -93,8 +131,16 @@ def build_odf14_encrypted_odt(
     ``META-INF/manifest.xml``) whose declared compression is DEFLATE but whose bytes
     are deliberately undecodable (A5.25-1: a genuinely corrupted sibling member next to
     a readable ``encrypted-package``).
+
+    ``inner_invalid_deflate_member`` is the same kind of member, but inside the decrypted
+    inner package (a corrupted member next to a readable ``content.xml``).
     """
-    plain_package = _inner_package(marker, pad_chars)
+    plain_package = _inner_package(
+        marker,
+        pad_chars,
+        inner_invalid_deflate_member,
+        path.with_suffix(".inner"),
+    )
     compressor = zlib.compressobj(6, zlib.DEFLATED, -zlib.MAX_WBITS)
     packed = compressor.compress(plain_package) + compressor.flush()
 
@@ -139,10 +185,6 @@ def build_odf14_encrypted_odt(
         {"name": "META-INF/manifest.xml", "data": manifest},
     ]
     if extra_invalid_deflate_member:
-        from tests.acceptance.archives_hardening._zipcrypto import (
-            INVALID_DEFLATE_STREAM,
-        )
-
         members.append(
             {
                 "name": extra_invalid_deflate_member,
