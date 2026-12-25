@@ -7,8 +7,17 @@ docs/stacked_private_repo/
 !requirements.txt
 *.log
 log/
+logs/
+**/logs/
 
 # --- Contexto enxuto (sem isto, COPY . . herda .venv/tests e dispara tamanho ~GB) ---
+.locust_env
+**/.locust_env
+.claude
+.remember
+data/
+docs/feedbacks*
+scripts/.cache
 scripts/pii_history_guard.py
 docs/private.example/
 docs/private.example/**

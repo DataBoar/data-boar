@@ -333,6 +333,37 @@ def test_docker_image_smoke_script_passes_on_built_image() -> None:
     subprocess.run(cmd, check=True, cwd=REPO_ROOT)
 
 
+def test_dockerignore_excludes_feedbacks_folder() -> None:
+    """#2660 B1: a literal `docs/feedbacks` entry in .dockerignore does not
+    match the real folder `docs/feedbacks, reviews, comments and criticism/`,
+    so it silently failed to exclude it and `COPY . .` leaked ~1.2 GB of
+    non-tracked files into the build context. The entry must glob-match the
+    real directory name.
+    """
+    import fnmatch
+
+    # The real folder is gitignored (local-only, confidential) so it never exists
+    # in a CI checkout; take its exact name from the tracked .gitignore entry
+    # instead of globbing the local filesystem.
+    gitignore_text = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
+    match = re.search(r"^docs/(feedbacks[^/\n]*)/$", gitignore_text, re.MULTILINE)
+    assert match, (
+        "docs/feedbacks* entry is gone from .gitignore; update or drop this test"
+    )
+    rel = f"docs/{match.group(1)}"
+
+    dockerignore = REPO_ROOT / ".dockerignore"
+    patterns = [
+        line.strip()
+        for line in dockerignore.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith(("#", "!"))
+    ]
+    assert any(
+        fnmatch.fnmatch(rel, pattern) or fnmatch.fnmatch(f"{rel}/", pattern)
+        for pattern in patterns
+    ), f"no .dockerignore pattern matches {rel!r}; it would leak into the build context"
+
+
 def test_compose_data_boar_healthcheck_is_exec_form() -> None:
     """#459: Compose must not use CMD-SHELL — distroless has no /bin/sh."""
     compose_path = REPO_ROOT / "deploy" / "docker-compose.yml"
