@@ -327,6 +327,8 @@ Exigências do operador para o upload (13/dez): efêmero, destruição de tudo, 
 | 5.38 | Dívida de lint: 2 erros de pyright em connectors/filesystem_connector.py | #2631 | Não iniciada | backend |
 | 5.39 | Desenho: cobertura do pré-limite do leitor ZipCrypto do pptx (conflito D5.29-14 com C4) | #2632 | Não iniciada | backend |
 | 5.40 | Corrigir os erros de pyright do url_guard.py e do test_security.py | #2633 | Não iniciada | backend |
+| 5.41 | `native-packages.yml` não confere `release_label` do manifesto baixado (S8 da revisão do PR #2652) | #2655 | Não iniciada | backend |
+| 5.42 | `pypi-publish.ps1` só é checado por sintaxe, sem teste comportamental (S9 da revisão do PR #2652) | #2656 | Não iniciada | backend |
 | 5.44 | Sugestões da revisão do PR #2641 | #2643 | Não iniciada | backend |
 | 5.45 | .xlsx cifrado registra uma segunda falha errada | #2644 | Não iniciada | backend |
 | 5.46 | ODF cifrado legado sem achado sobre conteúdo não lido (mensagem de erro ainda a corrigir) | #2646 | No PR da 1.8.1 | backend |
