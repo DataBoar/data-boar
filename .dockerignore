@@ -16,7 +16,7 @@ logs/
 .claude
 .remember
 data/
-docs/feedbacks
+docs/feedbacks*
 scripts/.cache
 scripts/pii_history_guard.py
 docs/private.example/
