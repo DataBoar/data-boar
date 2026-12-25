@@ -342,15 +342,22 @@ def test_dockerignore_excludes_feedbacks_folder() -> None:
     """
     import fnmatch
 
+    # The real folder is gitignored (local-only, confidential) so it never exists
+    # in a CI checkout; take its exact name from the tracked .gitignore entry
+    # instead of globbing the local filesystem.
+    gitignore_text = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
+    match = re.search(r"^docs/(feedbacks[^/\n]*)/$", gitignore_text, re.MULTILINE)
+    assert match, (
+        "docs/feedbacks* entry is gone from .gitignore; update or drop this test"
+    )
+    rel = f"docs/{match.group(1)}"
+
     dockerignore = REPO_ROOT / ".dockerignore"
     patterns = [
         line.strip()
         for line in dockerignore.read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.strip().startswith(("#", "!"))
     ]
-    real_dirs = [p for p in (REPO_ROOT / "docs").glob("feedbacks*") if p.is_dir()]
-    assert real_dirs, "docs/feedbacks* folder is gone; update or drop this test"
-    rel = f"docs/{real_dirs[0].name}"
     assert any(
         fnmatch.fnmatch(rel, pattern) or fnmatch.fnmatch(f"{rel}/", pattern)
         for pattern in patterns
