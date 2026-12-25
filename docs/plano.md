@@ -331,4 +331,4 @@ Exigências do operador para o upload (13/dez): efêmero, destruição de tudo, 
 | 5.45 | .xlsx cifrado registra uma segunda falha errada | #2644 | Não iniciada | backend |
 | 5.46 | ODF cifrado legado sem achado sobre conteúdo não lido (mensagem de erro ainda a corrigir) | #2646 | No PR da 1.8.1 | backend |
 | 5.47 | Docker Hub 1.8.1.post1: gate do Grype falhava (contexto sujo, uv desatualizado, `_sqlite3`, krb5) | #2661 | Entregue (PR #2660) | backend |
-| 5.48 | `native-packages.yml` não verifica o manifesto de integridade antes de empacotar (paridade com `publish-pypi.yml`) | #2663 | Não iniciada, toca arquivo gated | backend |
+| 5.49 | Sugestões de robustez do gate Docker/Grype (S1, S2, S4-S7 da revisão do PR #2660) | #2665 | Não iniciada (1.8.2) | backend |
