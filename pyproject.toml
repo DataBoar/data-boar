@@ -212,7 +212,10 @@ override-dependencies = ["pillow>=13.0.0"]
 # "-m 'not pg_live'": the live PostgreSQL posture test is out of default collection
 # (no skip, no deselect noise in CI/check-all); it runs only at the version bump with
 # `pytest -m pg_live` (a later -m on the command line overrides this one) (#2451).
-addopts = "-v -W error -m 'not pg_live'"
+# "--durations=30 --durations-min=1.0" (DEC-1, #2584): print the 30 slowest
+# setup/call/teardown phases that take >=1s on every run, so a timing regression
+# shows up in the log without touching a gated file.
+addopts = "-v -W error -m 'not pg_live' --durations=30 --durations-min=1.0"
 markers = [
     "pg_live: live PostgreSQL test (needs DATA_BOAR_TEST_PG_URL); excluded by default, run at the version bump with -m pg_live",
 ]
