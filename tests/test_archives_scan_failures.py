@@ -36,7 +36,9 @@ def test_classify_zip_member_read_failure_encrypted_no_password():
 
 
 def test_classify_zip_member_read_failure_wrong_password():
-    err = RuntimeError("Bad password for file 'inner.txt'")
+    from core.archives import ZipMemberWrongPassword
+
+    err = ZipMemberWrongPassword("Bad password for file 'inner.txt'")
     assert (
         classify_zip_member_read_failure(err, encrypted=True, password_provided=True)
         == SCAN_FAILURE_REASON_WRONG_PASSWORD
@@ -44,7 +46,9 @@ def test_classify_zip_member_read_failure_wrong_password():
 
 
 def test_classify_zip_member_read_failure_bad_crc32_wrong_password():
-    err = zipfile.BadZipFile("Bad CRC-32 for file 'inner.txt'")
+    from core.archives import ZipMemberCrcMismatch
+
+    err = ZipMemberCrcMismatch("Bad CRC-32 for file 'inner.txt'")
     assert (
         classify_zip_member_read_failure(err, encrypted=True, password_provided=True)
         == SCAN_FAILURE_REASON_WRONG_PASSWORD

@@ -2,7 +2,22 @@
 
 Human-readable summary of user-facing changes. **Detailed release notes:** [docs/releases/](docs/releases/) (full checklists, Docker publish commands, GitHub Release text).
 
+## 1.8.1.post1 (prepared, not yet published)
+
+- **Fix: PyPI `1.8.1` wheel/sdist shipped without the signed integrity manifest.** The published `1.8.1` package reported `-alpha`/`TAMPER DETECTED` and withheld scan findings because `core/licensing/integrity_manifest.json` (ADR-0093) never reached the `publish-pypi.yml` build. `1.8.1.post1` ships the signed manifest. See [docs/releases/1.8.1.post1.md](docs/releases/1.8.1.post1.md).
+
 ## Unreleased
+
+- **Unread encrypted ODF no longer produces findings (#2646):** an ODF that could not be decrypted records only the scan failure.
+- **S3-compatible storage (#2519) and Docker demo (#2544):** USAGE documents self-hosted HTTPS and internal HTTP endpoints; the README demo command uses `--network host`.
+- **Secret redaction widened (#2611):** failure details and logs now mask credential headers (`Nome: valor`), JSON/dict-repr secret pairs (`"chave": "valor"`), and `Bearer <token>` tokens (length+char-class backstop to 5.29 value-based masking). Closed name/key lists from code grep; no ReDoS.
+
+- **Unreadable documents and data formats are reported (#2610):** `.docx`, `.doc`, `.pptx`, `.msg`, `.eml`, and the data formats (`.parquet`, `.feather`, `.orc`, `.avro`, `.dbf`), previously ignored in silence, now appear in `scan_failures`: `archive_read_error` when the content is unreadable, `missing_optional_dependency` when no reader is installed. Expect new entries after upgrading: a binary Word 97-2003 `.doc` that used to look clean is now reported.
+
+- **Archive hardening leftovers (#2586):** a corrupted member of an encrypted ODF 1.4 package is now reported as `archive_read_error` without losing the readable content of the package, a ZIP member failure is classified by the type of the error instead of its message, and the ODF 1.4 size ceilings follow `max_inner_size` and `max_total_uncompressed` downward only.
+- **Review leftovers (#2593):** the total size of the slides of a ZipCrypto `.pptx` follows `max_total_uncompressed` (200 MiB by default) instead of the per-part `max_inner_size`, so a deck of several small slides is no longer refused; the Datadog connector classifies a refused `base_url` by kind (DNS failure is `unreachable`, any other rejection is `config_error`) and masks its API and application keys in every failure detail.
+
+- **Unreadable spreadsheets are reported (#2591):** `.xls` and `.xlsb` files, previously ignored in silence, now appear in the scan failures: `archive_read_error` when the content is unreadable, `missing_optional_dependency` when no reader is installed. `.xlsb` is now part of the default scanned extensions.
 
 - **Datadog and extras pack (#2590):** Datadog configuration errors are recorded as `config_error`; the `nosql` extras pack now includes `dnspython` and installs pinned, hashed versions from `uv.lock`.
 

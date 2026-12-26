@@ -1331,7 +1331,36 @@ Use `driver: s3_compatible` and `endpoint_url` (often `addressing_style: path`).
 
 **Not tested against real MinIO or other vendor appliances** unless you run your own proof. Local operator evidence used **SeaweedFS 4.54** (S3-compatible API), not MinIO.
 
-**Internal endpoint over plain HTTP** (`s3_compatible` only): `allow_private_networks: true` lets the target reach a private address; `allow_insecure_http: true` additionally accepts an `http://` `endpoint_url`. Credentials and object data then travel unencrypted, the scan warns, and the inventory records `transport_security: none`.
+### Example — Self-hosted S3-compatible endpoint (HTTPS, e.g., SeaweedFS with TLS)
+
+The operator validated the S3 connector against AWS S3, **SeaweedFS 4.54** and JuiceFS. The evidence file kept in this repository covers SeaweedFS over HTTPS with a self-signed certificate (2026-11-20): [object_storage_seaweedfs_2306_5_2026-11-20.md](ops/evidence/object_storage_seaweedfs_2306_5_2026-11-20.md). MinIO and Cloudflare R2 are **not tested against the real service**.
+
+```yaml
+- name: "seaweedfs-https"
+  type: object_storage
+  driver: s3_compatible
+  bucket: databoar-sintetico
+  region: us-east-1
+  endpoint_url: https://127.0.0.1:19443
+  addressing_style: path
+  auth:
+    access_key_id_from_env: DATA_BOAR_S3_ACCESS_KEY_ID
+    secret_access_key_from_env: DATA_BOAR_S3_SECRET_ACCESS_KEY
+  allow_private_networks: true      # required for RFC1918 / loopback endpoints
+  connect_timeout_seconds: 10
+  read_timeout_seconds: 60
+  max_objects: 10000
+  max_download_bytes: 1073741824
+  max_object_bytes: 104857600
+```
+
+- **TLS:** The example uses a self-signed cert with `SSL_CERT_FILE` pointing to the local CA (no `verify_ssl: false` in config). The driver never disables TLS verification.
+- **`allow_private_networks: true`** is required because the endpoint resolves to a loopback address (`127.0.0.1`).
+- **`addressing_style: path`** is the default and works with SeaweedFS; `virtual` is also accepted.
+
+### Example — Self-hosted S3-compatible endpoint (internal HTTP, no TLS)
+
+On `s3_compatible` only, set **both** `allow_private_networks: true` and `allow_insecure_http: true` to use a plaintext `http://` endpoint against a private (RFC1918/ULA) address. The resolver must return a private address; public IPs are refused. Link-local (`169.254.0.0/16`) and cloud metadata addresses are refused even with both flags. The scan emits a warning and the inventory records `transport_security: none`.
 
 ```yaml
 - name: "internal-s3-http"
@@ -1342,10 +1371,17 @@ Use `driver: s3_compatible` and `endpoint_url` (often `addressing_style: path`).
   endpoint_url: http://s3.internal.example:9000
   allow_insecure_http: true
   allow_private_networks: true
-  auth: {access_key_id_from_env: DATA_BOAR_S3_ACCESS_KEY_ID, secret_access_key_from_env: DATA_BOAR_S3_SECRET_ACCESS_KEY}
+  auth:
+    access_key_id_from_env: DATA_BOAR_S3_ACCESS_KEY_ID
+    secret_access_key_from_env: DATA_BOAR_S3_SECRET_ACCESS_KEY
 ```
 
-**Still refused:** `http://` without both flags; over HTTP, any host resolving to a non-private (including public) address; link-local and cloud metadata addresses, even with both flags; redirects (never followed); and `allow_insecure_http` on `driver: s3`.
+**Still refused:**
+- `http://` without both flags
+- Over HTTP, any host resolving to a non-private (including public) address
+- Link-local (`169.254.0.0/16`) and cloud metadata addresses, even with both flags
+- Redirects (never followed)
+- `allow_insecure_http` on `driver: s3`
 
 ### Example — Cloudflare R2 (not tested against the real R2 service)
 
@@ -1590,7 +1626,7 @@ Use environment variables or a secrets manager for production so passwords are n
 
 **Password-protected archives:** `file_passwords` also applies to ZIP and 7z archives when `scan_compressed` is enabled. ZIP support is limited to **ZipCrypto** (Python `zipfile`); **AES-encrypted ZIP** files are not supported. 7z archives need the optional extra `pip install -e ".[compressed]"`.
 
-**Extension `.doc` (optional `legacy-doc` extra):** Body sampling uses **`mammoth`** when you install **`pip install -e ".[legacy-doc]"`** (or `uv sync --extra legacy-doc`). Mammoth targets **ZIP-based OOXML** (same family as `.docx`); classic **Word 97-2003 binary** `.doc` often still yields an **empty** content sample — only path/filename analysis applies. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) (*Legacy `.doc` files*).
+**Extension `.doc` (optional `legacy-doc` extra):** Body sampling uses **`mammoth`** when you install **`pip install -e ".[legacy-doc]"`** (or `uv sync --extra legacy-doc`). Mammoth targets **ZIP-based OOXML** (same family as `.docx`); classic **Word 97-2003 binary** `.doc` yields an **empty** content sample and, since it cannot be read, is recorded in `scan_failures`. The same applies to other documents and data formats: unreadable content records `archive_read_error`, and a format with no installed reader records `missing_optional_dependency`. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) (*Legacy `.doc` files*).
 
 **Encrypted OpenDocument files (`.odt`, `.ods`, `.odp`):** password-protected ODF files using the **ODF 1.4 `encrypted-package`** form (AES-256-GCM + Argon2id, written by LibreOffice 24.8+) **are decrypted in memory** when the correct password is supplied in `file_passwords`. Older ODF encryption variants (ODF 1.2 per-entry AES-256-CBC / Blowfish CFB) remain **unsupported** and record **`decrypt_error`** in `scan_failures`. An encrypted ODF never yields a clean result: missing or wrong password, unsupported algorithm, KDF parameters out of bounds, oversized entry, or corrupt file all produce a scan failure. Decrypted bytes never touch disk. To scan older encrypted ODF files, remove the password before scanning. Filesystem and NFS targets record these failures.
 

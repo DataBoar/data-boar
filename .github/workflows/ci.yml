@@ -361,8 +361,9 @@ jobs:
       # PYSEC-2024-277 / PYSEC-2026-89 / PYSEC-2025-183: OSV entries without PyPI fix versions (2026-05-20); triage via deps issue.
       # PYSEC-2026-217: mariadb 1.1.14 connector — OSV entry without a PyPI fix version (2026-06-17); remove when a fixed release ships. Tracked in #922.
       # filelock 3.32.7 (CVE-2026-112907 / CVE-2026-112913 / CVE-2026-112940 = GHSA-567q-5qvw-pf92 / GHSA-9vhv-jxww-xfm5 / GHSA-v4x8-3wr5-3wq8): fix 4.2.1 is blocked by snowflake-connector-python 4.8.0 (filelock<4); Boar does not import filelock. pip-audit has no expiry: the OSV ignores in security/osv-scanner.toml expire 2026-11-22; remove all of them with #2136.
+      # CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9): pillow 13.0.0 has no fixed release; the crash needs ImageMath div/mod, unused here. Operator-approved 2026-12-22; remove once a fix ships. Tracked in #2639.
       - name: Run pip audit
-        run: uv run pip-audit --ignore-vuln PYSEC-2024-277 --ignore-vuln PYSEC-2026-89 --ignore-vuln PYSEC-2025-183 --ignore-vuln PYSEC-2026-217 --ignore-vuln CVE-2026-112907 --ignore-vuln CVE-2026-112913 --ignore-vuln CVE-2026-112940
+        run: uv run pip-audit --ignore-vuln PYSEC-2024-277 --ignore-vuln PYSEC-2026-89 --ignore-vuln PYSEC-2025-183 --ignore-vuln PYSEC-2026-217 --ignore-vuln CVE-2026-112907 --ignore-vuln CVE-2026-112913 --ignore-vuln CVE-2026-112940 --ignore-vuln CVE-2026-137940
 
   dependency-review:
     name: Dependency review (PR)

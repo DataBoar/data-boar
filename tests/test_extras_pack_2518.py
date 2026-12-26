@@ -170,13 +170,54 @@ def test_docs_document_docker_and_kubernetes_extras_pack() -> None:
 
 
 def test_kubernetes_extras_example_mounts_pack_at_extras() -> None:
+    """D5.27-1/D5.27-2 (#2590): structural check, so the hardening cannot regress.
+
+    A plain substring check on ``readOnly: true`` passes even if the
+    ``extras-pack`` mount loses it, as long as the ``config`` mount keeps its
+    own ``readOnly: true``. Parse the YAML and check each field by path.
+    """
+    import yaml
+
     path = REPO / "deploy" / "kubernetes" / "extras-nosql.example.yaml"
     assert path.is_file(), "Kubernetes extras example must exist"
     text = path.read_text(encoding="utf-8")
-    assert "mountPath: /extras" in text
-    assert "readOnly: true" in text
     assert "nosql" in text
     assert "redis" in text.lower() and "mongodb" in text.lower()
+
+    lines = text.splitlines()
+    image_line = next(i for i, line in enumerate(lines) if "image:" in line)
+    assert "Pin a released tag or digest" in lines[image_line - 1]
+
+    docs = list(yaml.safe_load_all(text))
+    assert len(docs) == 1
+    pod_spec = docs[0]["spec"]["template"]["spec"]
+
+    pod_security = pod_spec["securityContext"]
+    assert pod_security["runAsNonRoot"] is True
+    assert pod_security["runAsUser"] == 65532
+    assert pod_security["seccompProfile"]["type"] == "RuntimeDefault"
+
+    containers = {c["name"]: c for c in pod_spec["containers"]}
+    container = containers["data-boar"]
+    assert container["securityContext"]["allowPrivilegeEscalation"] is False
+    assert "ALL" in container["securityContext"]["capabilities"]["drop"]
+
+    mounts = {m["name"]: m for m in container["volumeMounts"]}
+    extras_mount = mounts["extras-pack"]
+    assert extras_mount["mountPath"] == "/extras"
+    assert extras_mount["readOnly"] is True
+
+    volumes = {v["name"]: v for v in pod_spec["volumes"]}
+    extras_volume = volumes["extras-pack"]
+    assert extras_volume["hostPath"]["type"] == "Directory"
+
+    host_path_line = next(i for i, line in enumerate(lines) if "hostPath:" in line)
+    volume_line = max(
+        i
+        for i, line in enumerate(lines[:host_path_line])
+        if line.strip() == "- name: extras-pack"
+    )
+    assert "use a read-only PVC on a real cluster" in lines[volume_line - 1]
 
 
 def test_swarm_stack_override_mounts_pack_at_extras() -> None:

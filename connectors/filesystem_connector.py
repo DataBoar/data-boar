@@ -150,7 +150,7 @@ def _read_password_protected_office(
             buffer=decrypted,
             display_name=path.name,
         ):
-            return ""
+            return None
     elif ext == ".xls":
         if not _check_decrypted_buffer_limits(
             decrypted,
@@ -187,7 +187,20 @@ def _read_password_protected_office(
         elif ext in (".xlsx", ".xls", ".xlsm"):
             import pandas as pd
 
-            df = pd.read_excel(BytesIO(decrypted), nrows=20, header=None)
+            try:
+                df = pd.read_excel(BytesIO(decrypted), nrows=20, header=None)
+            except ImportError:
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        "missing_optional_dependency",
+                        f"{path.name}: no reader installed for {ext} after decryption",
+                    )
+                return ""
+            except Exception as exc:
+                if on_read_barrier is not None:
+                    detail = f"{path.name}: unreadable spreadsheet after decryption ({type(exc).__name__})"
+                    on_read_barrier(SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR, detail)
+                return ""
             text = " ".join(df.astype(str).stack().tolist())
             return text[:max_chars] if max_chars else text
     except Exception:
@@ -274,6 +287,7 @@ def _read_odf_zip_members(
     caps,
     total_cap,
     on_budget_exceeded,
+    on_member_read_error: Callable[[str, str], None] | None = None,
     *,
     max_dict_size: int | None = None,
 ):
@@ -286,18 +300,31 @@ def _read_odf_zip_members(
         cap = caps.get(info.filename, total_cap)
         member_total = 0
         parts = []
-        for chunk in _iter_odf_zip_member_chunks(
-            z, info, budget_cap=cap, max_dict_size=max_dict_size
-        ):
-            member_total += len(chunk)
-            total += len(chunk)
-            if member_total > cap or total > total_cap:
-                on_budget_exceeded(
-                    f"{info.filename}: decompression budget exceeded "
-                    f"(member={member_total} > {cap}, total={total} > {total_cap})"
-                )
-                raise _ODFZipBudgetExceeded
-            parts.append(chunk)
+        try:
+            for chunk in _iter_odf_zip_member_chunks(
+                z, info, budget_cap=cap, max_dict_size=max_dict_size
+            ):
+                member_total += len(chunk)
+                total += len(chunk)
+                if member_total > cap or total > total_cap:
+                    on_budget_exceeded(
+                        f"{info.filename}: decompression budget exceeded "
+                        f"(member={member_total} > {cap}, total={total} > {total_cap})"
+                    )
+                    raise _ODFZipBudgetExceeded
+                parts.append(chunk)
+        except _ODFZipBudgetExceeded:
+            raise
+        except Exception as exc:
+            if info.filename not in wanted:
+                if on_member_read_error is not None:
+                    on_member_read_error(
+                        "archive_read_error", f"{info.filename}: {type(exc).__name__}"
+                    )
+                # continue to next member
+                continue
+            else:
+                raise
         if info.filename in wanted:
             blobs[info.filename] = b"".join(parts)
     return blobs
@@ -355,14 +382,25 @@ def _read_password_protected_odf14(
             on_read_barrier(reason, f"{path}: ODF 1.4 password-protected: {why}")
         return ""
 
-    # Limits to prevent DoS via hostile KDF parameters / zip bombs
+    # Limits to prevent DoS via hostile KDF parameters / zip bombs.
+    # C3 (docs/desenho/5.25.md): the ODF 1.4 ceilings can only be lowered by
+    # the configuration (max_inner_size / max_total_uncompressed), never raised.
     MAX_MEMORY_KIB = 262144  # 256 MiB
     MAX_ITERATIONS = 16
     MAX_LANES = 16
-    MAX_PLAIN = 64 * 1024 * 1024  # 64 MiB max inflated package
-    MAX_MANIFEST = 1024 * 1024  # 1 MiB manifest cap
-    MAX_ENCRYPTED_PKG = 64 * 1024 * 1024  # 64 MiB encrypted-package cap
-    MAX_INNER_TOTAL = 64 * 1024 * 1024  # 64 MiB inner zip total cap
+    MAX_MANIFEST = 1024 * 1024  # 1 MiB manifest cap (structural, fixed)
+    DEFAULT_ODF_CEILING = 64 * 1024 * 1024  # 64 MiB
+    MAX_PLAIN = (
+        min(DEFAULT_ODF_CEILING, max_total_uncompressed)
+        if max_total_uncompressed is not None
+        else DEFAULT_ODF_CEILING
+    )
+    MAX_ENCRYPTED_PKG = (
+        min(DEFAULT_ODF_CEILING, max_inner_size)
+        if max_inner_size is not None
+        else DEFAULT_ODF_CEILING
+    )
+    MAX_INNER_TOTAL = MAX_PLAIN
     # Same LZMA dict ceiling the OOXML/ODF document pre-check uses (#2569 B16).
     inner_size_limit = max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE
     dict_ceiling = zip_lzma_dict_ceiling(inner_size_limit)
@@ -373,6 +411,16 @@ def _read_password_protected_odf14(
                 SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
                 f"{path.name}: ODF 1.4 password-protected: {detail}",
             )
+
+    def inner_member_error(reason: str, detail: str) -> None:
+        if on_read_barrier is not None:
+            on_read_barrier(reason, detail)
+
+    def outer_member_error(reason: str, detail: str) -> None:
+        inner_member_error(reason, f"{path.name}|{detail}")
+
+    def decrypted_member_error(reason: str, detail: str) -> None:
+        inner_member_error(reason, f"{path.name}|decrypted|{detail}")
 
     # Declared-size caps keep the original decrypt_error contract. Bounded
     # reads below then catch a *lying* size: declared small, inflated huge.
@@ -406,6 +454,7 @@ def _read_password_protected_odf14(
                     },
                     MAX_PLAIN,
                     budget_fail,
+                    outer_member_error,
                     max_dict_size=dict_ceiling,
                 )
             except _ODFZipBudgetExceeded:
@@ -563,7 +612,8 @@ def _read_password_protected_odf14(
         stream = zlib.decompressobj(-zlib.MAX_WBITS)
         plain_package = stream.decompress(packed, MAX_PLAIN + 1)
         if len(plain_package) > MAX_PLAIN or stream.unconsumed_tail:
-            return fail("decrypt_error", "decrypted package exceeds size limit")
+            budget_fail("decrypted package exceeds size limit")
+            return ""
         if not stream.eof:
             return fail("decrypt_error", "truncated deflate stream")
     except zlib.error as exc:
@@ -594,10 +644,10 @@ def _read_password_protected_odf14(
     try:
         inner_total = sum(info.file_size for info in inner_zip.infolist())
         if inner_total > MAX_INNER_TOTAL:
-            return fail(
-                "decrypt_error",
+            budget_fail(
                 f"inner package total size {inner_total} exceeds limit {MAX_INNER_TOTAL}",
             )
+            return ""
     except Exception:
         return fail("decrypt_error", "unreadable inner package manifest")
 
@@ -611,6 +661,7 @@ def _read_password_protected_odf14(
                 {},
                 MAX_INNER_TOTAL,
                 budget_fail,
+                decrypted_member_error,
                 max_dict_size=dict_ceiling,
             )
         except _ODFZipBudgetExceeded:
@@ -1206,6 +1257,15 @@ EXTENSION_MIME = {
 }
 
 
+def _is_unread_encrypted_odf(ext: str, content: str, reasons: set[str]) -> bool:
+    """True when an encrypted ODF was not read: detection has nothing to judge (#2646)."""
+    return (
+        not content
+        and ext.lower() in (".odt", ".ods", ".odp")
+        and bool(reasons & {"decrypt_error", "encrypted_no_password"})
+    )
+
+
 def _read_text_sample(
     path: Path,
     ext: str,
@@ -1246,6 +1306,20 @@ def _read_text_sample(
         from connectors.stego_hint import append_stego_hint
 
         return append_stego_hint(path, ext, text, max_chars)
+
+    # C3: note that a failure was recorded so the outer classifier (C1) does not
+    # add a second one. Every call is still forwarded: containers report one
+    # failure per unreadable member.
+    _barrier_recorded = False
+    _caller_barrier = on_read_barrier
+
+    def _barrier(reason: str, detail: str) -> None:
+        nonlocal _barrier_recorded
+        _barrier_recorded = True
+        if _caller_barrier is not None:
+            _caller_barrier(reason, detail)
+
+    on_read_barrier = _barrier
 
     try:
         from connectors.rich_media_sample import build_rich_media_text_sample
@@ -1496,21 +1570,16 @@ def _read_text_sample(
                 max_members,
                 max_total_uncompressed,
                 max_expansion_ratio,
-                on_read_barrier,
+                _barrier,
                 is_document=True,
             ):
                 return finalize("")
             # Optional mammoth handles OOXML; OLE binary typically fails at zip open — path/name still analyzed.
-            try:
-                import mammoth
-            except ImportError:
-                return finalize("")
-            try:
-                with path.open("rb") as fh:
-                    result = mammoth.extract_raw_text(fh)
-                raw = result.value or ""
-            except Exception:
-                return finalize("")
+            import mammoth
+
+            with path.open("rb") as fh:
+                result = mammoth.extract_raw_text(fh)
+            raw = result.value or ""
             return finalize(raw)
         if ext in (".odt", ".ods", ".odp"):
             # Check ODF archive limits before document reader opens it (#2288)
@@ -1579,7 +1648,15 @@ def _read_text_sample(
             # pandas picks the reader by content and loads the whole workbook, so
             # anything the ZIP pre-check cannot bound is capped on disk (#2586).
             size_limit = max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE
-            size = path.stat().st_size
+            try:
+                size = path.stat().st_size
+            except OSError as exc:
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
+                        f"{path.name}: cannot stat file ({type(exc).__name__})",
+                    )
+                return finalize("")
             if size > size_limit:
                 if on_read_barrier is not None:
                     on_read_barrier(
@@ -1617,15 +1694,49 @@ def _read_text_sample(
             # Fallback to plain xlsx
             import pandas as pd
 
-            df = pd.read_excel(path, nrows=20, header=None)
+            try:
+                df = pd.read_excel(path, nrows=20, header=None)
+            except ImportError:
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        "missing_optional_dependency",
+                        f"{path.name}: no reader installed for {ext}",
+                    )
+                return finalize("")
+            except Exception as exc:
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
+                        f"{path.name}: unreadable spreadsheet ({type(exc).__name__})",
+                    )
+                return finalize("")
             return finalize(" ".join(df.astype(str).stack().tolist())[:max_chars])
         if ext == ".xlsb":
+            if not _starts_like_zip(path):
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
+                        f"{path.name}: unreadable spreadsheet (not a ZIP package)",
+                    )
+                return finalize("")
             try:
                 import pandas as pd
 
                 df = pd.read_excel(path, engine="pyxlsb", nrows=20, header=None)
                 return finalize(" ".join(df.astype(str).stack().tolist())[:max_chars])
-            except Exception:
+            except ImportError:
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        "missing_optional_dependency",
+                        f"{path.name}: no reader installed for {ext}",
+                    )
+                return finalize("")
+            except Exception as exc:
+                if on_read_barrier is not None:
+                    on_read_barrier(
+                        SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
+                        f"{path.name}: unreadable spreadsheet ({type(exc).__name__})",
+                    )
                 return finalize("")
         if ext == ".pptx":
             # Check OOXML archive limits before document reader opens it (#2288).
@@ -1660,98 +1771,93 @@ def _read_text_sample(
             if result is not None:
                 return finalize(result)
             # Fallback to ZIP-based password (legacy)
-            try:
-                with zipfile.ZipFile(path, "r") as z:
-                    password = pptx_password
-                    if password:
-                        z.setpassword(
-                            password.encode("utf-8")
-                            if isinstance(password, str)
-                            else password
-                        )
-                    pwd_bytes = (
-                        (
-                            password.encode("utf-8")
-                            if isinstance(password, str)
-                            else password
-                        )
-                        if password
-                        else None
+            with zipfile.ZipFile(path, "r") as z:
+                password = pptx_password
+                if password:
+                    z.setpassword(
+                        password.encode("utf-8")
+                        if isinstance(password, str)
+                        else password
                     )
-                    slide_limit = max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE
-                    parts = []
-                    slides_total = 0
-                    for info in z.infolist():
-                        name = info.filename
-                        if name.startswith("ppt/slides/slide") and name.endswith(
-                            ".xml"
-                        ):
-                            # Pre-read bound: refuse before inflating a slide whose
-                            # declared size already pushes the running total past
-                            # the limit (the lying-size case is still caught by the
-                            # after-read check below; same limit, not a new one).
-                            if slides_total + info.file_size > slide_limit:
-                                if on_read_barrier is not None:
-                                    on_read_barrier(
-                                        SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                                        f"{path.name}: total slide size exceeded ({slides_total + info.file_size} > {slide_limit})",
-                                    )
-                                return finalize("")
-                            try:
-                                raw = read_zip_member_bounded(
-                                    z,
-                                    info,
-                                    slide_limit,
-                                    pwd_bytes,
-                                    max_dict_size=zip_lzma_dict_ceiling(slide_limit),
+                pwd_bytes = (
+                    (
+                        password.encode("utf-8")
+                        if isinstance(password, str)
+                        else password
+                    )
+                    if password
+                    else None
+                )
+                # C4 (T5.29): per-part and total budgets are separate.
+                # part_limit = max_inner_size or 200 MiB default.
+                # total_limit = max_total_uncompressed or 200 MiB default.
+                part_limit = max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE
+                total_limit = max_total_uncompressed or DEFAULT_MAX_DOC_INNER_SIZE
+                parts = []
+                slides_total = 0
+                for info in z.infolist():
+                    name = info.filename
+                    if name.startswith("ppt/slides/slide") and name.endswith(".xml"):
+                        # Pre-read bound: refuse before inflating a slide whose
+                        # cumulative declared size pushes the running total past
+                        # the budget.
+                        if slides_total + info.file_size > total_limit:
+                            if on_read_barrier is not None:
+                                on_read_barrier(
+                                    SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                    f"{path.name}: total slide size exceeded "
+                                    f"({slides_total + info.file_size} > {total_limit})",
                                 )
-                            except ZipMemberBudgetExceeded as e:
-                                if on_read_barrier is not None:
-                                    on_read_barrier(
-                                        SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                                        f"{path.name}|{name}: {e}",
-                                    )
-                                return finalize("")
-                            except ZipMemberReadFailure as e:
-                                # Pre-check already records encrypted_no_password
-                                # once per file; do not duplicate here (#2569 B17).
-                                if (
-                                    e.reason
-                                    == SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD
-                                ):
-                                    continue
-                                if on_read_barrier is not None:
-                                    on_read_barrier(
-                                        e.reason, f"{path.name}|{name}: {e.detail}"
-                                    )
+                            return finalize("")
+                        try:
+                            raw = read_zip_member_bounded(
+                                z,
+                                info,
+                                min(part_limit, total_limit - slides_total),
+                                pwd_bytes,
+                                max_dict_size=zip_lzma_dict_ceiling(part_limit),
+                            )
+                        except ZipMemberBudgetExceeded as e:
+                            if on_read_barrier is not None:
+                                on_read_barrier(
+                                    SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                    f"{path.name}|{name}: {e}",
+                                )
+                            return finalize("")
+                        except ZipMemberReadFailure as e:
+                            # Pre-check already records encrypted_no_password
+                            # once per file; do not duplicate here (#2569 B17).
+                            if e.reason == SCAN_FAILURE_REASON_ENCRYPTED_NO_PASSWORD:
                                 continue
-                            slides_total += len(raw)
-                            if slides_total > slide_limit:
-                                if on_read_barrier is not None:
-                                    on_read_barrier(
-                                        SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
-                                        f"{path.name}: total slide size exceeded ({slides_total} > {slide_limit})",
-                                    )
-                                return finalize("")
-                            data = raw.decode("utf-8", errors="replace")
-                            import re
+                            if on_read_barrier is not None:
+                                on_read_barrier(
+                                    e.reason, f"{path.name}|{name}: {e.detail}"
+                                )
+                            continue
+                        slides_total += len(raw)
+                        if slides_total > total_limit:
+                            if on_read_barrier is not None:
+                                on_read_barrier(
+                                    SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED,
+                                    f"{path.name}: total slide size exceeded ({slides_total} > {total_limit})",
+                                )
+                            return finalize("")
+                        data = raw.decode("utf-8", errors="replace")
+                        import re
 
-                            parts.append(re.sub(r"<[^>]+>", " ", data))
-                    return finalize(" ".join(parts)[:max_chars])
-            except Exception:
-                return finalize("")
+                        parts.append(re.sub(r"<[^>]+>", " ", data))
+                return finalize(" ".join(parts)[:max_chars])
         if ext == ".msg":
-            try:
-                import extract_msg
+            import extract_msg
 
-                msg = extract_msg.Message(path)
+            msg = extract_msg.Message(path)
+            try:
                 body = (msg.body or "") + " " + (msg.subject or "")
                 for att in (msg.attachments or [])[:3]:
                     body += " " + (getattr(att, "longFilename", "") or "")
+            finally:
                 msg.close()
-                return finalize(body[:max_chars])
-            except Exception:
-                return finalize("")
+            return finalize(body[:max_chars])
         if ext in (".eml", ".mht", ".mhtml"):
             with open(path, "r", encoding="utf-8", errors="replace") as f:
                 return finalize(f.read(max_chars))
@@ -1762,7 +1868,7 @@ def _read_text_sample(
                 sample_epub_text(
                     path,
                     max_chars,
-                    on_read_barrier,
+                    _barrier,
                     max_inner_size or DEFAULT_MAX_DOC_INNER_SIZE,
                 )
             )
@@ -1776,26 +1882,50 @@ def _read_text_sample(
         if ext == ".parquet":
             from connectors.data_soup_formats import sample_parquet_text
 
-            return finalize(sample_parquet_text(path, max_chars))
+            return finalize(sample_parquet_text(path, max_chars, _barrier))
         if ext == ".feather":
             from connectors.data_soup_formats import sample_feather_text
 
-            return finalize(sample_feather_text(path, max_chars))
+            return finalize(sample_feather_text(path, max_chars, _barrier))
         if ext == ".orc":
             from connectors.data_soup_formats import sample_orc_text
 
-            return finalize(sample_orc_text(path, max_chars))
+            return finalize(sample_orc_text(path, max_chars, _barrier))
         if ext == ".avro":
             from connectors.data_soup_formats import sample_avro_text
 
-            return finalize(sample_avro_text(path, max_chars))
+            return finalize(sample_avro_text(path, max_chars, _barrier))
         if ext == ".dbf":
             from connectors.data_soup_formats import sample_dbf_text
 
-            return finalize(sample_dbf_text(path, max_chars))
+            return finalize(sample_dbf_text(path, max_chars, _barrier))
         # .sqlite, .db, .accdb, .mdb: path/name only for text; SQLite files scanned as DB in run() when scan_sqlite_as_db
         return finalize("")
-    except Exception:
+    except Exception as e:
+        # C1 (5.30): single outer classifier for every read error that escapes a
+        # branch. Reasons already exist; no new reason code (DEC-2).
+        if _barrier_recorded:
+            return finalize("")
+        if isinstance(e, ImportError):
+            # ModuleNotFoundError is a subclass of ImportError
+            from core.validation import clean_error
+
+            msg = clean_error(e)[:200]
+            _barrier(
+                "missing_optional_dependency",
+                f"{path.name}: no reader installed for {ext}: {msg}",
+            )
+        elif isinstance(e, PermissionError):
+            _barrier(
+                "permission_denied",
+                f"{path.name}: permission denied while reading",
+            )
+        else:
+            # No str(e) here: readers of .msg/.docx may quote file content.
+            _barrier(
+                SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
+                f"{path.name}: unreadable {ext} file ({type(e).__name__})",
+            )
         return finalize("")
 
 
@@ -2249,7 +2379,10 @@ class FilesystemConnector:
         except OSError:  # noqa: BLE001
             pass  # stat() best-effort for file-identity metadata
 
+        barrier_reasons: set[str] = set()
+
         def _record_read_barrier(reason: str, details: str) -> None:
+            barrier_reasons.add(reason)
             sink.save_failure(target_name, reason, details)
 
         content = _read_text_sample(
@@ -2268,6 +2401,8 @@ class FilesystemConnector:
             max_total_uncompressed=self.max_total_uncompressed,
             max_expansion_ratio=self.max_expansion_ratio,
         )
+        if _is_unread_encrypted_odf(effective_ext, content, barrier_reasons):
+            return
         res = self.scanner.scan_file_content(content, file_path)
         if res is None:
             return
@@ -2589,9 +2724,16 @@ def scan_archive_at_path(
                     ext_use, use_content_type, tmp_path
                 )
 
+                barrier_reasons: set[str] = set()
+
                 def _on_read_barrier(
-                    reason: str, details: str, *, _member: str = member_name
+                    reason: str,
+                    details: str,
+                    *,
+                    _member: str = member_name,
+                    _reasons: set[str] = barrier_reasons,
                 ) -> None:
+                    _reasons.add(reason)
                     db_manager.save_failure(
                         target_name,
                         reason,
@@ -2614,6 +2756,8 @@ def scan_archive_at_path(
                     max_total_uncompressed=max_total_uncompressed,
                     max_expansion_ratio=max_expansion_ratio,
                 )
+                if _is_unread_encrypted_odf(ext_use, content, barrier_reasons):
+                    continue
                 res = scanner.scan_file_content(content, member_name)
                 if res is None:
                     continue
