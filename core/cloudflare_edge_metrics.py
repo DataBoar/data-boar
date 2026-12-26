@@ -250,6 +250,9 @@ def post_graphql(
             last_err = exc
             retryable = exc.code == 429 or 500 <= exc.code < 600
             retry_after = exc.headers.get("Retry-After") if exc.headers else None
+            # O corpo nunca é lido aqui: fecha explicitamente para o GC não
+            # fechar depois, o que no Python 3.14 vira ResourceWarning (#2587).
+            exc.close()
             logger.warning(
                 "Cloudflare GraphQL HTTP %s (attempt %s/%s) headers=%s",
                 exc.code,

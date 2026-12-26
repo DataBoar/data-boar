@@ -14,10 +14,14 @@
 #   - `fail-fast: false` on the matrix means Python-3.12/3.13/3.14 jobs
 #     run to completion even if one fails, so all error logs are collected.
 #     It does NOT mean "pass when there are errors" — just parallel visibility.
-#   - Python 3.14 is SIGNAL-ONLY in the CI matrix (#551): it runs the full test
-#     suite for the no-GIL Enterprise runtime but uses `continue-on-error: true`
-#     so an ecosystem gap (missing wheels, dep incompatibility) does not block
-#     merges. The Docker release base image is now python:3.14-slim (licensing
+#   - Python 3.14t is SIGNAL-ONLY in the CI matrix (#551): it runs the full test
+#     suite on the free-threaded (cp314t) CPython 3.14 build (ADR-0091) with the
+#     GIL re-enabled (`PYTHON_GIL=1`, same as the release image's default-tier
+#     ENTRYPOINT) because lxml/openpyxl re-enable it anyway under `-W error`
+#     (#2587 revisão 2). This job does NOT test the no-GIL Enterprise runtime
+#     mode; it still uses `continue-on-error: true` so an ecosystem gap (missing
+#     wheels, dep incompatibility) does not block merges. The Docker release
+#     base image is now python:3.14-slim (licensing
 #     enforcement gate green — #551 worker cap + closed cluster #704/#717–#722/#856;
 #     field matrix Alpine/Void cp314). Matrix continue-on-error for 3.14 is a
 #     separate CI posture decision from the image base pin.
@@ -46,9 +50,26 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.12", "3.13", "3.14"]
-    # 3.14 is signal-only (#551) — see header comment. 3.12/3.13 stay blocking.
-    continue-on-error: ${{ matrix.python-version == '3.14' }}
+        python-version: ["3.12", "3.13", "3.14t"]
+    # 3.14t is signal-only (#551) — see header comment. 3.12/3.13 stay blocking.
+    continue-on-error: ${{ matrix.python-version == '3.14t' }}
+    env:
+      # Hosted images ship multiple CPythons; without this, `uv sync`/`uv run`
+      # silently fall back to a different interpreter than the one setup-python
+      # installed (#1427, #2587 — the 3.12/3.14 jobs ran 3.13 for this reason).
+      UV_PYTHON: ${{ matrix.python-version }}
+      # Read by tests/test_ci_python_matrix.py::test_interpreter_matches_ci_matrix,
+      # which fails the job if the running interpreter does not match (#2587).
+      DATA_BOAR_CI_PYTHON: ${{ matrix.python-version }}
+      # The release image's ENTRYPOINT sets PYTHON_GIL=1 for every tier except
+      # Enterprise (ADR-0091, item 2); this job matches that so it tests what
+      # ships. Without it, importing lxml/openpyxl on cp314t re-enables the GIL
+      # with a RuntimeWarning that `-W error` turns into a collection error,
+      # aborting the whole suite before any test runs (#2587 revisão 2). This
+      # is not a warning filter — `-W error` is unchanged and no warning is
+      # suppressed; PYTHON_GIL picks the interpreter's mode before it starts,
+      # same as the ENTRYPOINT does. No-op on 3.12/3.13 (both ship with the GIL).
+      PYTHON_GIL: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -374,6 +395,9 @@ jobs:
       # Hosted images ship multiple CPythons; without this, `uv sync` may pick
       # 3.13+ despite setup-python installing the matrix version (#1427).
       UV_PYTHON: ${{ matrix.python-version }}
+      # Read by tests/test_ci_python_matrix.py::test_interpreter_matches_ci_matrix,
+      # which fails the job if the running interpreter does not match (#2587).
+      DATA_BOAR_CI_PYTHON: ${{ matrix.python-version }}
       # Windows runners: OpenMP/joblib multi-thread fits have produced
       # KeyboardInterrupt mid-RandomForest during full pytest (#1427).
       OMP_NUM_THREADS: "1"
