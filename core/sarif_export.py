@@ -23,7 +23,6 @@ from __future__ import annotations
 import hashlib
 import re
 from datetime import datetime, timezone
-from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any
 from urllib.parse import quote
 
@@ -78,16 +77,23 @@ def build_rule_ids(labels: set[str]) -> dict[str, str]:
 
 
 def artifact_uri(path: str | None, file_name: str | None) -> str | None:
-    """Percent-encoded URI reference for a filesystem finding (metadata only)."""
+    """Percent-encoded URI reference for a filesystem finding (metadata only).
+
+    Builds the ``file://`` URI by hand with ``urllib.parse.quote`` instead of
+    ``PureWindowsPath``/``PurePosixPath.as_uri()``: Python 3.14 deprecates
+    ``PurePath.as_uri()`` in favour of the OS-bound ``Path.as_uri()``, which
+    cannot represent a Windows-style path while running on a POSIX host (and
+    vice versa) — this needs both regardless of host OS (#2587).
+    """
     if not path and not file_name:
         return None
     raw = (path or "").rstrip("/\\")
     if file_name:
         raw = f"{raw}/{file_name}" if raw else file_name
     if _WIN_DRIVE_RE.match(raw):
-        return PureWindowsPath(raw.replace("/", "\\")).as_uri()
+        return "file:///" + quote(raw.replace("\\", "/"), safe="/:")
     if raw.startswith("/"):
-        return PurePosixPath(raw).as_uri()
+        return "file://" + quote(raw, safe="/")
     return quote(raw.replace("\\", "/"), safe="/")
 
 

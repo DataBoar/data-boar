@@ -72,10 +72,19 @@ def load_yaml_config(path: Path | None) -> dict[str, Any]:
 
 
 def environ_with_gil_gate(environ: Mapping[str, str], tier: Tier) -> dict[str, str]:
-    """Copy ``environ`` and force ``PYTHON_GIL=1`` when not Enterprise."""
+    """Copy ``environ`` and force ``PYTHON_GIL=1`` when not Enterprise.
+
+    Enterprise always drops an inherited ``PYTHON_GIL`` instead of merely
+    leaving it unset: a parent process (CI, an orchestrator) may already
+    export ``PYTHON_GIL=1`` — e.g. the CI job of #2587 sets it for cp314t —
+    and without the explicit pop that value would leak into the Enterprise
+    child, silently defeating the no-GIL guarantee of ADR-0091.
+    """
     out = dict(environ)
     if should_force_gil(tier):
         out["PYTHON_GIL"] = "1"
+    else:
+        out.pop("PYTHON_GIL", None)
     return out
 
 

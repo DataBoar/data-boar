@@ -12,13 +12,13 @@
 
 | Campo | Valor |
 | ----- | ----- |
-| **Verificado** | **2026-12-24** |
+| **Verificado** | **2026-12-25** |
 | **`pyproject.toml` em `main`** | **`1.8.1.post1`** (`maturity_build=201`) — correção: o wheel/sdist `1.8.1` publicado no PyPI saiu sem o manifesto de integridade assinado (ADR-0093), e o pacote instalado reporta `-alpha`/`TAMPER`. Mapa: [`docs/releases/1.8.1.post1.md`](../../releases/1.8.1.post1.md). |
-| **PyPI** (publicado) | [**data-boar `1.8.1`**](https://pypi.org/project/data-boar/1.8.1/) — **defeituoso** (wheel enviado **2026-12-23T23:42:10Z** sha256 `b8d2fd931a0507e4836c610bf1351a2ed2cb23e01c460f4b6cd3073d6b610813`): saiu sem o manifesto de integridade assinado. O `1.8.1.post1` corrige e **ainda não foi publicado**; o operador roda `scripts/pypi-publish.sh` (TestPyPI e depois PyPI) quando decidir. |
-| **GitHub Release Latest** (publicado) | [**v1.8.1**](https://github.com/DataBoar/data-boar/releases/tag/v1.8.1) — título **Data Boar 1.8.1** (não pré-release), publicado **2026-12-23T23:04:07Z**. |
-| **Docker Hub** (publicado) | **`fabioleitao/data_boar:1.8.0`** + **`latest`** = `sha256:1f7a8a32b2fced12969382579721d6311a6b4f3fd98d2e6ffca921da47ec6ebc` (linux/amd64, ~281 MB comprimido, enviado **2026-11-01T23:28Z**; `1.8.1` **ainda não enviado**). |
+| **PyPI** (publicado) | [**data-boar `1.8.1.post1`**](https://pypi.org/project/data-boar/1.8.1.post1/) — corrigido, leva o manifesto de integridade assinado (wheel enviado **2026-12-24T22:50:19Z** sha256 `bd44ec1a105204f969a896146228a7ef6e8aa4550ec5cd97659945d32e117ad6`). O wheel defeituoso `1.8.1` (enviado em 2026-12-23T23:42:10Z) continua no PyPI como release superado; nunca reenviar a ele. |
+| **GitHub Release Latest** (publicado) | [**v1.8.1.post1**](https://github.com/DataBoar/data-boar/releases/tag/v1.8.1.post1) — título **Data Boar 1.8.1.post1** (não pré-release), publicado **2026-12-24T22:21:45Z**. |
+| **Docker Hub** (publicado) | **`fabioleitao/data_boar:1.8.1.post1`** + **`latest`** = `sha256:18e17ac45ae05090f1b473f4ddb7d1e3ffb81ed09a04129bc1fa4dd110c0bb83` (linux/amd64, enviado **2026-12-24T23:59:47Z**). |
 | **Wheelhouse** | [**`wheelhouse-x86-64-v1-2026-07-29`**](https://github.com/DataBoar/data-boar-site/releases/tag/wheelhouse-x86-64-v1-2026-07-29) — **58** `.whl` (incl. **14× `cp314t`**: 10 ML + 4 extras SQL `linux_x86_64`); anterior ao `1.8.1`. |
-| **Próximo publicável** | **`1.8.1.post1`** — o operador assina o manifesto de integridade manualmente com a chave Ed25519 existente do emissor de licença (ADR-0093, `scripts/sign-integrity-manifest.py`), depois TestPyPI → PyPI. Linha publicada histórica: **`1.7.4.post12`**. |
+| **Próximo publicável** | nenhum pendente — `1.8.1.post1` já está no PyPI, no GitHub Release e no Docker Hub. Linha publicada histórica: **`1.7.4.post12`**. |
 
 ---
 

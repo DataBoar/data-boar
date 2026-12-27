@@ -215,6 +215,54 @@ def test_post_graphql_retries_on_429(monkeypatch: pytest.MonkeyPatch) -> None:
     assert sleeps
 
 
+def test_post_graphql_closes_http_error_body_on_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Regressão do vazamento do corpo do HTTPError (#2587): no Python 3.14 o
+    # HTTPError com corpo vira um wrapper de arquivo temporário, e o retry
+    # precisa fechá-lo explicitamente em vez de deixar para o GC.
+    import io
+    import urllib.error
+
+    raised: list[urllib.error.HTTPError] = []
+
+    class _Resp:
+        def read(self) -> bytes:
+            return json.dumps(
+                {"data": {"viewer": {"zones": []}}, "errors": None}
+            ).encode()
+
+        def __enter__(self) -> _Resp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    def fake_urlopen(req: object, timeout: float = 0) -> _Resp:  # noqa: ARG001
+        if not raised:
+            err = urllib.error.HTTPError(
+                url="https://api.cloudflare.com/client/v4/graphql",
+                code=429,
+                msg="rate",
+                hdrs={"Retry-After": "0"},  # type: ignore[arg-type]
+                fp=io.BytesIO(b"rate limited"),
+            )
+            raised.append(err)
+            raise err
+        return _Resp()
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    post_graphql(
+        query="{ viewer { zones { __typename } } }",
+        variables={},
+        token="test-token",
+        max_retries=2,
+        sleep_fn=lambda _s: None,
+    )
+    assert raised[0].fp is not None
+    assert raised[0].fp.closed is True
+
+
 def test_cli_fixture_dry_run(capsys: pytest.CaptureFixture[str]) -> None:
     from scripts.cloudflare_graphql_otel_export import main
 
