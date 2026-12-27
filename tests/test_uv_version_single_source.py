@@ -54,6 +54,7 @@ KNOWN_LINUX_X64_SHA256 = {
     "0.12.0": "eaf842262aa1c418d8ecc5605f02ee1ebfd369124fa48548e85f9481a47831a9",
     "0.13.8": "5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91",
     "0.13.10": "bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c",
+    "0.14.0": "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9",
 }
 
 # Official sha256 of every uv release asset the pinned-uv helpers may download, one flat key per
@@ -76,6 +77,7 @@ KNOWN_ASSET_SHA256 = {
     "0.13.10/uv-x86_64-apple-darwin.tar.gz": "153e03197588204c04fc4c81cc4bafbfa4280222a385e4ee36a87aeec0ae63b4",
     "0.13.10/uv-x86_64-pc-windows-msvc.zip": "297b3881fe1adfb922becc2c1613202abb41dc83ea5ff43d472aa087ca1f8683",
     "0.13.10/uv-x86_64-unknown-linux-gnu.tar.gz": "bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c",
+    "0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz": "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9",
 }
 
 # Minimum number of pinned setup-uv steps per workflow (a removed pin must not pass silently).
@@ -308,7 +310,7 @@ def test_detects_prep_audit_sha_tamper(tree: Path) -> None:
 
 @pytest.mark.parametrize("rel", NATIVE_DOCKERFILES)
 def test_detects_dockerfile_sha_tamper(tree: Path, rel: str) -> None:
-    _sub(tree, rel, KNOWN_LINUX_X64_SHA256["0.13.8"], "f" * 64)
+    _sub(tree, rel, KNOWN_LINUX_X64_SHA256["0.14.0"], "f" * 64)
     assert any(rel in p for p in check_uv_pins(tree))
 
 
@@ -316,7 +318,7 @@ def test_detects_native_pins_disagreeing(tree: Path) -> None:
     _sub(
         tree,
         NATIVE_SCRIPT,
-        'UV_VERSION="${UV_VERSION:-0.13.8}"',
+        'UV_VERSION="${UV_VERSION:-0.14.0}"',
         'UV_VERSION="${UV_VERSION:-0.11.2}"',
     )
     assert any("disagree" in p for p in check_uv_pins(tree))
@@ -334,7 +336,7 @@ def test_detects_missing_exception_justification(tree: Path) -> None:
 
 
 def test_stale_exception_is_reported(tree: Path) -> None:
-    (tree / SOURCE_FILE).write_text("0.13.8\n", encoding="utf-8")
+    (tree / SOURCE_FILE).write_text("0.14.0\n", encoding="utf-8")
     assert any("stale" in p for p in check_uv_pins(tree))
 
 

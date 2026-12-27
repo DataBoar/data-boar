@@ -12,18 +12,15 @@
 # -----------------------------------------------------------------------------
 # Stage 1: free-threaded interpreter + deps + cp314t wheelhouse
 # -----------------------------------------------------------------------------
-FROM python:3.14-slim@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f AS builder
+FROM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS builder
 
-# uv 0.11.x cannot fetch cpython-3.14.6+freethreaded or newer; pin 0.13.8 + sha256 of the
-# official linux-gnu tarball (measured 2026-07-30).
-ARG UV_VERSION=0.13.8
-ARG UV_SHA256=5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91
-# 2026-11-13: 3.14.10 is the newest free-threaded CPython obtainable (uv 0.13.8 and
-# python-build-standalone 20261110 stop there; python:3.14-slim too). grype flags it
-# with a fix in 3.14.11 (one High finding) that does not exist yet: no ignore/VEX
-# is added. The gate (--fail-on high --only-fixed) goes green when 3.14.11 ships; bump
-# UV_PYTHON then (and UV_VERSION/UV_SHA256 if uv needs it).
-ARG UV_PYTHON=3.14.10+freethreaded
+# uv 0.11.x cannot fetch cpython-3.14.6+freethreaded or newer; pin 0.14.0 + sha256 of the
+# official linux-gnu tarball (measured 2026-12-24).
+ARG UV_VERSION=0.14.0
+ARG UV_SHA256=5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
+# 2026-12-24: 3.14.11+freethreaded ships (python-build-standalone via uv 0.14.0),
+# clearing the grype High CVE-2026-119170 that 3.14.10 carried.
+ARG UV_PYTHON=3.14.11+freethreaded
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential gcc g++ pkg-config curl ca-certificates binutils \
@@ -95,7 +92,7 @@ RUN pip uninstall -y wheel || true && \
 # -----------------------------------------------------------------------------
 # Stage 2: assemble runtime rootfs (shell stage — not shipped)
 # -----------------------------------------------------------------------------
-FROM python:3.14-slim@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f AS runtime-assembler
+FROM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS runtime-assembler
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq5 libffi8 unixodbc libmariadb3 \
@@ -121,7 +118,7 @@ RUN chmod +x /tmp/collect-runtime-rootfs.sh && /tmp/collect-runtime-rootfs.sh /r
 # -----------------------------------------------------------------------------
 # Stage 3: minimal distroless runtime (nonroot uid 65532, no shell/apt)
 # -----------------------------------------------------------------------------
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:cb87acc574abe719b6e5c547384defa2f7b1f24af9605d3f618cf852495d8be2
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 
 # image.version is ARG (empty unless --build-arg) so a baked semver cannot go stale.
 ARG OCI_IMAGE_VERSION=""
