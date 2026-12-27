@@ -22,13 +22,22 @@ class DataBoar < Formula
   end
 
   depends_on "python@3.13"
+  # cbor2 (via webauthn>=3.0.0) ships a prebuilt macOS wheel with no spare
+  # Mach-O header room; Homebrew's post-install dylib rewrite then fails with
+  # MachO::HeaderPadError (#2156). Building it from source routes the link
+  # through Homebrew's compiler shim, which adds -headerpad_max_install_names.
+  # cbor2 is a setuptools-rust extension, so the rust toolchain is needed.
+  depends_on "rust" => :build
 
   def install
     virtualenv_create(libexec, "python3.13")
     python = libexec/"bin/python"
     # std_pip_args is --no-deps --no-build-isolation --no-binary=:all: (resource
     # model). This tap lets pip fetch hatchling for the sdist plus runtime wheels.
-    system "python3.13", "-m", "pip", "--python", python, "install", "--verbose", "."
+    # Build cbor2 from its sdist (#2156): the prebuilt macOS wheel cannot be
+    # relocated by Homebrew's dylib rewrite.
+    ENV.append "LDFLAGS", "-Wl,-headerpad_max_install_names"
+    system "python3.13", "-m", "pip", "--python", python, "install", "--verbose", "--no-binary", "cbor2", "."
     bin.install_symlink libexec/"bin/data-boar"
   end
 
