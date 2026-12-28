@@ -76,7 +76,7 @@ Vale sobre a tabela de 30/nov acima, que fica como histórico.
 | 5 | O relatório diz o que não leu | #2524, #2570, #2560 |
 | 6 | O que se anuncia e o que se instala | #2579, #2525, #2526 |
 | 7 | Texto das recomendações do relatório (veio da v1.8.3) | #2527 |
-| 8 | Ensaio, empacotamento e publicação | #2541, #2189, #2156, #2520 |
+| 8 | Ensaio, empacotamento e publicação | #2541, #2189, #2156 ✅ (PR #2659, 28/dez), #2520 |
 | Se couber | Senão vai para a v1.8.2 | #2583 |
 
 #2537 espera decisão do titular.
@@ -313,7 +313,7 @@ Exigências do operador para o upload (13/dez): efêmero, destruição de tudo, 
 | 5.23 | CI: o job de testes no Windows (Python 3.12) bate no limite de 40 min | #2584 | Não iniciada | backend |
 | 5.24 | USAGE EN e pt-BR: pré-checagem de Office/ODF decifrados e `.doc` em ZIP | #2585 | Feita no branch da épica | dev externo (opencode) |
 | 5.25 | Endurecimento de arquivos compactados da rodada 7 | #2586 | Implementada no branch da épica (5.25, 5.28, 5.29), aguarda PR | backend |
-| 5.26 | CI: a matriz Linux roda 3.13 nos jobs 3.12 e 3.14 | #2587 | Não iniciada | backend |
+| 5.26 | CI: a matriz Linux roda 3.13 nos jobs 3.12 e 3.14 | #2587 | Entregue (PR #2625, mesclado `ff0d7e8c`) | backend |
 | 5.27 | Follow-ups da revisão do #2589: Datadog e pacote de extras | #2590 | Parcial: `:latest` e `hostPath` ficam no exemplo | backend |
 | 5.28 | Planilha ilegível não grava falha de varredura | #2591 | Implementada no branch da épica, aguarda PR | backend |
 | 5.29 | Endurecimento que sobrou da revisão do #2592 | #2593 | Implementada no branch da épica, aguarda PR | backend |
@@ -333,3 +333,5 @@ Exigências do operador para o upload (13/dez): efêmero, destruição de tudo, 
 | ~~5.48~~ | ~~`native-packages.yml` não verifica o manifesto de integridade antes de empacotar~~ Fechada como duplicata da 5.51 (#2655/#2663): mesmo achado, encontrado em duas revisões (#2652 e #2660). ID não volta. | #2663 | Encerrada, duplicata | backend |
 | 5.49 | Sugestões de robustez do gate Docker/Grype (S1, S2, S4-S7 da revisão do PR #2660) | #2665 | Não iniciada (1.8.2) | backend |
 | 5.50 | Docker Hub 1.8.1.post1: gate do Grype falhava (contexto sujo, uv desatualizado, `_sqlite3`, krb5) | #2661 | Entregue (PR #2660) | backend |
+| 5.53 | CI: Ansible syntax-check falha com galaxy.ansible.com 503 (sem retry) | #2670 | Não iniciada | backend |
+| 5.54 | Follow-ups da revisão do PR #2625: branch protection docs, SARIF URI, GIL gate, testes da matriz | #2671 | Não iniciada | backend |

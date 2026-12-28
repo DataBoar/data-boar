@@ -76,10 +76,19 @@ def _post_json(url: str, payload: dict[str, Any], timeout_s: float = 15.0) -> No
                 resp.read()
             return
         except urllib.error.HTTPError as e:
-            if e.code >= 500 and attempt < _WEBHOOK_MAX_ATTEMPTS - 1:
-                time.sleep(0.5 * (2**attempt))
-                continue
-            raise
+            # Python 3.14's urllib.response.addbase wraps the error body in a
+            # tempfile._TemporaryFileWrapper; an HTTPError left for the GC to
+            # collect now raises ResourceWarning("Implicitly cleaning up ...")
+            # from _TemporaryFileCloser.__del__, which `-W error` turns into a
+            # test-ending PytestUnraisableExceptionWarning (#2587). Close it
+            # explicitly instead of relying on implicit cleanup.
+            try:
+                if e.code >= 500 and attempt < _WEBHOOK_MAX_ATTEMPTS - 1:
+                    time.sleep(0.5 * (2**attempt))
+                    continue
+                raise
+            finally:
+                e.close()
         except urllib.error.URLError:
             if attempt < _WEBHOOK_MAX_ATTEMPTS - 1:
                 time.sleep(0.5 * (2**attempt))
@@ -103,10 +112,19 @@ def _post_form(url: str, body: dict[str, str], timeout_s: float = 15.0) -> None:
                 resp.read()
             return
         except urllib.error.HTTPError as e:
-            if e.code >= 500 and attempt < _WEBHOOK_MAX_ATTEMPTS - 1:
-                time.sleep(0.5 * (2**attempt))
-                continue
-            raise
+            # Python 3.14's urllib.response.addbase wraps the error body in a
+            # tempfile._TemporaryFileWrapper; an HTTPError left for the GC to
+            # collect now raises ResourceWarning("Implicitly cleaning up ...")
+            # from _TemporaryFileCloser.__del__, which `-W error` turns into a
+            # test-ending PytestUnraisableExceptionWarning (#2587). Close it
+            # explicitly instead of relying on implicit cleanup.
+            try:
+                if e.code >= 500 and attempt < _WEBHOOK_MAX_ATTEMPTS - 1:
+                    time.sleep(0.5 * (2**attempt))
+                    continue
+                raise
+            finally:
+                e.close()
         except urllib.error.URLError:
             if attempt < _WEBHOOK_MAX_ATTEMPTS - 1:
                 time.sleep(0.5 * (2**attempt))
