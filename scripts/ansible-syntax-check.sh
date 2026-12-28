@@ -15,7 +15,10 @@ fi
 
 # Optional collections (e.g. ansible.posix.acl for lab_node_01_toolchain_restrict).
 if [[ -f collections/requirements.yml ]] && command -v ansible-galaxy >/dev/null 2>&1; then
-  ansible-galaxy collection install -r collections/requirements.yml -p collections/ansible_collections
+  # Make collection install best-effort: galaxy.ansible.com 503 errors should not fail the script
+  if ! ansible-galaxy collection install -r collections/requirements.yml -p collections/ansible_collections 2>&1; then
+    echo "WARNING: ansible-galaxy collection install failed (network/Galaxy unavailable); continuing without optional collections" >&2
+  fi
 fi
 
 export ANSIBLE_ROLES_PATH="$ANSIBLE_DIR/roles"
