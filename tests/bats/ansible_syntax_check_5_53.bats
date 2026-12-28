@@ -48,6 +48,9 @@ EOF
   # The git fallback must have been attempted after the Galaxy failure
   grep -q "git+https://github.com/ansible-collections/ansible.posix.git" "$CALL_LOG"
 
+  # The git fallback must be pinned to release 2.2.2 by commit
+  grep -q "git+https://github.com/ansible-collections/ansible.posix.git,e98d9a0756458be1ac710988498000973889075c" "$CALL_LOG"
+
   # The syntax-check of the baseline playbook must actually pass (not just "script didn't crash")
   [[ "$output" == *"playbook: playbooks/lab-node-01-baseline.yml"* ]]
 
