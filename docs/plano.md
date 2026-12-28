@@ -76,7 +76,7 @@ Vale sobre a tabela de 30/nov acima, que fica como histórico.
 | 5 | O relatório diz o que não leu | #2524, #2570, #2560 |
 | 6 | O que se anuncia e o que se instala | #2579, #2525, #2526 |
 | 7 | Texto das recomendações do relatório (veio da v1.8.3) | #2527 |
-| 8 | Ensaio, empacotamento e publicação | #2541, #2189, #2156, #2520 |
+| 8 | Ensaio, empacotamento e publicação | #2541, #2189, #2156 ✅ (PR #2659, 28/dez), #2520 |
 | Se couber | Senão vai para a v1.8.2 | #2583 |
 
 #2537 espera decisão do titular.
