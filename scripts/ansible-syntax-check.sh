@@ -14,10 +14,25 @@ if ! command -v ansible-playbook >/dev/null 2>&1; then
 fi
 
 # Optional collections (e.g. ansible.posix.acl for lab_node_01_toolchain_restrict).
+# If Galaxy returns 503, fallback to git+github install.
 if [[ -f collections/requirements.yml ]] && command -v ansible-galaxy >/dev/null 2>&1; then
-  # Make collection install best-effort: galaxy.ansible.com 503 errors should not fail the script
-  if ! ansible-galaxy collection install -r collections/requirements.yml -p collections/ansible_collections 2>&1; then
-    echo "WARNING: ansible-galaxy collection install failed (network/Galaxy unavailable); continuing without optional collections" >&2
+  COLLECTIONS_PATH="$ANSIBLE_DIR/collections/ansible_collections"
+  GALAXY_SUCCESS=false
+
+  # Try Galaxy install first
+  if ansible-galaxy collection install -r collections/requirements.yml -p "$COLLECTIONS_PATH" 2>&1; then
+    GALAXY_SUCCESS=true
+  else
+    # Galaxy failed - try git fallback for ansible.posix
+    echo "WARNING: ansible-galaxy collection install failed (network/Galaxy unavailable); trying git fallback" >&2
+    if ansible-galaxy collection install git+https://github.com/ansible-collections/ansible.posix.git -p "$COLLECTIONS_PATH" 2>&1; then
+      GALAXY_SUCCESS=true
+    fi
+  fi
+
+  # Only warn if BOTH Galaxy and git fallback failed
+  if [[ "$GALAXY_SUCCESS" != "true" ]]; then
+    echo "WARNING: Both Galaxy and git fallback for ansible collection install failed; continuing without collections" >&2
   fi
 fi
 
