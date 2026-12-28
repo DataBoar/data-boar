@@ -308,6 +308,103 @@ class AuditEngine:
             return dict(self._scan_audit_log)
         return build_scan_audit_log(self.config)
 
+    def prepare_run(self) -> None:
+        """
+        Checks and caps every scan needs before it runs, whatever starts it.
+
+        Creates the output directories, applies the licensing gate and clamps
+        ``_max_workers`` (#551, #856). CLI (``start_audit``) and API call this same
+        method. Raises ``OSError`` or ``LicenseBlockedError``.
+        """
+        from core.output_paths import OutputPathError, ensure_config_output_directories
+
+        try:
+            ensure_config_output_directories(self.config, sqlite_path=self.db_path)
+        except OutputPathError as e:
+            raise OSError(str(e)) from e
+
+        from core.licensing import LicenseBlockedError, get_license_guard
+
+        guard = get_license_guard(self.config)
+        if not guard.allows_scan():
+            c = guard.context
+            raise LicenseBlockedError(
+                c.state,
+                f"Licensing blocks scan: state={c.state} detail={c.detail}",
+            )
+
+        # #551: licensing worker cap — effective = min(scan.max_workers, tier cap).
+        # Enforced mode only (open mode returns None = no cap). Fail-soft: a cap
+        # resolution error must never abort a scan the license gate already
+        # allowed — warn and run uncapped instead.
+
+        try:
+            cap = guard.worker_cap()
+        except Exception as e:  # noqa: BLE001
+            logging.getLogger(__name__).warning(
+                "Licensing worker cap resolution failed (fail-soft, no cap): %s", e
+            )
+            cap = None
+        if cap is not None and self._max_workers > cap:
+            from core.licensing.audit import audit_enforcement_event
+
+            c = guard.context
+            audit_enforcement_event(
+                "workers_clamped",
+                mode=c.mode,
+                state=c.state,
+                allowed=False,
+                detail=f"requested={self._max_workers} cap={cap}",
+                level=logging.WARNING,
+            )
+            self._max_workers = cap
+
+        # #856: open-mode worker clamp (behaviour-critical — part of the
+        # integrity manifest; removing this block tints the build -alpha).
+        # Open mode runs at most OPEN_MODE_WORKER_CAP parallel workers; paid
+        # tiers raise the ceiling via licensing (#551 above).
+        if guard.context.mode != "enforced":
+            from core.integrity_anchor import OPEN_MODE_WORKER_CAP
+            from core.licensing.audit import audit_enforcement_event
+
+            if self._max_workers > OPEN_MODE_WORKER_CAP:
+                audit_enforcement_event(
+                    "workers_clamped",
+                    mode=guard.context.mode,
+                    state=guard.context.state,
+                    allowed=False,
+                    detail=(
+                        f"requested={self._max_workers} "
+                        f"cap={OPEN_MODE_WORKER_CAP} (open-mode clamp #856)"
+                    ),
+                    level=logging.WARNING,
+                )
+                self._max_workers = OPEN_MODE_WORKER_CAP
+
+    def open_session(
+        self,
+        *,
+        tenant_name: str | None = None,
+        technician_name: str | None = None,
+        jurisdiction_hint: bool = False,
+        targets: list[dict[str, Any]] | None = None,
+    ) -> str:
+        """Create the session row (with its scope hash), make it current, return its id.
+
+        ``targets`` replaces the configured targets for a one-off run.
+        """
+        scope = self.config if targets is None else {**self.config, "targets": targets}
+        session_id = new_session_id()
+        self.db_manager.set_current_session_id(session_id)
+        self.db_manager.create_session_record(
+            session_id,
+            tenant_name=tenant_name,
+            technician_name=technician_name,
+            config_scope_hash=_compute_config_scope_hash(scope),
+            jurisdiction_hint=jurisdiction_hint,
+        )
+        return session_id
+
     def start_audit(
         self,
         tenant_name: str | None = None,
@@ -322,76 +419,12 @@ class AuditEngine:
         tables already marked completed. A **completed** session is a safe no-op
         (no target run). Unknown ids raise ``ValueError``.
         """
-        from core.output_paths import OutputPathError, ensure_config_output_directories
-
         if not self.try_claim_running():
             raise RuntimeError("Audit already in progress.")
         # True until _run_audit_targets takes ownership of the slot (its finally).
         slot_owned_here = True
         try:
-            try:
-                ensure_config_output_directories(self.config, sqlite_path=self.db_path)
-            except OutputPathError as e:
-                raise OSError(str(e)) from e
-
-            from core.licensing import LicenseBlockedError, get_license_guard
-
-            guard = get_license_guard(self.config)
-            if not guard.allows_scan():
-                c = guard.context
-                raise LicenseBlockedError(
-                    c.state,
-                    f"Licensing blocks scan: state={c.state} detail={c.detail}",
-                )
-
-            # #551: licensing worker cap — effective = min(scan.max_workers, tier cap).
-            # Enforced mode only (open mode returns None = no cap). Fail-soft: a cap
-            # resolution error must never abort a scan the license gate already
-            # allowed — warn and run uncapped instead.
-
-            try:
-                cap = guard.worker_cap()
-            except Exception as e:  # noqa: BLE001
-                logging.getLogger(__name__).warning(
-                    "Licensing worker cap resolution failed (fail-soft, no cap): %s", e
-                )
-                cap = None
-            if cap is not None and self._max_workers > cap:
-                from core.licensing.audit import audit_enforcement_event
-
-                c = guard.context
-                audit_enforcement_event(
-                    "workers_clamped",
-                    mode=c.mode,
-                    state=c.state,
-                    allowed=False,
-                    detail=f"requested={self._max_workers} cap={cap}",
-                    level=logging.WARNING,
-                )
-                self._max_workers = cap
-
-            # #856: open-mode worker clamp (behaviour-critical — part of the
-            # integrity manifest; removing this block tints the build -alpha).
-            # Open mode runs at most OPEN_MODE_WORKER_CAP parallel workers; paid
-            # tiers raise the ceiling via licensing (#551 above).
-            if guard.context.mode != "enforced":
-                from core.integrity_anchor import OPEN_MODE_WORKER_CAP
-                from core.licensing.audit import audit_enforcement_event
-
-                if self._max_workers > OPEN_MODE_WORKER_CAP:
-                    audit_enforcement_event(
-                        "workers_clamped",
-                        mode=guard.context.mode,
-                        state=guard.context.state,
-                        allowed=False,
-                        detail=(
-                            f"requested={self._max_workers} "
-                            f"cap={OPEN_MODE_WORKER_CAP} (open-mode clamp #856)"
-                        ),
-                        level=logging.WARNING,
-                    )
-                    self._max_workers = OPEN_MODE_WORKER_CAP
-
+            self.prepare_run()
             if resume_session_id:
                 status = self.db_manager.get_session_status(resume_session_id)
                 if status is None:
@@ -406,14 +439,9 @@ class AuditEngine:
                 slot_owned_here = False
                 self._run_audit_targets()
                 return resume_session_id
-            session_id = new_session_id()
-            self.db_manager.set_current_session_id(session_id)
-            scope_hash = _compute_config_scope_hash(self.config)
-            self.db_manager.create_session_record(
-                session_id,
+            session_id = self.open_session(
                 tenant_name=tenant_name,
                 technician_name=technician_name,
-                config_scope_hash=scope_hash,
                 jurisdiction_hint=jurisdiction_hint,
             )
             slot_owned_here = False
@@ -503,12 +531,13 @@ class AuditEngine:
                         time.sleep(cool)
         return final_status
 
-    def _run_audit_targets(self) -> None:
-        """Run all targets; caller must set session_id and create_session_record before."""
+    def _run_audit_targets(self, targets: list[dict[str, Any]] | None = None) -> None:
+        """Run *targets* (default: all configured); caller must open the session before."""
         with self._run_gate:
             self._is_running = True
         session_id = self.db_manager.current_session_id
-        targets = self.config.get("targets", [])
+        if targets is None:
+            targets = self.config.get("targets", [])
         self._target_seq = 0
         self._intra_target_workers = _intra_target_worker_budget(
             self._max_workers, len(targets)
@@ -537,6 +566,9 @@ class AuditEngine:
                                 session_id=session_id,
                             )
                             final_status = "completed_errors"
+            # Connectors record their own failures and return normally.
+            if session_id and self.db_manager.failed_target_names(session_id):
+                final_status = "completed_errors"
         except KeyboardInterrupt:
             # Ctrl+C / SIGTERM→KeyboardInterrupt: terminal "interrupted", not orphan running (#1251).
             final_status = "interrupted"

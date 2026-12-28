@@ -1,0 +1,204 @@
+"""One scan lifecycle for CLI and API: caps, status, session ownership and run slot."""
+
+from __future__ import annotations
+
+import os
+import threading
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+
+import api.routes as routes
+from core.database import LocalDBManager
+from core.engine import AuditEngine
+from core.findings_common import compute_session_delta
+from core.integrity_anchor import OPEN_MODE_WORKER_CAP
+
+
+@pytest.fixture
+def cfg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    config: dict[str, Any] = {
+        "targets": [
+            {"name": "gone", "type": "filesystem", "path": str(tmp_path / "missing")}
+        ],
+        "report": {"output_dir": str(tmp_path)},
+        "sqlite_path": str(tmp_path / "audit.db"),
+        "scan": {"max_workers": 8},
+        "api": {"port": 8088},
+        "rate_limit": {"enabled": False},
+    }
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    monkeypatch.setattr(routes, "_config_path", str(path))
+    monkeypatch.setattr(routes, "_config", None)
+    monkeypatch.setattr(routes, "_audit_engine", None)
+    monkeypatch.setattr(routes, "_audit_engine_stale", False)
+    return config
+
+
+def _session(engine: AuditEngine, session_id: str) -> dict[str, Any]:
+    rows = engine.db_manager.list_sessions()
+    return next(s for s in rows if s["session_id"] == session_id)
+
+
+def test_api_scan_has_the_caps_hash_and_status_of_a_cli_scan(cfg) -> None:
+    cli = AuditEngine(routes._get_config())
+    cli_row = _session(cli, cli.start_audit())
+
+    resp = TestClient(routes.app).post("/scan", json={})
+    assert resp.status_code == 200, resp.text
+    engine = routes._get_engine()
+    api_row = _session(engine, resp.json()["session_id"])
+
+    assert engine._max_workers == cli._max_workers == OPEN_MODE_WORKER_CAP
+    assert api_row["config_scope_hash"] == cli_row["config_scope_hash"]
+    assert api_row["config_scope_hash"]
+    assert api_row["status"] == cli_row["status"] == "completed_errors"
+    assert engine.is_running is False
+
+
+def test_clean_scan_still_ends_as_completed(cfg, tmp_path: Path) -> None:
+    (tmp_path / "missing").mkdir()
+    engine = AuditEngine(routes._get_config())
+    assert _session(engine, engine.start_audit())["status"] == "completed"
+
+
+def test_file_level_missing_reader_does_not_fail_a_local_tree(tmp_path: Path) -> None:
+    db = LocalDBManager(str(tmp_path / "a.db"))
+    db.set_current_session_id("s1")
+    for name, kind in (("tree", "filesystem"), ("mongo", "mongodb")):
+        db.record_target_origin(name, kind)
+        db.save_failure(name, "missing_optional_dependency", "x")
+    db.save_failure("tree", "encrypted_no_password", "x")
+    assert db.failed_target_names("s1") == {"mongo"}
+
+
+def test_findings_of_a_failed_target_are_not_resolved(tmp_path: Path) -> None:
+    db = LocalDBManager(str(tmp_path / "a.db"))
+    for sid in ("s1", "s2"):
+        db.set_current_session_id(sid)
+        db.create_session_record(sid)
+        if sid == "s1":
+            for target in ("down", "read"):
+                db.save_finding(
+                    "filesystem",
+                    target_name=target,
+                    path="/p",
+                    file_name="f",
+                    pattern_detected="CPF",
+                    sensitivity_level="HIGH",
+                )
+        else:
+            db.save_failure("down", "unreachable", "x")
+        db.finish_session(sid)
+    assert compute_session_delta(db, "s2").resolved_count == 1
+
+
+def test_sink_export_does_not_redirect_a_running_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import core.findings_sink as sink
+
+    def fail(*_a: Any, **_k: Any) -> str:
+        raise sink.FindingsSinkError("down")
+
+    monkeypatch.setattr(sink, "push_session_to_sink", fail)
+    db = LocalDBManager(str(tmp_path / "a.db"))
+    db.set_current_session_id("running")
+    sink.maybe_push_findings_sink(
+        {"findings_sink": {"enabled": True, "type": "sqlite"}}, db, "old"
+    )
+    assert db.current_session_id == "running"
+    assert [f["reason"] for f in db.get_findings("old")[3]] == ["sink_error"]
+    assert db.get_findings("running")[3] == []
+
+
+def test_config_save_keeps_the_slot_until_the_scan_ends(cfg) -> None:
+    engine = routes._get_engine()
+    assert engine.try_claim_running()
+    cfg["scan"]["max_workers"] = 1
+    routes._save_config_yaml(yaml.safe_dump(cfg))
+
+    assert routes._get_config()["scan"]["max_workers"] == 1
+    assert routes._get_engine() is engine
+    resp = TestClient(routes.app).post("/scan", json={})
+    assert resp.status_code == 409
+
+    engine.clear_running()
+    fresh = routes._get_engine()
+    assert fresh is not engine
+    assert fresh._max_workers == 1
+
+
+def test_report_is_generated_outside_the_event_loop(cfg, monkeypatch) -> None:
+    import asyncio
+
+    seen: list[bool] = []
+
+    def fake_report(_sid: str, **_k: Any) -> None:
+        try:
+            asyncio.get_running_loop()
+            seen.append(True)
+        except RuntimeError:
+            seen.append(False)
+
+    monkeypatch.setattr(routes._get_engine(), "generate_final_reports", fake_report)
+    client = TestClient(routes.app)
+    for path in ("/reports/abcdef123456", "/heatmap/abcdef123456"):
+        assert client.get(path).status_code == 404
+    assert seen == [False, False]
+
+
+def test_reports_are_generated_one_at_a_time() -> None:
+    active, peak = 0, 0
+    guard = threading.Lock()
+
+    class Engine:
+        def generate_final_reports(self, _sid: str) -> None:
+            nonlocal active, peak
+            with guard:
+                active += 1
+                peak = max(peak, active)
+            threading.Event().wait(0.02)
+            with guard:
+                active -= 1
+
+    threads = [
+        threading.Thread(target=routes._generate_report_serialized, args=(Engine(), s))
+        for s in ("a", "b", "c")
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert peak == 1
+
+
+def test_web_mode_runs_one_process_when_more_workers_are_set(
+    cfg, monkeypatch, capsys
+) -> None:
+    import sys
+
+    import uvicorn
+
+    import main
+
+    cfg["api"]["workers"] = 2
+    Path(routes._config_path).write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(uvicorn, "run", lambda _app, **kw: calls.append(kw))
+    monkeypatch.delenv("CONFIG_PATH", raising=False)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["main.py", "--config", routes._config_path, "--web", "--allow-insecure-http"],
+    )
+    # main() publishes the transport posture in the environment: restore it after.
+    with patch.dict(os.environ):
+        main.main()
+    assert calls[0]["workers"] == 1
+    assert "api.workers > 1 is not supported" in capsys.readouterr().err

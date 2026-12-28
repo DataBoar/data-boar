@@ -314,6 +314,29 @@ _OBJECT_STORAGE_HINTS: dict[str, str] = {
 }
 
 
+# Reasons that leave a target, or a part of it, unread because of an error. Per-file
+# coverage notes (skipped, limit_reached, archive_*, encrypted_*) are not listed.
+_TARGET_FAILURE_REASONS = frozenset(
+    {
+        "auth_failed",
+        "authentication_failed",
+        "config_error",
+        "error",
+        "missing_optional_dependency",
+        "not_found",
+        "protocol_error",
+        "scope_violation",
+        "throttled",
+        "tier_blocked",
+        "timeout",
+        "unknown_connector_type",
+        "unreachable",
+    }
+)
+# On a local tree a missing reader affects single files, not the target.
+_LOCAL_TREE_TYPES = frozenset({"filesystem", "nfs"})
+
+
 def failure_hint(reason: str) -> str:
     """
     Map a failure reason into a human-friendly next step.
@@ -1628,10 +1651,44 @@ class LocalDBManager:
         finally:
             session.close()
 
+    def failed_target_names(self, session_id: str) -> set[str]:
+        """Targets of the session that an error left unread, in full or in part."""
+        session = self._session_factory()
+        try:
+            rows = (
+                session.query(ScanFailure.target_name, ScanFailure.reason)
+                .filter(
+                    ScanFailure.session_id == session_id,
+                    ScanFailure.reason.in_(_TARGET_FAILURE_REASONS),
+                )
+                .distinct()
+                .all()
+            )
+        finally:
+            session.close()
+        origins = self.get_target_origins(session_id) if rows else {}
+        failed: set[str] = set()
+        for target_name, reason in rows:
+            origin = origins.get(target_name)
+            if (
+                reason == "missing_optional_dependency"
+                and origin is not None
+                and origin.connector_type in _LOCAL_TREE_TYPES
+            ):
+                continue
+            failed.add(target_name)
+        return failed
+
     def save_failure(
-        self, target_name: str, reason: str, details: str | None = None
+        self,
+        target_name: str,
+        reason: str,
+        details: str | None = None,
+        *,
+        session_id: str | None = None,
     ) -> None:
-        sid = self._current_session_id
+        """Record a failure for *session_id* (default: the session being scanned)."""
+        sid = session_id or self._current_session_id
         if not sid:
             return
         row = self._failure_row(sid, target_name, reason, details)

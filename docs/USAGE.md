@@ -437,7 +437,7 @@ The **Start scan** button sends `POST /scan` and triggers a **full audit of all 
 | `GET`   | `/findings/{session_id}/csv`      | CSV attachment for that session (same sanitization as `/findings/csv`).                                                                              |
 | `GET`   | `/health`                           | Liveness for Docker and Kubernetes. Public body is exactly `{"status":"ok"}` (#2077). Posture is on `GET /status`.                                  |
 
-One process holds **one** `AuditEngine`. `POST /scan`, `/start`, and `/scan_database` claim that slot **when the request is accepted**, not when the background task later starts. A second overlapping start returns **HTTP 409** (`Audit already in progress.`). **HTTP 429** from `rate_limit` is a separate DB-backed cap. Parallel scans need multiple processes or instances.
+One process holds **one** `AuditEngine`. `POST /scan`, `/start`, and `/scan_database` claim that slot **when the request is accepted**, not when the background task later starts. A second overlapping start returns **HTTP 409** (`Audit already in progress.`). **HTTP 429** from `rate_limit` is a separate DB-backed cap. Parallel scans need separate instances (`api.workers` above 1 is not supported). Saving the configuration during a scan does not free the slot: the running scan finishes with its old configuration and the next one uses the new file. API scans apply the same licensing worker cap as the CLI. A session ends as `completed_errors` when an error left a target unread, in full or in part (for example `unreachable`, `auth_failed` or `error`).
 
 ---
 
@@ -1729,7 +1729,7 @@ report:
 
 api:
   port: 8088
-  workers: 1       # uvicorn workers; 1 = minimal, 2+ for concurrent API traffic
+  workers: 1       # only 1 is supported; a higher value logs a warning and runs with 1
   # Optional: enable pre-LLM text scan endpoint (POST /scan-text). Default off.
   # scan_text: true
   # Optional HTTPS PEM paths (same as --https-cert-file / --https-key-file)

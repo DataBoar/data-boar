@@ -2303,7 +2303,14 @@ def main() -> None:
             print(f"ERROR: {exc}", file=sys.stderr)
             sys.exit(2)
         port = api_cfg.get("port", args.port)
-        workers = int(api_cfg.get("workers", 1))
+        if int(api_cfg.get("workers", 1)) > 1:
+            # The scan slot, /status and the rate limiters live in this process.
+            print(
+                "WARNING: api.workers > 1 is not supported; the dashboard runs with 1 "
+                "process. Use separate instances to scale.",
+                file=sys.stderr,
+                flush=True,
+            )
         host = resolve_api_host(config, cli_host=args.host)
         try:
             served_config = resolve_served_config_path(
@@ -2449,7 +2456,7 @@ def main() -> None:
         uvicorn_kwargs: dict[str, Any] = {
             "host": host,
             "port": port,
-            "workers": workers,
+            "workers": 1,
         }
         if ssl_ctx is not None:
             # uvicorn>=0.52 removed run(..., ssl=ctx); keep TLS>=1.2 via factory.

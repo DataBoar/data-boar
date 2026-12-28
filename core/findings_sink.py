@@ -748,7 +748,6 @@ def maybe_push_findings_sink(
         )
         return
     try:
-        db_manager.set_current_session_id(session_id)
         label = push_session_to_sink(
             config,
             db_manager,
@@ -760,6 +759,8 @@ def maybe_push_findings_sink(
     except Exception as exc:  # noqa: BLE001 — fail-soft post-scan; never abort session
         logger.warning("Findings sink failed (session continues): %s", exc)
         try:
-            db_manager.save_failure("findings_sink", "sink_error", str(exc))
+            db_manager.save_failure(
+                "findings_sink", "sink_error", str(exc), session_id=session_id
+            )
         except Exception:  # noqa: BLE001, S110 — recording the failure must not raise
             pass
