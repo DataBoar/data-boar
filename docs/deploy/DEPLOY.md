@@ -343,7 +343,9 @@ Docker Swarm is an alternative for orchestrating the service across a cluster. U
 docker swarm init
 ```
 
-### 5.2 Use the stack (Compose file is Swarm-compatible)
+### 5.2 Use the stack
+
+`docker stack deploy` **ignores** `network_mode: host`. In `deploy/docker-compose.yml`, replace that line with a `networks: [hostnet]` entry on the service and add a top-level `networks: {hostnet: {external: true, name: host}}`; without this the app listens on 127.0.0.1 inside an isolated network and nothing reaches it. **Not tested.**
 
 From the **repository root**:
 
@@ -394,7 +396,7 @@ docker service logs data-boar-audit_data-boar
 - Dashboard: <http://localhost:8088/>
 - API: <http://localhost:8088/docs>
 
-Port 8088 is exposed by the Compose file.
+The app is reachable on the node's `127.0.0.1` only (from another machine: `ssh -L 8088:127.0.0.1:8088 user@your-server`).
 
 ### 5.5 Remove the stack
 
@@ -561,7 +563,7 @@ Operational lessons from lab deployments (LAB-NODE-02, LMDE 7) will be documente
 
 ## 11. Ansible (single host or Swarm)
 
-`deploy/ansible/` ships two playbooks: **`site.yml`** (pull image + Docker Compose) and **`site-full.yml`** (Docker CE + single-node Swarm + `ctop` + Data Boar service). Both deploy on a **remote server**, so the container binds `0.0.0.0` and is reachable on the network.
+`deploy/ansible/` ships two playbooks: **`site.yml`** (pull image + Docker Compose) and **`site-full.yml`** (Docker CE + single-node Swarm + `ctop` + Data Boar service). Both deploy on a **remote server** on the host network with `API_HOST=127.0.0.1`, so the app is reachable on that server's `127.0.0.1` only and no API key is required. **Not tested.**
 
 1. Install Ansible and the Docker collection (on your control machine, not the target):
 
@@ -578,7 +580,7 @@ Operational lessons from lab deployments (LAB-NODE-02, LMDE 7) will be documente
    ansible-playbook site.yml             # or site-full.yml
    ```
 
-Because the API is exposed on the network (`0.0.0.0`), require an API key before you point a browser at `http://<your-server>:8088` (see [TROUBLESHOOTING_DOCKER_DEPLOYMENT.md](../ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md)), or reach it over an SSH tunnel — `ssh -L 8088:127.0.0.1:8088 user@your-server` — and open `http://127.0.0.1:8088`.
+Reach it over an SSH tunnel, `ssh -L 8088:127.0.0.1:8088 user@your-server`, then open `http://127.0.0.1:8088`. To expose it on the network instead, require an API key (see [TROUBLESHOOTING_DOCKER_DEPLOYMENT.md](../ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md)).
 
 ## 12. OpenTofu (infrastructure layer)
 
@@ -590,7 +592,7 @@ Because the API is exposed on the network (`0.0.0.0`), require an API key before
 4. `tofu apply` (deploys the container on the local Docker daemon)
 5. Open `http://localhost:8088`
 
-The container is network-reachable on the local daemon, so the same loopback/key boundary applies (see [Loopback first](#loopback-first-no-key-then-the-key)). For the two-step corporate flow, OpenTofu writes `generated_inventory.ini`; run `ansible-playbook -i deploy/opentofu/generated_inventory.ini deploy/ansible/site.yml`.
+The container uses the host network with `API_HOST=127.0.0.1`: it is reachable on this machine's `127.0.0.1` only, with no API key (see [Loopback first](#loopback-first-no-key-then-the-key)). **Not tested.** For the two-step corporate flow, OpenTofu writes `generated_inventory.ini`; run `ansible-playbook -i deploy/opentofu/generated_inventory.ini deploy/ansible/site.yml`.
 
 ## Summary
 

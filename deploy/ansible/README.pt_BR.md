@@ -44,7 +44,7 @@ ansible-playbook site.yml
 
 ```
 
-O Data Boar ficará acessível em `http://<seu-servidor>:8088` após o playbook concluir.
+O Data Boar escuta só no `127.0.0.1:8088` do servidor (rede do host, sem chave de API). Acesse com `ssh -L 8088:127.0.0.1:8088 usuario@seu-servidor` e abra `http://127.0.0.1:8088`. **Não testado** com estes ajustes.
 
 ---
 
@@ -106,7 +106,7 @@ ansible-playbook site.yml -e "data_boar_port=9000"
 
 ```bash
 # Health check (da máquina de controle)
-curl http://<server>:8088/health
+ssh user@<server> curl -s http://127.0.0.1:8088/health
 
 # Ver logs no alvo
 ssh user@your-server docker logs -f data_boar

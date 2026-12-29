@@ -185,7 +185,9 @@ podman-compose -f deploy/docker-compose.yml up -d
 
 ## 5. Docker Swarm
 
-Use o mesmo Compose com `docker stack deploy`:
+Use o mesmo Compose com `docker stack deploy`. O `docker stack deploy` **ignora** `network_mode: host`. Em `deploy/docker-compose.yml`, troque essa linha por `networks: [hostnet]` no serviço e acrescente no nível de topo `networks: {hostnet: {external: true, name: host}}`; sem isso o app escuta em 127.0.0.1 numa rede isolada e nada o alcança. **Não testado.**
+
+O app fica acessível só no `127.0.0.1` do nó (de outra máquina: `ssh -L 8088:127.0.0.1:8088 usuario@seu-servidor`).
 
 ```bash
 docker swarm init
@@ -319,7 +321,7 @@ Licoes operacionais de implantacoes de lab (LAB-NODE-02, LMDE 7) serao documenta
 
 ## 11. Ansible (host único ou Swarm)
 
-`deploy/ansible/` envia dois playbooks: **`site.yml`** (pull da imagem + Docker Compose) e **`site-full.yml`** (Docker CE + Swarm de nó único + `ctop` + serviço Data Boar). Ambos implantam em um **servidor remoto**, então o container binda `0.0.0.0` e é acessível na rede.
+`deploy/ansible/` envia dois playbooks: **`site.yml`** (pull da imagem + Docker Compose) e **`site-full.yml`** (Docker CE + Swarm de nó único + `ctop` + serviço Data Boar). Ambos implantam em um **servidor remoto**, na rede do host com `API_HOST=127.0.0.1`: o app fica acessível só no `127.0.0.1` desse servidor e não exige chave de API. **Não testado.**
 
 1. Instale Ansible e a coleção Docker (na sua máquina de controle, não no alvo):
 
@@ -336,7 +338,7 @@ Licoes operacionais de implantacoes de lab (LAB-NODE-02, LMDE 7) serao documenta
    ansible-playbook site.yml             # ou site-full.yml
    ```
 
-Como a API é exposta na rede (`0.0.0.0`), exija uma chave de API antes de apontar um navegador para `http://<seu-servidor>:8088` (veja [TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md](../ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md)), ou acesse por tunnel SSH — `ssh -L 8088:127.0.0.1:8088 usuario@seu-servidor` — e abra `http://127.0.0.1:8088`.
+Acesse por túnel SSH, `ssh -L 8088:127.0.0.1:8088 usuario@seu-servidor`, e abra `http://127.0.0.1:8088`. Para expor na rede, exija uma chave de API (veja [TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md](../ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md)).
 
 ## 12. OpenTofu (camada de infraestrutura)
 
@@ -348,7 +350,7 @@ Como a API é exposta na rede (`0.0.0.0`), exija uma chave de API antes de apont
 4. `tofu apply` (implanta o container no daemon Docker local)
 5. Abra `http://localhost:8088`
 
-O container é acessível na rede do daemon local, então o mesmo limite loopback/chave aplica (veja [Loopback first](#loopback-first-sem-chave-tarefa-o-chave)). Para o fluxo corporativo de duas etapas, o OpenTofu escreve `generated_inventory.ini`; rode `ansible-playbook -i deploy/opentofu/generated_inventory.ini deploy/ansible/site.yml`.
+O container usa a rede do host com `API_HOST=127.0.0.1`: fica acessível só no `127.0.0.1` desta máquina, sem chave de API. **Não testado.** Para o fluxo corporativo de duas etapas, o OpenTofu escreve `generated_inventory.ini`; rode `ansible-playbook -i deploy/opentofu/generated_inventory.ini deploy/ansible/site.yml`.
 
 ## Resumo
 
