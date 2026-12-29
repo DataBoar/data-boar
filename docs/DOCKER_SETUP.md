@@ -17,7 +17,9 @@ docker pull fabioleitao/data_boar:latest
 # If you run a single container
 docker stop data-boar-audit
 docker rm data-boar-audit
-docker run -d --name data-boar-audit -p 8088:8088 -v "${PWD}/data:/data" -e CONFIG_PATH=/data/config.yaml fabioleitao/data_boar:latest
+# Linux: share the host network so the app stays on 127.0.0.1 (no API key);
+# the image default API_HOST=0.0.0.0 with -p refuses to start (exit 2).
+docker run -d --name data-boar-audit --network host -e API_HOST=127.0.0.1 -v "${PWD}/data:/data" -e CONFIG_PATH=/data/config.yaml fabioleitao/data_boar:latest
 
 # If you use Compose
 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml pull
@@ -25,6 +27,8 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.ym
 ```
 
 Repeat this whenever you want to pick up a new version pushed to Docker Hub (e.g. after releases or updates to the repo).
+
+**Loopback first (no key), then the key:** the image sets **`API_HOST=0.0.0.0`**, so `docker run -p 8088:8088` listens on every interface and **refuses to start** (exit 2) unless you require an API key. Keep Data Boar on **`127.0.0.1`** with **no key** by sharing the host network (`--network host`, Linux only) and setting `API_HOST=127.0.0.1`. On Docker Desktop (macOS/Windows) `--network host` is **not** supported — publish the port through the Caddy proxy sidecar ([deploy/DEPLOY.md](deploy/DEPLOY.md) §3.1). To expose Data Boar on the network instead, require an API key — the full how-to and every literal refusal message are in [TROUBLESHOOTING_DOCKER_DEPLOYMENT.md](ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md) ([pt-BR](ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md)). **Refusal messages, `/data` permissions (UID 65532: `sudo chown -R 65532:65532 data`; rootless Podman `podman unshare chown -R 65532:65532 data`), and the key** live in the same page. `api.host` in the config wins over `API_HOST`.
 
 ## Extras and pool licensing (`/extras` + `DATA_BOAR_MACHINE_SEED`)
 
@@ -221,8 +225,11 @@ Config is in `data/config.yaml`. Run:
 ```powershell
 cd c:\Users\<username>\Documents\dev\data-boar
 
+# Linux: share the host network so the app stays on 127.0.0.1 (no API key);
+# Docker Desktop (macOS/Windows) does not support --network host — see deploy/DEPLOY.md §3.1 (proxy sidecar).
 docker run -d --name data-boar-audit `
-  -p 8088:8088 `
+  --network host `
+  -e API_HOST=127.0.0.1 `
   -v "${PWD}/data:/data" `
   -e CONFIG_PATH=/data/config.yaml `
   data_boar:latest
