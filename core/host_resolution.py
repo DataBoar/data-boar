@@ -51,7 +51,8 @@ def assert_api_key_strength(api_cfg: dict[str, Any] | None) -> None:
         return
     raise ValueError(
         "api.require_api_key is true but the API key is shorter than "
-        f"{MIN_API_KEY_LENGTH} characters. Generate one with: openssl rand -hex 32"
+        f"{MIN_API_KEY_LENGTH} characters. Generate one with: openssl rand -hex 32\n"
+        "Help: https://github.com/DataBoar/data-boar/blob/main/docs/ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md"
     )
 
 
