@@ -48,10 +48,10 @@ Exemplo:
 ```bash
 docker pull fabioleitao/data_boar:latest
 
-# Linux: share the host network so the app stays on 127.0.0.1 (no API key).
+# Linux: compartilhe a rede do host para o app ficar em 127.0.0.1 (sem chave de API).
 docker run -d --network host -e API_HOST=127.0.0.1 -v "$(pwd)/data:/data" -e CONFIG_PATH=/data/config.yaml fabioleitao/data_boar:latest
 
-# Docker Desktop (macOS/Windows): --network host not supported, use proxy sidecar (sec. 3.1).
+# Docker Desktop (macOS/Windows): --network host não é suportado; use o proxy sidecar (seção 3.1).
 # See TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md for refusal messages, /data UID 65532, and key how-to.
 ```
 
@@ -106,10 +106,10 @@ cp deploy/config.example.yaml data/config.yaml
 # Volume nomeado (Compose canônico) costuma evitar essa etapa.
 
 docker build -t data_boar:latest .
-# Linux: share the host network so the app stays on 127.0.0.1 (no API key).
+# Linux: compartilhe a rede do host para o app ficar em 127.0.0.1 (sem chave de API).
 docker run -d --name data-boar-audit --network host -e API_HOST=127.0.0.1 -v "$(pwd)/data:/data" -e CONFIG_PATH=/data/config.yaml data_boar:latest
 
-# Docker Desktop (macOS/Windows): --network host not supported, use proxy sidecar (sec. 3.1 of DEPLOY.md).
+# Docker Desktop (macOS/Windows): --network host não é suportado; use o proxy sidecar (seção 3.1).
 ```
 
 Acesso: <http://localhost:8088/> (dashboard), <http://localhost:8088/docs> (API). O processo roda como **UID 65532**; se o bind mount de `/data` for dono de UID 1000 (ou só root), erros como “config not found” / “unable to open database file” podem ser só permissão. Prefira volume nomeado ou `chown 65532:65532`. Parar: `docker stop data-boar-audit && docker rm data-boar-audit`.
@@ -366,3 +366,5 @@ O container é acessível na rede do daemon local, então o mesmo limite loopbac
 A aplicação funciona corretamente atrás de **NAT**, **load balancer** ou **proxy reverso** (nginx, Traefik, Caddy). Se HTTPS for terminado no proxy, defina **X-Forwarded-Proto: https** nas requisições e configure **`api.trusted_proxy_cidrs`** com o CIDR do peer direto do proxy; sem isso os cabeçalhos forwarded são ignorados e o banner de HTTP em texto claro pode permanecer. Com peer confiável + `https`, **`GET /status`** expõe **`effective_external_transport`** (`tls_termination: trusted_proxy`) enquanto **`dashboard_transport`** no processo permanece HTTP. Veja [SECURITY.md](../../SECURITY.md) e [SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.pt_BR.md](../ops/SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.pt_BR.md) §B.1. Nos exemplos de Docker e Kubernetes, a porta 8088 é exposta via bindings do container/Service, então é seguro manter o bind interno da API em `0.0.0.0` **dentro do container**, enquanto, em estações de trabalho (CLI direto), o padrão recomendado é `127.0.0.1` (loopback), com `api.host: 0.0.0.0` usado apenas quando o ambiente estiver devidamente cercado por políticas de rede, Ingress ou proxy reverso.
 
 **Índice da documentação** (todos os tópicos, ambos os idiomas): [../README.md](../README.md) · [../README.pt_BR.md](../README.pt_BR.md). **Guia técnico:** [../TECH_GUIDE.md](../TECH_GUIDE.md) · [../TECH_GUIDE.pt_BR.md](../TECH_GUIDE.pt_BR.md).
+
+**Guias relacionados:** [Início rápido](../../QUICKSTART.pt_BR.md) · [Configuração Docker](../DOCKER_SETUP.pt_BR.md).

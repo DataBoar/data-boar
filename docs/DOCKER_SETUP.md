@@ -236,11 +236,21 @@ docker compose -f compose.yaml up -d
 
 **Not tested** on Docker Desktop.
 
+On **Linux**, the single container on the host network is enough (no API key):
+
+```bash
+docker run -d --name data-boar-audit --network host -e API_HOST=127.0.0.1 -v "$(pwd)/data:/data" -e CONFIG_PATH=/data/config.yaml data_boar:latest
+```
+
+With Compose on Linux, see [deploy/DEPLOY.md](deploy/DEPLOY.md) §4 (ensure `./data/config.yaml` exists; the override mounts `./data` at `/data`).
+
 For **Docker Swarm** or **Kubernetes**, see [deploy/DEPLOY.md](deploy/DEPLOY.md) ([pt-BR](deploy/DEPLOY.pt_BR.md)).
 
 ---
 
 ## 5. Access
+
+The URLs below are for the Linux single container (port **8088**). With the proxy sidecar (Docker Desktop), use port **8080**.
 
 - **Dashboard:** <http://localhost:8088/>
 - **API docs:** <http://localhost:8088/docs>
@@ -250,9 +260,17 @@ For **Docker Swarm** or **Kubernetes**, see [deploy/DEPLOY.md](deploy/DEPLOY.md)
 
 ## 6. Stop and remove
 
-```powershell
+Single container (Linux):
+
+```bash
 docker stop data-boar-audit
 docker rm data-boar-audit
+```
+
+Proxy sidecar (Docker Desktop):
+
+```powershell
+docker compose -f compose.yaml down
 ```
 
 Or with Compose: `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml down`
@@ -283,3 +301,5 @@ docker ps -a --filter "name=data-boar"
 Agent/automation guidance for this workflow lives in **`.cursor/rules/docker-local-smoke-cleanup.mdc`** and **`.cursor/skills/docker-smoke-container-hygiene/SKILL.md`** (optional for contributors using Cursor).
 
 See also: [HOMELAB_VALIDATION.md](ops/HOMELAB_VALIDATION.md) (lab baseline uses `docker run --rm` where possible).
+
+**Related guides:** [Quickstart](../QUICKSTART.md) · [Technical guide](TECH_GUIDE.md) · [Usage](USAGE.md).

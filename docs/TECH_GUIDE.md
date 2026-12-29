@@ -1177,3 +1177,5 @@ V2 runs only when `embedding_url` resolves to a client (today: `stub://<dim>` fo
 ## License and copyright
 
 See [LICENSE](../LICENSE). Project and copyright notice: [NOTICE](../NOTICE). For making copyright and trademark official (registration, registries): [COPYRIGHT_AND_TRADEMARK.md](COPYRIGHT_AND_TRADEMARK.md) ([pt-BR](COPYRIGHT_AND_TRADEMARK.pt_BR.md)).
+
+**Related guides:** [Quickstart](../QUICKSTART.md).

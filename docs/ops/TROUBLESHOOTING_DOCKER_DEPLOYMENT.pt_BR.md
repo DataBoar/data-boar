@@ -25,7 +25,7 @@ A imagem publicada define **`API_HOST=0.0.0.0`** (`Dockerfile`), então um simpl
 | --- | --- | --- |
 | `Refusing startup with non-loopback API bind and unresolved auth boundary` (exit 2) | escutando em `0.0.0.0` sem chave obrigatória | rode em loopback (abaixo), ou exija uma chave |
 | `api.require_api_key is true but no API key is available` (exit 2) | a variável não está definida no processo | passe `--env-file`; confira o nome |
-| `API key is shorter than 32 characters` (exit 2) | chave fraca | `openssl rand -hex 32` |
+| `api.require_api_key is true but the API key is shorter than 32 characters. Generate one with: openssl rand -hex 32` (exit 2) | chave fraca | `openssl rand -hex 32` |
 | `unable to open database file` (exit 3) | `/data` sem escrita pelo UID 65532 | `chown` (abaixo) |
 | rodando, mas `-p 8088:8088` não responde | app ligado a `127.0.0.1` dentro de uma rede isolada do container | compartilhe a rede (abaixo) |
 | 401 | header ausente ou errado | envie `X-API-Key` / Bearer |
@@ -223,3 +223,5 @@ O ENTRYPOINT da imagem é `python3.14t -m core.licensing.gil_container_gate` ([D
 ---
 
 **Índice da documentação:** [README.md](../README.md) · [README.pt_BR.md](../README.pt_BR.md). **Visão geral:** [TROUBLESHOOTING.pt_BR.md](../TROUBLESHOOTING.pt_BR.md). **Deploy:** [deploy/DEPLOY.pt_BR.md](../deploy/DEPLOY.pt_BR.md).
+
+**Guias relacionados:** [Início rápido](../../QUICKSTART.pt_BR.md) · [Guia técnico](../TECH_GUIDE.pt_BR.md).

@@ -1155,3 +1155,5 @@ V2 só roda quando `embedding_url` resolve para um cliente (hoje: `stub://<dim>`
 ## Licença e direitos autorais
 
 Veja [LICENSE](../LICENSE). Aviso de projeto e direitos autorais: [NOTICE](../NOTICE). Para formalizar direitos autorais e marca (registro, registradores): [COPYRIGHT_AND_TRADEMARK.md](COPYRIGHT_AND_TRADEMARK.md) ([pt-BR](COPYRIGHT_AND_TRADEMARK.pt_BR.md)).
+
+**Guias relacionados:** [Início rápido](../QUICKSTART.pt_BR.md) · [Chave de API e troubleshooting](ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md).

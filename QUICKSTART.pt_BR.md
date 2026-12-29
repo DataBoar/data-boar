@@ -83,13 +83,13 @@ mkdir -Force data | Out-Null
 Copy-Item deploy\samples\config.starter-lgpd-eval.yaml data\config.yaml
 docker pull fabioleitao/data_boar:latest
 
-# Linux: compartilhe a rede do host para o app ficar em 127.0.0.1 (sem chave de API).
-docker run -d --name data-boar-quickstart --network host `
-  -e API_HOST=127.0.0.1 `
-  -v "${PWD}/data:/data" `
-  -e CONFIG_PATH=/data/config.yaml `
-  fabioleitao/data_boar:latest
+# O Docker Desktop não suporta --network host: use o proxy sidecar (sem chave de API).
+# Salve nesta pasta o compose.yaml da seção 3.1 de docs/deploy/DEPLOY.pt_BR.md e rode:
+docker compose -f compose.yaml up -d
+# http://127.0.0.1:8080
 ```
+
+**Não testado** no Docker Desktop.
 
 > **Docker Desktop (macOS/Windows):** `--network host` **não** é suportado lá, então o app não fica acessível desse jeito. Use o Compose com **proxy sidecar** de [docs/deploy/DEPLOY.pt_BR.md](docs/deploy/DEPLOY.pt_BR.md) ("publicar uma porta sem `--network host`") em vez disso. A imagem escuta em `0.0.0.0` por padrão e **recusa a subida** (código 2) quando você publica uma porta sem chave de API — veja [docs/ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md](docs/ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md).
 
