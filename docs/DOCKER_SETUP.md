@@ -13,17 +13,19 @@ The default image sets **`CONFIG_PATH=/data/config.yaml`**. Session **SQLite**, 
 **Upgrading your local image:** To refresh Docker Desktop with the current version from the repository, pull the image and restart your container(s):
 
 ```powershell
-docker pull fabioleitao/data_boar:latest
-# If you run a single container
-docker stop data-boar-audit
-docker rm data-boar-audit
-# Linux: share the host network so the app stays on 127.0.0.1 (no API key);
-# the image default API_HOST=0.0.0.0 with -p refuses to start (exit 2).
-docker run -d --name data-boar-audit --network host -e API_HOST=127.0.0.1 -v "${PWD}/data:/data" -e CONFIG_PATH=/data/config.yaml fabioleitao/data_boar:latest
+# Docker Desktop does not support --network host: run the proxy sidecar (no API key).
+# Save compose.yaml from deploy/DEPLOY.md section 3.1 in this folder, then:
+docker compose -f compose.yaml pull
+docker compose -f compose.yaml up -d
+# http://127.0.0.1:8080
+```
 
-# If you use Compose
-docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml pull
-docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml up -d
+**Not tested** on Docker Desktop. On **Linux**, run the single container on the host network instead (no API key):
+
+```bash
+docker pull fabioleitao/data_boar:latest
+docker rm -f data-boar-audit
+docker run -d --name data-boar-audit --network host -e API_HOST=127.0.0.1 -v "${PWD}/data:/data" -e CONFIG_PATH=/data/config.yaml fabioleitao/data_boar:latest
 ```
 
 Repeat this whenever you want to pick up a new version pushed to Docker Hub (e.g. after releases or updates to the repo).
@@ -225,24 +227,16 @@ Config is in `data/config.yaml`. Run:
 ```powershell
 cd c:\Users\<username>\Documents\dev\data-boar
 
-# Linux: share the host network so the app stays on 127.0.0.1 (no API key);
-# Docker Desktop (macOS/Windows) does not support --network host — see deploy/DEPLOY.md §3.1 (proxy sidecar).
-docker run -d --name data-boar-audit `
-  --network host `
-  -e API_HOST=127.0.0.1 `
-  -v "${PWD}/data:/data" `
-  -e CONFIG_PATH=/data/config.yaml `
-  data_boar:latest
+# Docker Desktop does not support --network host: run the proxy sidecar (no API key).
+# Save compose.yaml from deploy/DEPLOY.md section 3.1 in this folder
+# (set image: data_boar:latest in it to run your local build), then:
+docker compose -f compose.yaml up -d
+# http://127.0.0.1:8080
 ```
 
-Or with **Docker Compose** (alternative to single-container run):
+**Not tested** on Docker Desktop.
 
-```powershell
-copy deploy\docker-compose.override.example.yml deploy\docker-compose.override.yml
-docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml up -d
-```
-
-(Ensure `./data/config.yaml` exists; the override mounts `./data` at `/data`.) For **Docker Swarm** or **Kubernetes**, see [deploy/DEPLOY.md](deploy/DEPLOY.md) ([pt-BR](deploy/DEPLOY.pt_BR.md)).
+For **Docker Swarm** or **Kubernetes**, see [deploy/DEPLOY.md](deploy/DEPLOY.md) ([pt-BR](deploy/DEPLOY.pt_BR.md)).
 
 ---
 

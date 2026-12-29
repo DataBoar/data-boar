@@ -984,7 +984,14 @@ Exemplo: executar a API web com um diretório de config local:
 
 ```bash
 docker pull fabioleitao/data_boar:latest
-docker run -d -p 8088:8088 -v /path/to/your/data:/data -e CONFIG_PATH=/data/config.yaml fabioleitao/data_boar:latest
+
+# Linux: compartilhe a rede do host para o app ficar em 127.0.0.1 (sem chave de API).
+docker run -d --network host -e API_HOST=127.0.0.1 -v "/path/to/your/data:/data" -e CONFIG_PATH=/data/config.yaml fabioleitao/data_boar:latest
+
+# http://127.0.0.1:8088
+
+# Docker Desktop (macOS/Windows): --network host não é suportado; use o proxy sidecar (seção 3.1 de DEPLOY.pt_BR.md).
+# Mensagens de recusa, UID 65532 em /data e o passo a passo da chave: TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md.
 ```
 
 Prepare `/data/config.yaml` a partir de `deploy/config.example.yaml` (veja [deploy/DEPLOY.md](deploy/DEPLOY.md) ([pt-BR](deploy/DEPLOY.pt_BR.md))). Você pode optar por usar esta imagem como container instanciado em vez de puxar o código do Git e construir localmente.
@@ -994,7 +1001,7 @@ Prepare `/data/config.yaml` a partir de `deploy/config.example.yaml` (veja [depl
 ### Construir a partir do código
 
 - **Build:** `docker build -t data_boar:latest .` (ou `docker build -t fabioleitao/data_boar:latest .` para push no Docker Hub; veja [deploy/DEPLOY.md](deploy/DEPLOY.md)).
-- **Run:** Monte a config em `/data/config.yaml` (veja `deploy/config.example.yaml`). Exponha a porta 8088.
+- **Run:** Monte a config em `/data/config.yaml` (veja `deploy/config.example.yaml`). Execute com **rede do host** e `API_HOST=127.0.0.1` (Linux) ou publique a porta pelo proxy sidecar do Caddy (Docker Desktop).
 - **Compose:** `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml up -d` (prepare `./data/config.yaml` antes).
 - **Swarm:** `docker stack deploy -c deploy/docker-compose.yml -c deploy/docker-compose.override.yml data-boar-audit`.
 - **Kubernetes:** `kubectl apply -f deploy/kubernetes/` (veja [deploy/kubernetes/README.md](deploy/kubernetes/README.md)).
