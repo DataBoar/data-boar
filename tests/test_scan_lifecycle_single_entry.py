@@ -202,3 +202,91 @@ def test_web_mode_runs_one_process_when_more_workers_are_set(
         main.main()
     assert calls[0]["workers"] == 1
     assert "api.workers > 1 is not supported" in capsys.readouterr().err
+
+
+def test_all_target_failure_reasons_leave_a_target_unread(tmp_path: Path) -> None:
+    db = LocalDBManager(str(tmp_path / "a.db"))
+    db.set_current_session_id("s1")
+    for reason in (
+        "permission_denied",
+        "auth_required",
+        "sampling_error",
+        "redis_error",
+    ):
+        db.save_failure("tgt", reason, "x")
+    assert db.failed_target_names("s1") == {"tgt"}
+
+
+def test_resume_recovers_completed_errors_to_completed(tmp_path: Path) -> None:
+    root = tmp_path / "corpus"
+    db = tmp_path / "audit.db"
+    cfg = {
+        "targets": [{"name": "gone", "type": "filesystem", "path": str(root)}],
+        "file_scan": {"extensions": [".txt"]},
+        "scan": {"max_workers": 1},
+        "sqlite_path": str(db),
+    }
+    eng = AuditEngine(cfg, db_path=str(db))
+    sid = eng.start_audit()
+    assert _session(eng, sid)["status"] == "completed_errors"
+
+    root.mkdir()
+    (root / "a.txt").write_text("clean row\n", encoding="utf-8")
+    eng2 = AuditEngine(cfg, db_path=str(db))
+    assert eng2.start_audit(resume_session_id=sid) == sid
+    assert _session(eng2, sid)["status"] == "completed"
+
+
+def test_resume_does_not_duplicate_checkpointless_findings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import core.engine as engine_mod
+
+    class CheckpointlessConnector:
+        def __init__(self, target, scanner, db_manager, **kwargs):
+            self._target = target
+            self._db = db_manager
+
+        def run(self) -> None:
+            self._db.save_finding(
+                "application",
+                target_name=self._target.get("name"),
+                path="/api",
+                file_name="field",
+                pattern_detected="CPF",
+                sensitivity_level="HIGH",
+            )
+
+    real_resolve = engine_mod.connector_for_target
+
+    def fake_resolve(target):
+        if target.get("type") == "checkpointless":
+            return CheckpointlessConnector, ["name", "type"]
+        return real_resolve(target)
+
+    monkeypatch.setattr(engine_mod, "connector_for_target", fake_resolve, raising=True)
+
+    root = tmp_path / "corpus"
+    db = tmp_path / "audit.db"
+    cfg = {
+        "targets": [
+            {"name": "down", "type": "filesystem", "path": str(root)},
+            {"name": "cp", "type": "checkpointless"},
+        ],
+        "file_scan": {"extensions": [".txt"]},
+        "scan": {"max_workers": 1},
+        "sqlite_path": str(db),
+    }
+    eng = AuditEngine(cfg, db_path=str(db))
+    sid = eng.start_audit()
+    assert _session(eng, sid)["status"] == "completed_errors"
+    cp = [f for f in eng.db_manager.get_findings(sid)[2] if f["target_name"] == "cp"]
+    assert len(cp) == 1
+
+    root.mkdir()
+    (root / "a.txt").write_text("clean row\n", encoding="utf-8")
+    eng2 = AuditEngine(cfg, db_path=str(db))
+    assert eng2.start_audit(resume_session_id=sid) == sid
+    assert _session(eng2, sid)["status"] == "completed"
+    cp = [f for f in eng2.db_manager.get_findings(sid)[2] if f["target_name"] == "cp"]
+    assert len(cp) == 1
