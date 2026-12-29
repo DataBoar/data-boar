@@ -1,4 +1,5 @@
 ---
+# NOT TESTED: this role has not been run against a host with these settings (#2692).
 # Deploys Data Boar via Docker (standalone or Swarm service).
 
 - name: Create working directory

@@ -1,4 +1,5 @@
 # Runs image default: web API + frontend (no command/args override).
+# NOT TESTED on a real cluster (#2692).
 apiVersion: apps/v1
 kind: Deployment
 metadata:

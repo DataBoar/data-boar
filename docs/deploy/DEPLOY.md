@@ -4,6 +4,8 @@
 
 You can run the application with **plain Docker** (`docker run`), **Docker Compose**, **Docker Swarm**, or **Kubernetes** — choose the option that fits your environment. All options use the same image; default behaviour is web API + frontend on port 8088.
 
+**What was run (2026-12-29, Podman on Linux):** `--network host -e API_HOST=127.0.0.1` and the §3.1 proxy sidecar with podman-compose. **Not tested:** Docker Engine, Docker Desktop, `deploy/docker-compose.yml`, Docker Swarm, Kubernetes, Ansible and OpenTofu.
+
 ## Loopback first (no key), then the key
 
 The image sets **`API_HOST=0.0.0.0`** (`Dockerfile`), so a plain `docker run -p 8088:8088` listens on every interface and **refuses to start** (exit 2) unless you require an API key. The recommended default keeps Data Boar on **`127.0.0.1`** with **no key**: share the host network and set `API_HOST=127.0.0.1`.
@@ -401,6 +403,8 @@ docker stack rm data-boar-audit
 ```
 
 ## 6. Deploy with Kubernetes
+
+> **Warning:** the manifests publish the proxy on port 8080 **without a password or API key**. Anyone who can reach the Service in the cluster sees the findings and can start scans. Add a password in Caddy (or SSO) before you share it. **Not tested** on a real cluster.
 
 Kubernetes is an alternative to Docker Swarm for running the app in a cluster. The same image runs with default command (web API + frontend). Manifests are in `deploy/kubernetes/`.
 

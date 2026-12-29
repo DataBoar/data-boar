@@ -4,6 +4,8 @@
 
 Você pode executar a aplicação com **Docker** (`docker run`), **Docker Compose**, **Docker Swarm** ou **Kubernetes** — escolha a opção que se adequa ao seu ambiente. Todas usam a mesma imagem; o comportamento padrão é API web e frontend na porta 8088.
 
+**O que foi executado (29/12/2026, Podman no Linux):** `--network host -e API_HOST=127.0.0.1` e o proxy sidecar da §3.1 com podman-compose. **Não testado:** Docker Engine, Docker Desktop, `deploy/docker-compose.yml`, Docker Swarm, Kubernetes, Ansible e OpenTofu.
+
 ## Padrão: API web e frontend
 
 Quando você executa a imagem **sem** sobrescrever o comando (ex.: `docker run ... imagem`, Compose, Swarm ou Kubernetes sem `command`/`args`), o container inicia a **API web e o frontend**:
@@ -194,6 +196,8 @@ docker stack deploy -c deploy/docker-compose.yml -c deploy/docker-compose.overri
 Remover: `docker stack rm data-boar-audit`.
 
 ## 6. Kubernetes
+
+> **Atenção:** os manifestos publicam o proxy na porta 8080 **sem senha nem chave de API**. Quem alcançar o Service no cluster vê os achados e pode iniciar scans. Ponha senha no Caddy (ou SSO) antes de compartilhar. **Não testado** em cluster real.
 
 Manifests em `deploy/kubernetes/`. Defina a imagem em `deploy/kubernetes/deployment.yaml`. Aplique:
 

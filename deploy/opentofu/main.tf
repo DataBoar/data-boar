@@ -1,3 +1,4 @@
+# NOT TESTED: this module has not been applied with OpenTofu (#2692).
 # ---------------------------------------------------------------------------
 # Data Boar — OpenTofu module (Docker provider, provider-agnostic)
 #
