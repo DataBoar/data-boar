@@ -1791,7 +1791,12 @@ class LocalDBManager:
             session.close()
 
     def diff_sessions(self, session_a: str, session_b: str) -> dict[str, Any]:
-        """Return new/resolved/changed findings between two scan sessions."""
+        """Return new/resolved/unread/changed findings between two scan sessions.
+
+        ``unread``: findings of *session_a* missing from *session_b* whose target
+        failed in *session_b*. The target was not re-read, so they are unknown,
+        not resolved.
+        """
         a = (session_a or "").strip()
         b = (session_b or "").strip()
         if not self._session_exists(a):
@@ -1855,9 +1860,14 @@ class LocalDBManager:
         finally:
             session.close()
 
-        def _diff(dict_a: dict, dict_b: dict) -> tuple[dict, dict, dict]:
+        failed_targets = self.failed_target_names(b)
+
+        def _diff(dict_a: dict, dict_b: dict) -> tuple[dict, dict, dict, dict]:
             new = {k: dict_b[k] for k in dict_b if k not in dict_a}
-            resolved = {k: dict_a[k] for k in dict_a if k not in dict_b}
+            missing = {k: dict_a[k] for k in dict_a if k not in dict_b}
+            # Every key starts with the target name.
+            unread = {k: f for k, f in missing.items() if k[0] in failed_targets}
+            resolved = {k: f for k, f in missing.items() if k not in unread}
             changed = {
                 k: (dict_a[k], dict_b[k])
                 for k in dict_a
@@ -1865,11 +1875,11 @@ class LocalDBManager:
                 and (dict_a[k].sensitivity_level or "")
                 != (dict_b[k].sensitivity_level or "")
             }
-            return new, resolved, changed
+            return new, resolved, unread, changed
 
-        db_new, db_resolved, db_changed = _diff(db_a, db_b)
-        fs_new, fs_resolved, fs_changed = _diff(fs_a, fs_b)
-        app_new, app_resolved, app_changed = _diff(app_a, app_b)
+        db_new, db_resolved, db_unread, db_changed = _diff(db_a, db_b)
+        fs_new, fs_resolved, fs_unread, fs_changed = _diff(fs_a, fs_b)
+        app_new, app_resolved, app_unread, app_changed = _diff(app_a, app_b)
 
         new_high_count = sum(
             1
@@ -1885,16 +1895,19 @@ class LocalDBManager:
             "database": {
                 "new": db_new,
                 "resolved": db_resolved,
+                "unread": db_unread,
                 "changed": db_changed,
             },
             "filesystem": {
                 "new": fs_new,
                 "resolved": fs_resolved,
+                "unread": fs_unread,
                 "changed": fs_changed,
             },
             "application": {
                 "new": app_new,
                 "resolved": app_resolved,
+                "unread": app_unread,
                 "changed": app_changed,
             },
             "new_high_count": new_high_count,

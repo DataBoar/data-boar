@@ -186,13 +186,10 @@ def compute_session_delta(db_manager: Any, session_id: str) -> SessionDelta:
     result = db_manager.diff_sessions(prev, session_id)
     new_keys: set[tuple[str, tuple[Any, ...]]] = set()
     resolved = 0
-    # A target that failed in this run was not re-read: its missing findings are
-    # unknown, not resolved. Every key starts with the target name.
-    unread = db_manager.failed_target_names(session_id)
     for kind in _KINDS:
         block = result.get(kind) or {}
         new_keys.update((kind, k) for k in (block.get("new") or {}))
-        resolved += sum(1 for k in (block.get("resolved") or {}) if k[0] not in unread)
+        resolved += len(block.get("resolved") or {})
     return SessionDelta(
         previous_session_id=prev,
         new_findings_count=len(new_keys),

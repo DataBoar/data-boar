@@ -363,14 +363,14 @@ def _print_session_diff(result: dict[str, Any]) -> None:
     db = result["database"]
     fs = result["filesystem"]
     db_target_names: set[str] = set()
-    for bucket in (db["new"], db["resolved"]):
+    for bucket in (db["new"], db["resolved"], db["unread"]):
         for f in bucket.values():
             db_target_names.add(f.target_name or "")
     for _k, (fa, _fb) in db["changed"].items():
         db_target_names.add(fa.target_name or "")
 
     fs_target_names: set[str] = set()
-    for bucket in (fs["new"], fs["resolved"]):
+    for bucket in (fs["new"], fs["resolved"], fs["unread"]):
         for f in bucket.values():
             fs_target_names.add(f.target_name or "")
     for _k, (fa, _fb) in fs["changed"].items():
@@ -399,6 +399,9 @@ def _print_session_diff(result: dict[str, Any]) -> None:
         col = f.column_name or ""
         loc = ".".join(p for p in (schema, table, col) if p)
         print(f"  RESOLVED  {f.target_name}  {loc}  (was {f.sensitivity_level})")
+    for f in db["unread"].values():
+        loc = ".".join(p for p in (f.schema_name, f.table_name, f.column_name) if p)
+        print(f"  NOT READ  {f.target_name}  {loc}  (was {f.sensitivity_level})")
     for _k, (fa, fb) in db["changed"].items():
         schema = fa.schema_name or ""
         table = fa.table_name or ""
@@ -423,6 +426,9 @@ def _print_session_diff(result: dict[str, Any]) -> None:
         fname = f.file_name or ""
         label = f"{path}  {fname}".strip()
         print(f"  RESOLVED  {f.target_name}  {label}  (was {f.sensitivity_level})")
+    for f in fs["unread"].values():
+        label = f"{f.path or ''}  {f.file_name or ''}".strip()
+        print(f"  NOT READ  {f.target_name}  {label}  (was {f.sensitivity_level})")
     for _k, (fa, fb) in fs["changed"].items():
         path = fa.path or ""
         fname = fa.file_name or ""
@@ -440,6 +446,12 @@ def _print_session_diff(result: dict[str, Any]) -> None:
         f"\nSummary: {n_new} new ({n_new_high} HIGH), "
         f"{n_resolved} resolved, {n_changed} severity change(s)."
     )
+    n_unread = len(db["unread"]) + len(fs["unread"])
+    if n_unread:
+        print(
+            f"{n_unread} finding(s) not verified: the target failed in {session_b}, "
+            "so they are not counted as resolved."
+        )
 
 
 def _run_session_diff_cli(

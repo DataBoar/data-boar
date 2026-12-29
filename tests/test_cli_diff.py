@@ -73,6 +73,41 @@ def test_diff_sessions_new_high_and_resolved(tmp_path):
         mgr.dispose()
 
 
+def test_findings_of_an_unread_target_are_not_resolved(tmp_path, capsys):
+    from main import _print_session_diff
+
+    mgr = LocalDBManager(str(tmp_path / "audit.db"))
+    try:
+        for sid in ("aaa111", "bbb222"):
+            mgr.create_session_record(sid)
+            mgr.set_current_session_id(sid)
+            if sid == "bbb222":
+                mgr.save_failure("down", "unreachable", "x")
+                continue
+            for target in ("down", "read"):
+                common = {
+                    "target_name": target,
+                    "pattern_detected": "LGPD_CPF",
+                    "sensitivity_level": "HIGH",
+                }
+                mgr.save_finding("filesystem", path="/p", file_name="f", **common)
+                mgr.save_finding(
+                    "database", table_name="users", column_name="cpf", **common
+                )
+        result = mgr.diff_sessions("aaa111", "bbb222")
+    finally:
+        mgr.dispose()
+
+    for kind in ("database", "filesystem"):
+        assert [k[0] for k in result[kind]["resolved"]] == ["read"]
+        assert [k[0] for k in result[kind]["unread"]] == ["down"]
+    _print_session_diff(result)
+    out = capsys.readouterr().out
+    assert out.count("NOT READ  down") == 2
+    assert "2 resolved" in out
+    assert "2 finding(s) not verified" in out
+
+
 def test_diff_sessions_unknown_session_raises(tmp_path):
     db_path = str(tmp_path / "audit.db")
     s_a, _s_b = _seed_sessions(db_path)
