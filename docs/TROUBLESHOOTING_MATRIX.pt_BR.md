@@ -224,10 +224,9 @@ scan:
 
 **Correção:**
 
-```yaml
-api:
-  workers: 2
-```
+`api.workers` acima de 1 não é suportado: gera um aviso e o painel roda com um
+único processo. Para tráfego concorrente, escale horizontalmente (várias
+instâncias atrás de um balanceador).
 
 Também verificar: `docker stats data_boar`
 

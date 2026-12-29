@@ -449,8 +449,8 @@ def _print_session_diff(result: dict[str, Any]) -> None:
     n_unread = len(db["unread"]) + len(fs["unread"])
     if n_unread:
         print(
-            f"{n_unread} finding(s) not verified: the target failed in {session_b}, "
-            "so they are not counted as resolved."
+            f"{n_unread} finding(s) not verified: the target failed or was only "
+            f"partly read in {session_b}, so they are not counted as resolved."
         )
 
 
