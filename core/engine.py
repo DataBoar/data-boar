@@ -151,6 +151,20 @@ def _is_sql_connector_class(connector_class: type[Any]) -> bool:
     )
 
 
+def _target_has_checkpoints(target: dict[str, Any]) -> bool:
+    """True when the target's connector keeps per-file/per-table checkpoints and
+    replaces its own findings on resume: filesystem/NFS trees and SQL/Snowflake
+    tables (#2685)."""
+    if target.get("type") in _INTRA_TARGET_POOL_TYPES:
+        return True
+    resolved = connector_for_target(target)
+    if not resolved:
+        return False
+    # SQLConnector and SnowflakeConnector checkpoint tables; they happen to be the
+    # same classes that take a SamplingPolicy (see _CONNECTOR_SAMPLING_POLICY_BASES).
+    return issubclass(resolved[0], _CONNECTOR_SAMPLING_POLICY_BASES)
+
+
 class AuditEngine:
     def __init__(
         self,
@@ -536,25 +550,26 @@ class AuditEngine:
         with self._run_gate:
             self._is_running = True
         session_id = self.db_manager.current_session_id
-        if targets is None:
-            targets = self.config.get("targets", [])
+        run_targets: list[dict[str, Any]] = (
+            targets if targets is not None else self.config.get("targets", [])
+        )
         self._target_seq = 0
         self._intra_target_workers = _intra_target_worker_budget(
-            self._max_workers, len(targets)
+            self._max_workers, len(run_targets)
         )
-        self._scan_progress.start_run(len(targets))
+        self._scan_progress.start_run(len(run_targets))
         final_status = "completed"
         try:
             if self._adaptive_rate_limit:
-                final_status = self._run_audit_targets_adaptive(targets)
+                final_status = self._run_audit_targets_adaptive(run_targets)
             elif self._max_workers <= 1:
-                for target in targets:
+                for target in run_targets:
                     self._run_target(target)
             else:
                 with ThreadPoolExecutor(
-                    max_workers=min(self._max_workers, len(targets) or 1)
+                    max_workers=min(self._max_workers, len(run_targets) or 1)
                 ) as ex:
-                    futures = {ex.submit(self._run_target, t): t for t in targets}
+                    futures = {ex.submit(self._run_target, t): t for t in run_targets}
                     for fut in as_completed(futures):
                         try:
                             fut.result()
@@ -584,6 +599,13 @@ class AuditEngine:
     def _run_target(self, target: dict[str, Any]) -> None:
         """Run one target: resolve connector, instantiate, run()."""
 
+        target_name = str(target.get("name") or "")
+        if target_name:
+            # #2685: drop stale failures (and, for checkpoint-less connectors,
+            # stale findings) from a resumed session before the re-scan.
+            self.db_manager.clear_target_artifacts(
+                target_name, clear_findings=not _target_has_checkpoints(target)
+            )
         target_index = self._next_target_index()
         target_name_for_progress = str(target.get("name") or "unknown")
         self._scan_progress.begin_target(target_index, target_name_for_progress)

@@ -319,12 +319,16 @@ _OBJECT_STORAGE_HINTS: dict[str, str] = {
 _TARGET_FAILURE_REASONS = frozenset(
     {
         "auth_failed",
+        "auth_required",
         "authentication_failed",
         "config_error",
         "error",
         "missing_optional_dependency",
         "not_found",
+        "permission_denied",
         "protocol_error",
+        "redis_error",
+        "sampling_error",
         "scope_violation",
         "throttled",
         "tier_blocked",
@@ -1669,6 +1673,8 @@ class LocalDBManager:
         origins = self.get_target_origins(session_id) if rows else {}
         failed: set[str] = set()
         for target_name, reason in rows:
+            if not target_name:
+                continue
             origin = origins.get(target_name)
             if (
                 reason == "missing_optional_dependency"
@@ -1678,6 +1684,48 @@ class LocalDBManager:
                 continue
             failed.add(target_name)
         return failed
+
+    def clear_target_artifacts(
+        self,
+        target_name: str,
+        *,
+        clear_findings: bool,
+    ) -> None:
+        """Drop *target_name*'s failures (and, when *clear_findings*, findings) from
+        the current session, so a re-scan starts clean on resume (#2685).
+
+        Checkpointed connectors (filesystem/NFS, SQL/Snowflake) replace their own
+        findings, so the caller passes ``clear_findings=False`` for those; the
+        others re-insert everything, so stale rows would duplicate.
+        """
+        sid = self._current_session_id
+        if not sid:
+            return
+        session = self._session_factory()
+        try:
+            session.query(ScanFailure).filter(
+                ScanFailure.session_id == sid,
+                ScanFailure.target_name == target_name,
+            ).delete(synchronize_session=False)
+            if clear_findings:
+                session.query(DatabaseFinding).filter(
+                    DatabaseFinding.session_id == sid,
+                    DatabaseFinding.target_name == target_name,
+                ).delete(synchronize_session=False)
+                session.query(FilesystemFinding).filter(
+                    FilesystemFinding.session_id == sid,
+                    FilesystemFinding.target_name == target_name,
+                ).delete(synchronize_session=False)
+                session.query(ApplicationFinding).filter(
+                    ApplicationFinding.session_id == sid,
+                    ApplicationFinding.target_name == target_name,
+                ).delete(synchronize_session=False)
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
 
     def save_failure(
         self,
