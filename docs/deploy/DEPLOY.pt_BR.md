@@ -47,7 +47,12 @@ Exemplo:
 
 ```bash
 docker pull fabioleitao/data_boar:latest
-docker run -d -p 8088:8088 -v "$(pwd)/data:/data" -e CONFIG_PATH=/data/config.yaml fabioleitao/data_boar:latest
+
+# Linux: share the host network so the app stays on 127.0.0.1 (no API key).
+docker run -d --network host -e API_HOST=127.0.0.1 -v "$(pwd)/data:/data" -e CONFIG_PATH=/data/config.yaml fabioleitao/data_boar:latest
+
+# Docker Desktop (macOS/Windows): --network host not supported, use proxy sidecar (sec. 3.1).
+# See TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md for refusal messages, /data UID 65532, and key how-to.
 ```
 
 Garanta que `/data/config.yaml` exista (ex.: copie de `deploy/config.example.yaml` no repositório). Para atualizar quando novas versões forem publicadas: `docker pull fabioleitao/data_boar:latest` e reinicie o container ou stack.
@@ -101,11 +106,10 @@ cp deploy/config.example.yaml data/config.yaml
 # Volume nomeado (Compose canônico) costuma evitar essa etapa.
 
 docker build -t data_boar:latest .
-docker run -d --name data-boar-audit \
-  -p 8088:8088 \
-  -v "$(pwd)/data:/data" \
-  -e CONFIG_PATH=/data/config.yaml \
-  data_boar:latest
+# Linux: share the host network so the app stays on 127.0.0.1 (no API key).
+docker run -d --name data-boar-audit --network host -e API_HOST=127.0.0.1 -v "$(pwd)/data:/data" -e CONFIG_PATH=/data/config.yaml data_boar:latest
+
+# Docker Desktop (macOS/Windows): --network host not supported, use proxy sidecar (sec. 3.1 of DEPLOY.md).
 ```
 
 Acesso: <http://localhost:8088/> (dashboard), <http://localhost:8088/docs> (API). O processo roda como **UID 65532**; se o bind mount de `/data` for dono de UID 1000 (ou só root), erros como “config not found” / “unable to open database file” podem ser só permissão. Prefira volume nomeado ou `chown 65532:65532`. Parar: `docker stop data-boar-audit && docker rm data-boar-audit`.
@@ -228,10 +232,12 @@ Em implantações típicas, o estado fica sob **`/data`** (volume ou bind mount)
 # Baixar a imagem do Docker Hub (mesma imagem do Docker)
 podman pull fabioleitao/data_boar:latest
 
-# Executar como API + frontend (porta 8088) com bind mount para dados persistentes
+# Executar como API + frontend (porta 8080) com bind mount para dados persistentes
+# Linux: compartilhe a rede do host (sem chave de API).
 podman run -d \
   --name data-boar \
-  -p 8088:8088 \
+  --network host \
+  -e API_HOST=127.0.0.1 \
   -v ./data:/data:Z \
   -e CONFIG_PATH=/data/config.yaml \
   fabioleitao/data_boar:latest
@@ -278,6 +284,39 @@ Licoes operacionais de implantacoes de lab (LAB-NODE-02, LMDE 7) serao documenta
 
 **English:** [DEPLOY.md §10](DEPLOY.md#10-run-with-podman-rootless-lmde--debian--fedora).
 
+## 11. Ansible (host único ou Swarm)
+
+`deploy/ansible/` envia dois playbooks: **`site.yml`** (pull da imagem + Docker Compose) e **`site-full.yml`** (Docker CE + Swarm de nó único + `ctop` + serviço Data Boar). Ambos implantam em um **servidor remoto**, então o container binda `0.0.0.0` e é acessível na rede.
+
+1. Instale Ansible e a coleção Docker (na sua máquina de controle, não no alvo):
+
+   ```bash
+   sudo apt install ansible              # ou: pip install ansible
+   ansible-galaxy collection install community.docker
+   ```
+
+2. `cd deploy/ansible`, crie seu inventory (`cp inventory/hosts.ini.example inventory/hosts.ini`) e adicione o IP do servidor e o usuário SSH.
+3. Dry-run, depois aplique:
+
+   ```bash
+   ansible-playbook site.yml --check     # ou site-full.yml
+   ansible-playbook site.yml             # ou site-full.yml
+   ```
+
+Como a API é exposta na rede (`0.0.0.0`), exija uma chave de API antes de apontar um navegador para `http://<seu-servidor>:8088` (veja [TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md](../ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md)), ou acesse por tunnel SSH — `ssh -L 8088:127.0.0.1:8088 usuario@seu-servidor` — e abra `http://127.0.0.1:8088`.
+
+## 12. OpenTofu (camada de infraestrutura)
+
+`deploy/opentofu/` provisiona a **infraestrutura** (runtime de container, portas, volumes); use `deploy/ansible/` depois para o **config da aplicação** (alvos de varredura, credenciais, agenda).
+
+1. `cd deploy/opentofu`
+2. `tofu init`
+3. `tofu plan` (visualiza as mudanças)
+4. `tofu apply` (implanta o container no daemon Docker local)
+5. Abra `http://localhost:8088`
+
+O container é acessível na rede do daemon local, então o mesmo limite loopback/chave aplica (veja [Loopback first](#loopback-first-sem-chave-tarefa-o-chave)). Para o fluxo corporativo de duas etapas, o OpenTofu escreve `generated_inventory.ini`; rode `ansible-playbook -i deploy/opentofu/generated_inventory.ini deploy/ansible/site.yml`.
+
 ## Resumo
 
 | Objetivo              | Comando / passo                                                                                     |
@@ -286,12 +325,12 @@ Licoes operacionais de implantacoes de lab (LAB-NODE-02, LMDE 7) serao documenta
 | CLI one-shot          | `docker run ... --entrypoint python IMAGE main.py --config /data/config.yaml`                       |
 | Build                 | `docker build -t data_boar:latest .` ou `docker build -t fabioleitao/data_boar:latest .`            |
 | Push                  | `docker tag ... fabioleitao/data_boar:latest` e `docker push ...`                                   |
-| **Container único**   | `docker run -d -p 8088:8088 -v ./data:/data data_boar:latest`                                       |
+| **Container único (Linux)**   | `docker run -d --network host -e API_HOST=127.0.0.1 -v ./data:/data data_boar:latest`  |
 | **Compose**           | `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml up -d`           |
 | **Swarm**             | `docker stack deploy -c deploy/docker-compose.yml -c deploy/docker-compose.override.yml data-boar-audit` |
 | **Kubernetes**        | `kubectl apply -f deploy/kubernetes/`                                                               |
 | **Backup / restore**  | Dados em `/data` (seção 9): backup do volume ou bind mount; restaurar com o mesmo layout e validar `/health` |
-| **Podman (rootless)** | `podman pull fabioleitao/data_boar:latest` e `podman run -d -p 8088:8088 -v ./data:/data:Z ...` (seção 10) |
+| **Podman (rootless)** | `podman pull fabioleitao/data_boar:latest` e `podman run -d --network host -e API_HOST=127.0.0.1 -v ./data:/data:z ...` (seção 10) |
 
 ## Atrás de NAT, load balancer ou proxy reverso
 
