@@ -337,6 +337,16 @@ _TARGET_FAILURE_REASONS = frozenset(
         "unreachable",
     }
 )
+# Reasons also recorded per file or column: a checkpointed re-scan skips what was
+# already read, so these rows would not come back (#2685).
+_PER_ITEM_FAILURE_REASONS = frozenset(
+    {
+        "missing_optional_dependency",
+        "permission_denied",
+        "redis_error",
+        "sampling_error",
+    }
+)
 # On a local tree a missing reader affects single files, not the target.
 _LOCAL_TREE_TYPES = frozenset({"filesystem", "nfs"})
 
@@ -1711,7 +1721,9 @@ class LocalDBManager:
                 # A checkpointed re-scan skips files and tables already read, so
                 # their per-item failures will not be recorded again: keep them.
                 failures = failures.filter(
-                    ScanFailure.reason.in_(_TARGET_FAILURE_REASONS)
+                    ScanFailure.reason.in_(
+                        _TARGET_FAILURE_REASONS - _PER_ITEM_FAILURE_REASONS
+                    )
                 )
             failures.delete(synchronize_session=False)
             if clear_findings:

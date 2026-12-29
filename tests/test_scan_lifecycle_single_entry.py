@@ -290,3 +290,23 @@ def test_resume_does_not_duplicate_checkpointless_findings(
     assert _session(eng2, sid)["status"] == "completed"
     cp = [f for f in eng2.db_manager.get_findings(sid)[2] if f["target_name"] == "cp"]
     assert len(cp) == 1
+
+
+def test_checkpointed_resume_keeps_per_item_failures(tmp_path):
+    """#2685: skipped items are not re-recorded on resume, so their rows stay."""
+    from core.database import LocalDBManager, ScanFailure
+
+    db = LocalDBManager(str(tmp_path / "r.db"))
+    db.set_current_session_id("s1")
+    db.create_session_record("s1")
+    for reason in ("unreachable", "permission_denied", "sampling_error"):
+        db.save_failure("t", reason, "x")
+
+    db.clear_target_artifacts("t", clear_findings=False)
+
+    session = db._session_factory()
+    try:
+        left = sorted(r.reason for r in session.query(ScanFailure).all())
+    finally:
+        session.close()
+    assert left == ["permission_denied", "sampling_error"]
