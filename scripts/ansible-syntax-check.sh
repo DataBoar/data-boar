@@ -14,8 +14,27 @@ if ! command -v ansible-playbook >/dev/null 2>&1; then
 fi
 
 # Optional collections (e.g. ansible.posix.acl for lab_node_01_toolchain_restrict).
+# If Galaxy returns 503, fallback to git+github install.
 if [[ -f collections/requirements.yml ]] && command -v ansible-galaxy >/dev/null 2>&1; then
-  ansible-galaxy collection install -r collections/requirements.yml -p collections/ansible_collections
+  COLLECTIONS_PATH="$ANSIBLE_DIR/collections/ansible_collections"
+  GALAXY_SUCCESS=false
+
+  # Try Galaxy install first
+  if ansible-galaxy collection install -r collections/requirements.yml -p "$COLLECTIONS_PATH" 2>&1; then
+    GALAXY_SUCCESS=true
+  else
+    # Galaxy failed - try git fallback for ansible.posix
+    # release 2.2.2, pinned by commit
+    echo "WARNING: ansible-galaxy collection install failed (see the error above); trying git fallback" >&2
+    if ansible-galaxy collection install git+https://github.com/ansible-collections/ansible.posix.git,e98d9a0756458be1ac710988498000973889075c -p "$COLLECTIONS_PATH" 2>&1; then
+      GALAXY_SUCCESS=true
+    fi
+  fi
+
+  # Only warn if BOTH Galaxy and git fallback failed
+  if [[ "$GALAXY_SUCCESS" != "true" ]]; then
+    echo "WARNING: Both Galaxy and git fallback for ansible collection install failed; continuing without collections" >&2
+  fi
 fi
 
 export ANSIBLE_ROLES_PATH="$ANSIBLE_DIR/roles"

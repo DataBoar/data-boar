@@ -1,5 +1,6 @@
 ---
 # Optional: only needed if you enable lab_node_01_toolchain_acl_extra_groups (ansible.posix.acl).
+# A new collection here also needs a git fallback in scripts/ansible-syntax-check.sh.
 collections:
   - name: ansible.posix
     version: ">=1.5.0"
