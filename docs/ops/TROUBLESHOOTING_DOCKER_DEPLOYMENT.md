@@ -4,7 +4,115 @@
 
 **See also:** [TROUBLESHOOTING.md](../TROUBLESHOOTING.md) (overview and quick hints).
 
-This document helps when Data Boar runs **inside a Docker or Podman container** and must connect to **remote databases**, **NFS/SMB shares**, or **APIs**. It covers network reachability from the container, DNS, and how to use host-mounted shares vs NFS/SMB targets. Podman-specific hostnames and rootless networking are in **§ 6**. Image **`HEALTHCHECK`** / Compose `healthcheck` (distroless `GET /health` on loopback **8088**) is **§ 7**. License **GIL gate** vs Compose/K8s `args` is **§ 8**.
+This document helps when Data Boar runs **inside a Docker or Podman container** and must connect to **remote databases**, **NFS/SMB shares**, or **APIs**. It covers network reachability from the container, DNS, and how to use host-mounted shares vs NFS/SMB targets. Podman-specific hostnames and rootless networking are in **§ 6**. Image **`HEALTHCHECK`** / Compose `healthcheck` (distroless `GET /health` on loopback **8088**) is **§ 7**. License **GIL gate** vs Compose/K8s `args` is **§ 8**. The **startup refusal** (loopback vs the API key), the `/data` ownership, and the API key how-to are in the **Startup refusal** section right below.
+
+---
+
+## Startup refusal, loopback and the API key
+
+The shipped image sets **`API_HOST=0.0.0.0`** (`Dockerfile`), so a plain `docker run -p 8088:8088` listens on every interface. That path is refused on purpose (**exit 2**) unless you require an API key. The recommended path keeps Data Boar on **`127.0.0.1`** with **no key**.
+
+| How it is set up | Key | Startup |
+| --- | --- | --- |
+| Data Boar on `127.0.0.1`, sharing that network with the reverse proxy | optional (recommended) | never refused |
+| Your own load balancer or proxy, Data Boar on `0.0.0.0` | **required** | refused without it |
+
+**Why:** on `127.0.0.1` only the same machine (or the proxy sharing its network) can reach the app, so the recommended path is already closed. On `0.0.0.0` anyone on the network could read findings and start scans (#1202, #1714). `api.host` in the config wins over `API_HOST`.
+
+### The messages and what to do
+
+| Symptom (literal) | Cause | Fix |
+| --- | --- | --- |
+| `Refusing startup with non-loopback API bind and unresolved auth boundary` (exit 2) | listening on `0.0.0.0` with no key required | run loopback (below), or require a key |
+| `api.require_api_key is true but no API key is available` (exit 2) | the variable is not set in the process | pass `--env-file`; check the name |
+| `API key is shorter than 32 characters` (exit 2) | weak key | `openssl rand -hex 32` |
+| `unable to open database file` (exit 3) | `/data` not writable by UID 65532 | `chown` (below) |
+| running, but `-p 8088:8088` answers nothing | app bound to `127.0.0.1` inside an isolated container network | share the network (below) |
+| 401 | missing or wrong header | send `X-API-Key` / Bearer |
+| 429 | 5 failed attempts in 60 s (default) | wait for `Retry-After`; fix the key in the client |
+
+**Current image** refusal (full text):
+
+```
+ERROR: Refusing startup with non-loopback API bind and unresolved auth boundary.
+Why: the API would listen on <host>, reachable from the network, without requiring an API key, so anyone there could read findings and start scans.
+Way out 1 (no key, recommended): keep Data Boar on 127.0.0.1 and share that network with your browser or reverse proxy. Container: --network host -e API_HOST=127.0.0.1
+  Note: 127.0.0.1 together with -p makes the app unreachable. api.host in the config wins over API_HOST.
+Way out 2 (to expose it): require an API key.
+  1. Generate it: (umask 077; echo "DATA_BOAR_API_KEY=$(openssl rand -hex 32)" > data-boar.env)
+  2. In the config: api.require_api_key: true and api.api_key_from_env: DATA_BOAR_API_KEY
+  3. Container: add --env-file data-boar.env . Without a container: set -a; . ./data-boar.env; set +a
+A key or WebAuthn secret without require_api_key does not protect the JSON routes.
+Help: https://github.com/DataBoar/data-boar/blob/main/docs/ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md
+```
+
+**Published image `1.8.1.post1` and older** still print the shorter refusal:
+
+```
+ERROR: Refusing startup with non-loopback API bind and unresolved auth boundary. Set host to 127.0.0.1, or set api.require_api_key: true with a resolved api.api_key / api_key_from_env (a key or WebAuthn secret without require_api_key does not protect JSON routes). See docs/ops/SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.md.
+```
+
+Same cause and fix; upgrade to the current image to get the two-way-out message and the link to this page.
+
+### Recommended path: loopback, no key
+
+1. Make `/data` writable by UID 65532: `sudo chown -R 65532:65532 data` (rootless Podman: `podman unshare chown -R 65532:65532 data`).
+2. Run sharing the host network (Linux only; Docker Desktop on macOS/Windows does **not** share the host loopback the same way — not tested):
+
+```bash
+docker run -d --network host -e API_HOST=127.0.0.1 -v "$PWD/data:/data" fabioleitao/data_boar:latest
+# http://127.0.0.1:8088
+```
+
+Compose: `network_mode: host` + `API_HOST: 127.0.0.1` (see `deploy/docker-compose.yml`). Swarm: `docker service create --network host ...`; `docker stack deploy` ignores `network_mode`, so attach the service to the external `host` network instead.
+
+For Podman, substitute `podman` / `podman-compose`. See [deploy/DEPLOY.md](../deploy/DEPLOY.md) and [DOCKER_SETUP.md](../DOCKER_SETUP.md) for the step-by-step per runtime.
+
+### The API key (opt-in)
+
+**When to use it, and why.** Use it when Data Boar listens beyond `127.0.0.1` (required), or when a script, hub or other people reach it over a network and you want to control that (recommended). Skip it on your own machine, or behind a proxy that shares its network and already controls who gets in.
+
+| You gain | You lose |
+| --- | --- |
+| Only holders of the secret read findings or start scans | A plain browser gets 401 on the dashboard |
+| Failed attempts are limited (429 after 5 in 60 s by default) | Every script, probe, proxy and hub must send the header |
+| Each 401 and 429 is recorded in the Audit Trail, without the key | One shared secret: it does not say who is using it |
+| It can be exposed on `0.0.0.0` | Changing it needs a restart and an update of every client |
+
+The key does not encrypt traffic: over plain HTTP it travels in clear text, so use TLS (at the proxy, or `--https-cert-file` / `--https-key-file`) when it crosses a network.
+
+**What it is:** a password that you invent for your own Data Boar. Nobody issues it; it is not a license nor an AI provider key. Every request must present it in `X-API-Key` (or `Authorization: Bearer`); `GET /health` stays open.
+
+**Generate once and keep it** (at least 32 characters):
+
+```bash
+(umask 077; echo "DATA_BOAR_API_KEY=$(openssl rand -hex 32)" > data-boar.env)
+```
+
+**Configure** the key:
+
+```yaml
+api:
+  require_api_key: true
+  api_key_from_env: DATA_BOAR_API_KEY
+```
+
+Start with `--env-file data-boar.env`.
+
+**Use** the key:
+
+```bash
+set -a; . ./data-boar.env; set +a
+curl -H "X-API-Key: $DATA_BOAR_API_KEY" http://HOST:8088/status
+```
+
+A plain browser sends no such header and gets **401**; this key serves scripts and API clients. For people, use the recommended path, or WebAuthn ([USAGE.md](../USAGE.md)).
+
+**Changing it:** restart Data Boar; then every script, probe, proxy and hub (`--hub-report`) holding the old value gets 401 until updated. The key is only compared to grant access; no stored data is encrypted with it. Change it when it leaks or on a planned rotation.
+
+### `/data` must be writable by UID 65532
+
+The image runs as distroless **nonroot** (`USER 65532:65532`). If the bind-mounted `/data` is owned by your user (UID 1000) or root-only, the app cannot create the SQLite database and reports, and you get `unable to open database file` (or a misleading "config not found"). Fix: `sudo chown -R 65532:65532 data` (rootless Podman: `podman unshare chown -R 65532:65532 data`). A named volume (the Compose default) is usually initialized with the correct owner.
 
 ---
 

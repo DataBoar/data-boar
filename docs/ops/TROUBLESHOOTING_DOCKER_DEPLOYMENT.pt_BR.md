@@ -4,7 +4,115 @@
 
 **Ver também:** [TROUBLESHOOTING.pt_BR.md](../TROUBLESHOOTING.pt_BR.md) (visão geral e dicas rápidas).
 
-Este documento ajuda quando o Data Boar roda **dentro de um container Docker ou Podman** e precisa conectar a **bancos remotos**, **shares NFS/SMB** ou **APIs**. Aborda alcance de rede a partir do container, DNS e como usar shares montadas no host vs alvos NFS/SMB. Hostnames e rede rootless do Podman estão na **§ 6**. O **`HEALTHCHECK`** da imagem / `healthcheck` do Compose (`GET /health` no loopback **8088**, distroless) está na **§ 7**. O **gate de GIL** vs `args` de Compose/K8s está na **§ 8**.
+Este documento ajuda quando o Data Boar roda **dentro de um container Docker ou Podman** e precisa conectar a **bancos remotos**, **shares NFS/SMB** ou **APIs**. Aborda alcance de rede a partir do container, DNS e como usar shares montadas no host vs alvos NFS/SMB. Hostnames e rede rootless do Podman estão na **§ 6**. O **`HEALTHCHECK`** da imagem / `healthcheck` do Compose (`GET /health` no loopback **8088**, distroless) está na **§ 7**. O **gate de GIL** vs `args` de Compose/K8s está na **§ 8**. A **recusa de inicialização** (loopback vs a chave de API), a propriedade de `/data` e o passo a passo da chave estão na seção **Recusa de inicialização** logo abaixo.
+
+---
+
+## Recusa de inicialização, loopback e a chave de API
+
+A imagem publicada define **`API_HOST=0.0.0.0`** (`Dockerfile`), então um simples `docker run -p 8088:8088` escuta em todas as interfaces. Esse caminho é recusado de propósito (**exit 2**) a menos que você exija uma chave de API. O caminho recomendado mantém o Data Boar em **`127.0.0.1`** com **sem chave**.
+
+| Como está configurado | Chave | Inicialização |
+| --- | --- | --- |
+| Data Boar em `127.0.0.1`, compartilhando essa rede com o proxy reverso | opcional (recomendado) | nunca recusada |
+| Seu próprio load balancer ou proxy, Data Boar em `0.0.0.0` | **obrigatória** | recusada sem ela |
+
+**Por quê:** em `127.0.0.1` apenas a mesma máquina (ou o proxy que compartilha a rede) alcança o app, então o caminho recomendado já está fechado. Em `0.0.0.0` qualquer um na rede poderia ler achados e iniciar varreduras (#1202, #1714). `api.host` no config vence `API_HOST`.
+
+### As mensagens e o que fazer
+
+| Sintoma (literal) | Causa | Correção |
+| --- | --- | --- |
+| `Refusing startup with non-loopback API bind and unresolved auth boundary` (exit 2) | escutando em `0.0.0.0` sem chave obrigatória | rode em loopback (abaixo), ou exija uma chave |
+| `api.require_api_key is true but no API key is available` (exit 2) | a variável não está definida no processo | passe `--env-file`; confira o nome |
+| `API key is shorter than 32 characters` (exit 2) | chave fraca | `openssl rand -hex 32` |
+| `unable to open database file` (exit 3) | `/data` sem escrita pelo UID 65532 | `chown` (abaixo) |
+| rodando, mas `-p 8088:8088` não responde | app ligado a `127.0.0.1` dentro de uma rede isolada do container | compartilhe a rede (abaixo) |
+| 401 | header ausente ou errado | envie `X-API-Key` / Bearer |
+| 429 | 5 tentativas falhas em 60 s (padrão) | aguarde `Retry-After`; corrija a chave no cliente |
+
+**Imagem atual** — recusa (texto completo):
+
+```
+ERROR: Refusing startup with non-loopback API bind and unresolved auth boundary.
+Why: the API would listen on <host>, reachable from the network, without requiring an API key, so anyone there could read findings and start scans.
+Way out 1 (no key, recommended): keep Data Boar on 127.0.0.1 and share that network with your browser or reverse proxy. Container: --network host -e API_HOST=127.0.0.1
+  Note: 127.0.0.1 together with -p makes the app unreachable. api.host in the config wins over API_HOST.
+Way out 2 (to expose it): require an API key.
+  1. Generate it: (umask 077; echo "DATA_BOAR_API_KEY=$(openssl rand -hex 32)" > data-boar.env)
+  2. In the config: api.require_api_key: true and api.api_key_from_env: DATA_BOAR_API_KEY
+  3. Container: add --env-file data-boar.env . Without a container: set -a; . ./data-boar.env; set +a
+A key or WebAuthn secret without require_api_key does not protect the JSON routes.
+Help: https://github.com/DataBoar/data-boar/blob/main/docs/ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md
+```
+
+**Imagem publicada `1.8.1.post1` e anteriores** ainda imprimem a recusa curta:
+
+```
+ERROR: Refusing startup with non-loopback API bind and unresolved auth boundary. Set host to 127.0.0.1, or set api.require_api_key: true with a resolved api.api_key / api_key_from_env (a key or WebAuthn secret without require_api_key does not protect JSON routes). See docs/ops/SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.md.
+```
+
+Mesma causa e correção; atualize para a imagem atual para ter a mensagem com as duas saídas e o link para esta página.
+
+### Caminho recomendado: loopback, sem chave
+
+1. Deixe `/data` gravável pelo UID 65532: `sudo chown -R 65532:65532 data` (Podman rootless: `podman unshare chown -R 65532:65532 data`).
+2. Rode compartilhando a rede do host (só Linux; o Docker Desktop no macOS/Windows **não** compartilha o loopback do host da mesma forma — não testado):
+
+```bash
+docker run -d --network host -e API_HOST=127.0.0.1 -v "$PWD/data:/data" fabioleitao/data_boar:latest
+# http://127.0.0.1:8088
+```
+
+Compose: `network_mode: host` + `API_HOST: 127.0.0.1` (veja `deploy/docker-compose.yml`). Swarm: `docker service create --network host ...`; `docker stack deploy` ignora `network_mode`, então anexe o serviço à rede externa `host`.
+
+No Podman, troque por `podman` / `podman-compose`. Veja [deploy/DEPLOY.pt_BR.md](../deploy/DEPLOY.pt_BR.md) e [DOCKER_SETUP.pt_BR.md](../DOCKER_SETUP.pt_BR.md) para o passo a passo por runtime.
+
+### A chave de API (opcional)
+
+**Quando usar, e por quê.** Use quando o Data Boar escutar além de `127.0.0.1` (obrigatório), ou quando um script, hub ou outras pessoas o alcançarem pela rede e você quiser controlar isso (recomendado). Pule na sua própria máquina, ou atrás de um proxy que compartilha a rede e já controla quem entra.
+
+| Você ganha | Você perde |
+| --- | --- |
+| Só quem tem o segredo lê achados ou inicia varreduras | Um navegador comum recebe 401 no dashboard |
+| Tentativas falhas são limitadas (429 após 5 em 60 s por padrão) | Todo script, probe, proxy e hub precisa enviar o header |
+| Cada 401 e 429 fica no Audit Trail, sem a chave | Um segredo compartilhado: não diz quem está usando |
+| Pode ser exposto em `0.0.0.0` | Trocar exige reiniciar e atualizar todos os clientes |
+
+A chave não criptografa o tráfego: em HTTP puro ela viaja em texto claro, então use TLS (no proxy, ou `--https-cert-file` / `--https-key-file`) quando cruzar uma rede.
+
+**O que é:** uma senha que você inventa para o seu próprio Data Boar. Ninguém a emite; não é licença nem chave de provedor de IA. Toda requisição precisa apresentá-la em `X-API-Key` (ou `Authorization: Bearer`); `GET /health` continua aberto.
+
+**Gere uma vez e guarde** (no mínimo 32 caracteres):
+
+```bash
+(umask 077; echo "DATA_BOAR_API_KEY=$(openssl rand -hex 32)" > data-boar.env)
+```
+
+**Configure** a chave:
+
+```yaml
+api:
+  require_api_key: true
+  api_key_from_env: DATA_BOAR_API_KEY
+```
+
+Inicie com `--env-file data-boar.env`.
+
+**Use** a chave:
+
+```bash
+set -a; . ./data-boar.env; set +a
+curl -H "X-API-Key: $DATA_BOAR_API_KEY" http://HOST:8088/status
+```
+
+Um navegador comum não envia esse header e recebe **401**; essa chave serve scripts e clientes de API. Para pessoas, use o caminho recomendado, ou WebAuthn ([USAGE.pt_BR.md](../USAGE.pt_BR.md)).
+
+**Para trocar:** reinicie o Data Boar; depois, todo script, probe, proxy e hub (`--hub-report`) com o valor antigo recebe 401 até ser atualizado. A chave só é comparada para conceder acesso; nenhum dado armazenado é criptografado com ela. Troque quando vazar ou numa rotação planejada.
+
+### `/data` precisa ser gravável pelo UID 65532
+
+A imagem roda como distroless **nonroot** (`USER 65532:65532`). Se o `/data` montado for do seu usuário (UID 1000) ou só de root, o app não consegue criar o SQLite e os relatórios, e você recebe `unable to open database file` (ou um enganoso "config not found"). Correção: `sudo chown -R 65532:65532 data` (Podman rootless: `podman unshare chown -R 65532:65532 data`). Um volume nomeado (o padrão do Compose) costuma ser inicializado com o dono correto.
 
 ---
 
