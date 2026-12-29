@@ -32,6 +32,16 @@ spec:
               mountPath: /data/config.yaml
               subPath: config.yaml
               readOnly: true
+          # Liveness runs inside the app container, so a hung app (not the proxy) is restarted.
+          livenessProbe:
+            exec:
+              command:
+                - /usr/local/bin/python3.14t
+                - -c
+                - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8088/health', timeout=8)"
+            initialDelaySeconds: 25
+            periodSeconds: 10
+            timeoutSeconds: 10
           # I/O-bound: network and filesystem are the bottleneck. CPU request helps placement; limit left high for report-generation bursts.
           resources:
             requests:
@@ -46,13 +56,7 @@ spec:
           args: ["caddy", "reverse-proxy", "--from", ":8080", "--to", "127.0.0.1:8088"]
           ports:
             - containerPort: 8080
-          # Probes go through the proxy: the kubelet cannot reach the app's 127.0.0.1.
-          livenessProbe:
-            httpGet:
-              path: /health
-              port: 8080
-            initialDelaySeconds: 25
-            periodSeconds: 10
+          # Readiness goes through the proxy: the kubelet cannot reach the app's 127.0.0.1.
           readinessProbe:
             httpGet:
               path: /health

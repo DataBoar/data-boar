@@ -1,6 +1,8 @@
 # Kubernetes: Web API and frontend (default)
 
-These manifests run the **image default**: web API and frontend on port 8088. No `command`/`args` override.
+These manifests run the **image default**: web API and frontend. No `command`/`args` override. The app listens on the pod's `127.0.0.1:8088` and a Caddy sidecar publishes it on port **8080**. **Not tested** on a real cluster.
+
+> **Warning:** port 8080 has **no password and no API key**. Anyone who can reach the Service sees the findings and can start scans. Add a password in Caddy (or SSO) before you share it.
 
 ## Prerequisites
 
@@ -11,7 +13,7 @@ These manifests run the **image default**: web API and frontend on port 8088. No
 
 The default ConfigMap is **minimal** (empty targets). When you expose the Service via **NodePort**, **LoadBalancer**, or **Ingress** so the API is reachable from untrusted networks:
 
-1. Set **`api.require_api_key: true`** in `config.yaml` (see `configmap.yaml` comments).
+1. Add a password in Caddy or SSO in front of port 8080, or set **`api.require_api_key: true`** in `config.yaml` (see `configmap.yaml` comments).
 1. Provide the key via **`api.api_key`** (not committed) or **`api.api_key_from_env`** pointing at a Kubernetes **Secret** (env var injected into the pod). Same pattern as [docs/deploy/DEPLOY.md](../../docs/deploy/DEPLOY.md) § hardening and [SECURITY.md](../../SECURITY.md).
 
 NetworkPolicy and `network-policy.example.yaml` are optional extra layers; they do not replace API key when the dashboard is reachable from a WAN.
@@ -35,13 +37,13 @@ kubectl apply -f deploy/kubernetes/
 ## What runs
 
 - **Deployment:** 1 replica, no command override → container runs web API + frontend (dashboard, reports, config UI).
-- **Service:** ClusterIP on port 8088; use NodePort or Ingress to expose externally.
+- **Service:** ClusterIP on port 8080 (the proxy); use NodePort or Ingress to expose externally.
 - **ConfigMap:** Minimal `config.yaml` for `/data/config.yaml`; replace or extend as needed.
 
 ## Access
 
-- Expose via NodePort, LoadBalancer, or Ingress to port 8088.
-- Dashboard: `http://<external>:8088/`, API docs: `http://<external>:8088/docs`, health: `http://<external>:8088/health`.
+- Expose via NodePort, LoadBalancer, or Ingress to port 8080, only after you add a password.
+- Dashboard: `http://<external>:8080/`, API docs: `http://<external>:8080/docs`, health: `http://<external>:8080/health`.
 
 ## CLI one-shot (Job)
 

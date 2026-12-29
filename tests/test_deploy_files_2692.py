@@ -45,16 +45,15 @@ def test_compose_documents_stack_deploy_limit() -> None:
 
 def test_ansible_swarm_uses_host_network_and_api_host_env() -> None:
     """Ansible Swarm tasks must use networks: [host] and env: API_HOST, not publish."""
-    text = ANSIBLE_PATH.read_text(encoding="utf-8")
-    # Must not have publish
-    assert "publish:" not in text, "Swarm deploy must not publish ports"
-    # Must have networks with host
-    assert "networks" in text, "Swarm deploy must specify networks"
-    assert "host" in text, "Swarm deploy must use host network"
-    # Must have API_HOST
-    assert "API_HOST" in text, "Swarm deploy must set API_HOST"
-    # Should be 127.0.0.1
-    assert "127.0.0.1" in text, "API_HOST should be 127.0.0.1"
+    tasks = yaml.safe_load(ANSIBLE_PATH.read_text(encoding="utf-8"))
+    (service,) = [
+        t["community.docker.docker_swarm_service"]
+        for t in tasks
+        if "community.docker.docker_swarm_service" in t
+    ]
+    assert "publish" not in service, "Swarm deploy must not publish ports"
+    assert service["networks"] == ["host"]
+    assert service["env"]["API_HOST"] == "127.0.0.1"
 
 
 def test_opentofu_uses_host_network_and_api_host_env() -> None:
@@ -65,12 +64,10 @@ def test_opentofu_uses_host_network_and_api_host_env() -> None:
         0
     ]
     assert "ports {" not in app, "OpenTofu must not publish ports with host network"
-    # Must have network_mode
-    assert "network_mode" in text, "OpenTofu must set network_mode"
-    assert '"host"' in text, "OpenTofu network_mode should be host"
-    # Must have API_HOST in env
-    assert "API_HOST" in text, "OpenTofu must set API_HOST env var"
-    assert "127.0.0.1" in text, "API_HOST should be 127.0.0.1"
+    code = [line.strip() for line in app.splitlines()]
+    code = [" ".join(line.split()) for line in code if not line.startswith("#")]
+    assert 'network_mode = "host"' in code, "OpenTofu network_mode should be host"
+    assert 'env = ["API_HOST=127.0.0.1"]' in code, "OpenTofu must set API_HOST"
 
 
 def test_k8s_deployment_has_proxy_sidecar() -> None:
@@ -106,13 +103,12 @@ def test_k8s_deployment_has_proxy_sidecar() -> None:
 def test_k8s_service_and_probes_use_8080() -> None:
     """The kubelet cannot reach the app's loopback: probes and Service use the proxy port."""
     data = yaml.safe_load(K8S_DEPLOYMENT_PATH.read_text(encoding="utf-8"))
-    probes = [
-        c[kind]["httpGet"]["port"]
-        for c in data["spec"]["template"]["spec"]["containers"]
-        for kind in ("readinessProbe", "livenessProbe")
-        if kind in c
-    ]
-    assert probes == [8080, 8080]
+    containers = {c["name"]: c for c in data["spec"]["template"]["spec"]["containers"]}
+    assert containers["proxy"]["readinessProbe"]["httpGet"]["port"] == 8080
+    assert "livenessProbe" not in containers["proxy"]
+    # Liveness runs inside the app container, so a hung app is the one restarted.
+    command = containers["data-boar"]["livenessProbe"]["exec"]["command"]
+    assert "127.0.0.1:8088/health" in command[-1]
     for name in ("service.yaml", "network-policy.example.yaml"):
         text = (REPO_ROOT / "deploy" / "kubernetes" / name).read_text(encoding="utf-8")
         assert "port: 8080" in text, name
