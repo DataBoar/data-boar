@@ -25,7 +25,7 @@ if [[ -f collections/requirements.yml ]] && command -v ansible-galaxy >/dev/null
   else
     # Galaxy failed - try git fallback for ansible.posix
     # release 2.2.2, pinned by commit
-    echo "WARNING: ansible-galaxy collection install failed (network/Galaxy unavailable); trying git fallback" >&2
+    echo "WARNING: ansible-galaxy collection install failed (see the error above); trying git fallback" >&2
     if ansible-galaxy collection install git+https://github.com/ansible-collections/ansible.posix.git,e98d9a0756458be1ac710988498000973889075c -p "$COLLECTIONS_PATH" 2>&1; then
       GALAXY_SUCCESS=true
     fi

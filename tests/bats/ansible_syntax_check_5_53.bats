@@ -1,90 +1,77 @@
 #!/usr/bin/env bats
-# Tests for scripts/ansible-syntax-check.sh (#2670, task 5.53 fix2).
-# Covers the Galaxy -> git fallback for ansible.posix when galaxy.ansible.com 503s.
+# Tests for scripts/ansible-syntax-check.sh (#2670, task 5.53).
+# Hermetic: the script runs from a temporary tree and both ansible binaries are
+# mocked, so no host collection or ansible-core is needed.
 
 load helpers
 
+PIN="git+https://github.com/ansible-collections/ansible.posix.git,e98d9a0756458be1ac710988498000973889075c"
+
 setup() {
-  MOCK_DIR=$(mktemp -d)
-  export PATH="$MOCK_DIR:$PATH"
+  T=$(mktemp -d)
+  mkdir -p "$T/bin" "$T/scripts" "$T/ops/automation/ansible/collections" \
+    "$T/deploy/ansible/inventory"
+  cp "$REPO_ROOT/scripts/ansible-syntax-check.sh" "$T/scripts/"
+  cp "$REPO_ROOT/ops/automation/ansible/collections/requirements.yml" \
+    "$T/ops/automation/ansible/collections/"
+  export CALL_LOG="$T/galaxy-calls.log"
+  export PATH="$T/bin:$PATH"
+
+  # The baseline playbook needs ansible.posix on the first collections path,
+  # like the real ansible-playbook does (exit 4 when it cannot be resolved).
+  cat > "$T/bin/ansible-playbook" <<'EOF'
+#!/usr/bin/env bash
+pb="${!#}"
+if [[ "$pb" == *lab-node-01-baseline.yml && ! -d "${ANSIBLE_COLLECTIONS_PATH%%:*}/ansible/posix" ]]; then
+  echo "ERROR! couldn't resolve module/action 'ansible.posix.acl'" >&2
+  exit 4
+fi
+echo "playbook: $pb"
+EOF
+  chmod +x "$T/bin/ansible-playbook"
 }
 
 teardown() {
-  rm -rf "$MOCK_DIR"
+  rm -rf "$T"
 }
 
-# --- Scenario 1: Galaxy fails (503) -> git fallback succeeds -----------------
-
-@test "galaxy 503 -> git fallback succeeds -> script exits 0 and baseline playbook syntax-check passes" {
-  # Mock ansible-galaxy: fails with 503 when called with -r (Galaxy), succeeds
-  # when called with git+ (fallback), and records which paths were taken.
-  cat > "$MOCK_DIR/ansible-galaxy" <<'EOF'
+# $1 = "git-ok" (Galaxy 503, git fallback installs) or "all-fail"
+mock_galaxy() {
+  cat > "$T/bin/ansible-galaxy" <<EOF
 #!/usr/bin/env bash
-LOG="${MOCK_DIR:-/tmp}/ansible-galaxy-calls.log"
-echo "ansible-galaxy $*" >> "$LOG"
-for arg in "$@"; do
-  if [[ "$arg" == git+* ]]; then
-    echo "Installing collection from git fallback: $arg"
-    exit 0
-  fi
+echo "ansible-galaxy \$*" >> "\$CALL_LOG"
+dest=""
+prev=""
+for arg in "\$@"; do
+  [[ "\$prev" == "-p" ]] && dest="\$arg"
+  prev="\$arg"
 done
-echo "ERROR! Unexpected exception, occurred while fetching the Ansible Galaxy content for the request" >&2
+if [[ "$1" == "git-ok" && "\$*" == *git+* ]]; then
+  mkdir -p "\$dest/ansible/posix"
+  exit 0
+fi
+echo "ERROR! failed to fetch Galaxy content (503)" >&2
 exit 1
 EOF
-  chmod +x "$MOCK_DIR/ansible-galaxy"
-  export MOCK_DIR
+  chmod +x "$T/bin/ansible-galaxy"
+}
 
-  CALL_LOG="$MOCK_DIR/ansible-galaxy-calls.log"
-  rm -f "$CALL_LOG"
-
-  run bash "$REPO_ROOT/scripts/ansible-syntax-check.sh"
-
-  # Script must exit 0
+@test "galaxy 503 -> pinned git fallback installs -> syntax-check passes" {
+  mock_galaxy git-ok
+  run bash "$T/scripts/ansible-syntax-check.sh"
   [ "$status" -eq 0 ]
-
-  # The Galaxy install must have been attempted first
   grep -q "collection install -r collections/requirements.yml" "$CALL_LOG"
-
-  # The git fallback must have been attempted after the Galaxy failure
-  grep -q "git+https://github.com/ansible-collections/ansible.posix.git" "$CALL_LOG"
-
-  # The git fallback must be pinned to release 2.2.2 by commit
-  grep -q "git+https://github.com/ansible-collections/ansible.posix.git,e98d9a0756458be1ac710988498000973889075c" "$CALL_LOG"
-
-  # The syntax-check of the baseline playbook must actually pass (not just "script didn't crash")
+  grep -qF "$PIN" "$CALL_LOG"
   [[ "$output" == *"playbook: playbooks/lab-node-01-baseline.yml"* ]]
-
-  # The script must print its OK marker
+  [[ "$output" != *"Both Galaxy and git fallback"* ]]
   [[ "$output" == *"ansible-syntax-check.sh: OK"* ]]
 }
 
-# --- Scenario 2: BOTH Galaxy and git fallback fail ---------------------------
-
-@test "both galaxy and git fallback fail -> script warns and continues (both sources unavailable)" {
-  # Mock ansible-galaxy that always fails (simulates both Galaxy AND GitHub being down)
-  cat > "$MOCK_DIR/ansible-galaxy" <<'EOF'
-#!/usr/bin/env bash
-echo "ERROR! Unexpected exception, occurred while fetching the Ansible Galaxy content for the request" >&2
-exit 1
-EOF
-  chmod +x "$MOCK_DIR/ansible-galaxy"
-
-  run bash "$REPO_ROOT/scripts/ansible-syntax-check.sh"
-
-  # The script must still exit 0 (warn-and-continue) - but this only works
-  # because ansible.posix is already installed system-wide in the dev/CI env.
-  # If it weren't, the baseline playbook syntax-check would fail here.
-  [ "$status" -eq 0 ]
-
-  # Both install attempts must have been made (Galaxy -r and git fallback)
+@test "galaxy and git fallback fail -> script warns and the syntax-check fails" {
+  mock_galaxy all-fail
+  run bash "$T/scripts/ansible-syntax-check.sh"
+  [ "$status" -eq 4 ]
   [[ "$output" == *"trying git fallback"* ]]
-
-  # The "both failed" warning must be printed
   [[ "$output" == *"Both Galaxy and git fallback"* ]]
-
-  # Syntax-check still runs (and passes here because the collection is cached
-  # system-wide; in a truly offline env without the collection this would fail
-  # for lab-node-01-baseline.yml, which is expected - the script does not
-  # assert exit 0 for a playbook whose required collection is unavailable).
-  [[ "$output" == *"ansible-playbook --syntax-check"* ]]
+  [[ "$output" != *"ansible-syntax-check.sh: OK"* ]]
 }
