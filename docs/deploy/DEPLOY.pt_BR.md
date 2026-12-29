@@ -114,6 +114,35 @@ docker run -d --name data-boar-audit --network host -e API_HOST=127.0.0.1 -v "$(
 
 Acesso: <http://localhost:8088/> (dashboard), <http://localhost:8088/docs> (API). O processo roda como **UID 65532**; se o bind mount de `/data` for dono de UID 1000 (ou só root), erros como “config not found” / “unable to open database file” podem ser só permissão. Prefira volume nomeado ou `chown 65532:65532`. Parar: `docker stop data-boar-audit && docker rm data-boar-audit`.
 
+### 3.1 Publicar uma porta sem `--network host` (proxy sidecar)
+
+O Docker Desktop (macOS/Windows) **não** suporta `--network host`. O proxy (Caddy) junta-se à rede do próprio Data Boar, então o app fica em `127.0.0.1` e a porta publicada pertence ao proxy.
+
+1. `mkdir data && cp deploy/config.example.yaml data/config.yaml` (sua configuração).
+2. `sudo chown -R 65532:65532 data` (a imagem roda como UID 65532; Podman rootless: `podman unshare chown -R 65532:65532 data`).
+3. Salve como `compose.yaml`:
+
+```yaml
+services:
+  databoar:
+    image: fabioleitao/data_boar:latest
+    environment:
+      API_HOST: 127.0.0.1          # não é acessível da rede por si só
+    ports:
+      - "127.0.0.1:8080:8080"      # a porta do proxy; retire "127.0.0.1:" para servir a rede
+    volumes:
+      - ./data:/data
+  proxy:
+    image: caddy:2
+    network_mode: "service:databoar"   # mesmo 127.0.0.1 do app
+    command: caddy reverse-proxy --from :8080 --to 127.0.0.1:8088
+    depends_on: [databoar]
+```
+
+4. `docker compose up -d` (ou `podman compose up -d`), então abra `http://127.0.0.1:8080`.
+
+Quem chegar nessa porta vê os achados; adicione senha no Caddy ou SSO se for relevante.
+
 ## 4. Executar com Docker Compose
 
 Use o arquivo Compose em `deploy/` e opcionalmente um override para bind mount do config:
