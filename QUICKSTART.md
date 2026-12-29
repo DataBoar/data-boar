@@ -82,11 +82,16 @@ cd C:\path\to\data-boar
 mkdir -Force data | Out-Null
 Copy-Item deploy\samples\config.starter-lgpd-eval.yaml data\config.yaml
 docker pull fabioleitao/data_boar:latest
-docker run -d --name data-boar-quickstart -p 8088:8088 `
+
+# Linux: share the host network so the app stays on 127.0.0.1 (no API key).
+docker run -d --name data-boar-quickstart --network host `
+  -e API_HOST=127.0.0.1 `
   -v "${PWD}/data:/data" `
   -e CONFIG_PATH=/data/config.yaml `
   fabioleitao/data_boar:latest
 ```
+
+> **Docker Desktop (macOS/Windows):** `--network host` is **not** supported there, so the app is not reachable that way. Use the **proxy sidecar** Compose file from [docs/deploy/DEPLOY.md](docs/deploy/DEPLOY.md) ("publish a port without `--network host`") instead. The image listens on `0.0.0.0` by default and **refuses to start** (exit 2) when you publish a port without an API key — see [docs/ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md](docs/ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md).
 
 <details>
 <summary>Linux / macOS (bash)</summary>
@@ -96,7 +101,10 @@ cd /path/to/data-boar
 mkdir -p data
 cp deploy/samples/config.starter-lgpd-eval.yaml data/config.yaml
 docker pull fabioleitao/data_boar:latest
-docker run -d --name data-boar-quickstart -p 8088:8088 \
+
+# Linux: share the host network (no API key).
+docker run -d --name data-boar-quickstart --network host \
+  -e API_HOST=127.0.0.1 \
   -v "$PWD/data:/data" \
   -e CONFIG_PATH=/data/config.yaml \
   fabioleitao/data_boar:latest
