@@ -1,5 +1,9 @@
 # Docker Compose v3. Compatible with Docker Swarm: deploy with
 #   docker stack deploy -c deploy/docker-compose.yml data-boar-audit
+# Path without an API key: host network + API_HOST=127.0.0.1 (#2692). Only this machine reaches the app.
+# `docker stack deploy` ignores network_mode: there, replace that line with a service entry
+# `networks: [hostnet]` and a top-level `networks: {hostnet: {external: true, name: host}}` (not tested).
+# To expose it on the network instead, you need an API key: docs/ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md
 # Default: runs the image CMD = web API + frontend (dashboard, reports, config UI) on port 8088.
 # No "command:" override = container starts the API. For CLI one-shot use a separate run with entrypoint override.
 # Requires: config at /data/config.yaml (mount volume or bind).
@@ -14,10 +18,13 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile
-    ports:
-      - "8088:8088"
+    # Share the host network, so 127.0.0.1 inside the container is the host's 127.0.0.1.
+    network_mode: host
     environment:
       CONFIG_PATH: /data/config.yaml
+      # The image sets API_HOST=0.0.0.0 (Dockerfile), which is refused without a key.
+      # api.host in config.yaml wins over this variable.
+      API_HOST: 127.0.0.1
     volumes:
       - data-boar-data:/data
     healthcheck:

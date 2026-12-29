@@ -31,9 +31,12 @@
   community.docker.docker_swarm_service:
     name: data_boar
     image: "{{ data_boar_image }}"
-    publish:
-      - published_port: "{{ data_boar_port }}"
-        target_port: 8088
+    # Host network: no published port; the app is reachable on the node's 127.0.0.1 only (#2692).
+    networks:
+      - host
+    # The image sets API_HOST=0.0.0.0, which is refused without a key. api.host in config wins.
+    env:
+      API_HOST: "127.0.0.1"
     replicas: 1
     state: present
   when: swarm_enabled | bool

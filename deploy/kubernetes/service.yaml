@@ -7,8 +7,9 @@ metadata:
 spec:
   type: ClusterIP
   ports:
-    - port: 8088
-      targetPort: 8088
+    # 8080 is the proxy sidecar; the app (8088) listens on the pod's loopback only.
+    - port: 8080
+      targetPort: 8080
       protocol: TCP
       name: http
   selector:
