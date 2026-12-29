@@ -1703,10 +1703,17 @@ class LocalDBManager:
             return
         session = self._session_factory()
         try:
-            session.query(ScanFailure).filter(
+            failures = session.query(ScanFailure).filter(
                 ScanFailure.session_id == sid,
                 ScanFailure.target_name == target_name,
-            ).delete(synchronize_session=False)
+            )
+            if not clear_findings:
+                # A checkpointed re-scan skips files and tables already read, so
+                # their per-item failures will not be recorded again: keep them.
+                failures = failures.filter(
+                    ScanFailure.reason.in_(_TARGET_FAILURE_REASONS)
+                )
+            failures.delete(synchronize_session=False)
             if clear_findings:
                 session.query(DatabaseFinding).filter(
                     DatabaseFinding.session_id == sid,
