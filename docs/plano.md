@@ -333,5 +333,5 @@ Exigências do operador para o upload (13/dez): efêmero, destruição de tudo, 
 | ~~5.48~~ | ~~`native-packages.yml` não verifica o manifesto de integridade antes de empacotar~~ Fechada como duplicata da 5.51 (#2655/#2663): mesmo achado, encontrado em duas revisões (#2652 e #2660). ID não volta. | #2663 | Encerrada, duplicata | backend |
 | 5.49 | Sugestões de robustez do gate Docker/Grype (S1, S2, S4-S7 da revisão do PR #2660) | #2665 | Não iniciada (1.8.2) | backend |
 | 5.50 | Docker Hub 1.8.1.post1: gate do Grype falhava (contexto sujo, uv desatualizado, `_sqlite3`, krb5) | #2661 | Entregue (PR #2660) | backend |
-| 5.53 | CI: Ansible syntax-check falha com galaxy.ansible.com 503 (sem retry) | #2670 | Não iniciada | backend |
+| 5.53 | CI: Ansible syntax-check falha com galaxy.ansible.com 503 (sem retry) | #2670 | Entregue (PR #2684) | backend |
 | 5.54 | Follow-ups da revisão do PR #2625: branch protection docs, SARIF URI, GIL gate, testes da matriz | #2671 | Não iniciada | backend |
