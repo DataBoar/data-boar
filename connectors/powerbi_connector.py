@@ -91,6 +91,16 @@ def _get_access_token(target: dict[str, Any]) -> str | None:
     return data.get("access_token")
 
 
+class _DaxError(RuntimeError):
+    """HTTP 200 whose result carries an error (its text may quote data)."""
+
+
+def _error_label(exc: Exception) -> str:
+    """Exception type and HTTP status only: a message may quote data or URLs."""
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    return type(exc).__name__ + (f", HTTP {status}" if status else "")
+
+
 class PowerBIConnector:
     """
     Connect to Power BI REST API (Azure AD OAuth2), list workspaces/datasets/tables,
@@ -206,17 +216,13 @@ class PowerBIConnector:
         }
         r = self._client.post(url, json=payload)
         r.raise_for_status()
-        try:
-            data = r.json()
-            results = data.get("results", [])
-            if not results or results[0].get("error"):
-                return []
-            tables = results[0].get("tables", [])
-            if not tables:
-                return []
-            return tables[0].get("rows", [])
-        except Exception:
+        results = r.json().get("results", [])
+        if not results:
             return []
+        if results[0].get("error"):
+            raise _DaxError("Power BI refused the DAX query")
+        tables = results[0].get("tables", [])
+        return tables[0].get("rows", []) if tables else []
 
     def run(self) -> None:
         target_name = self.config.get("name", "Power BI")
@@ -235,15 +241,31 @@ class PowerBIConnector:
             if not workspace_ids:
                 workspace_ids = [None]
             for group_id in workspace_ids:
-                datasets = self._get_datasets(group_id)
+                try:
+                    datasets = self._get_datasets(group_id)
+                except Exception as e:
+                    self.db_manager.save_failure(
+                        target_name,
+                        "error",
+                        f"workspace {group_id or 'myorg'}: datasets not listed "
+                        f"({_error_label(e)})",
+                    )
+                    continue
                 for ds in datasets:
                     ds_id = ds.get("id")
                     ds_name = ds.get("name", "Dataset")
                     if not ds_id:
                         continue
-                    tables = self._get_tables(ds_id, group_id)
-                    if not tables:
+                    try:
+                        tables = self._get_tables(ds_id, group_id)
+                    except Exception as e:
+                        self.db_manager.save_failure(
+                            target_name,
+                            "error",
+                            f"dataset {ds_name}: tables not listed ({_error_label(e)})",
+                        )
                         continue
+                    unread: list[str] = []
                     for tbl in tables:
                         tname = tbl.get("name")
                         if not tname:
@@ -293,15 +315,19 @@ class PowerBIConnector:
                                             norm_tag=res.get("norm_tag", ""),
                                             ml_confidence=res.get("ml_confidence", 0),
                                         )
-                            except Exception:
-                                # Sampling fallback is best-effort for table metadata gaps.
-                                continue
+                            except Exception as e:
+                                unread.append(f"{tname} ({_error_label(e)})")
                             continue
-                        sample_rows = self._execute_dax(
-                            ds_id,
-                            group_id,
-                            f"EVALUATE TOPN({self.sample_limit}, {tname})",
-                        )
+                        sample_rows: list[dict] = []
+                        try:
+                            sample_rows = self._execute_dax(
+                                ds_id,
+                                group_id,
+                                f"EVALUATE TOPN({self.sample_limit}, {tname})",
+                            )
+                        except Exception as e:
+                            # Column names are still checked below.
+                            unread.append(f"{tname} ({_error_label(e)})")
                         for col in columns:
                             cname = col.get("name", "")
                             if not cname:
@@ -343,6 +369,13 @@ class PowerBIConnector:
                                 norm_tag=res.get("norm_tag", ""),
                                 ml_confidence=res.get("ml_confidence", 0),
                             )
+                    if unread:
+                        self.db_manager.save_failure(
+                            target_name,
+                            "sampling_error",
+                            f"dataset {ds_name}: tables not sampled: "
+                            + ", ".join(unread),
+                        )
         except Exception as e:
             self.db_manager.save_failure(target_name, "error", str(e))
         finally:
