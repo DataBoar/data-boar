@@ -14,7 +14,7 @@ import pytest
 from core.database import LocalDBManager, storable_text
 from tests.test_filesystem_file_resume import _MARK, _engine, _rows, _Scanner
 
-_BAD = os.fsdecode(b"caf\xe9.txt")
+_BAD = "caf\udce9.txt"  # os.fsdecode(b"caf\xe9.txt"); that call fails on Windows
 _ESCAPED = "caf\\xe9.txt"
 
 pytestmark = pytest.mark.skipif(
