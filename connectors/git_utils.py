@@ -6,6 +6,7 @@ The git ancestor guard must only count REAL repositories.
 from __future__ import annotations
 
 import os
+import stat
 from pathlib import Path
 
 
@@ -16,22 +17,18 @@ def _is_real_git_repo(git_path: Path) -> bool:
     - .git being a directory containing a HEAD file, OR
     - .git being a file whose content starts with `gitdir:`
 
-    Returns False for empty .git directories or non-git files.
+    Returns False for empty .git directories or non-git files. One that cannot be
+    read counts as real: the guard refuses the key when in doubt.
     """
-    if not git_path.exists():
+    try:
+        # os.stat, not Path.is_file(): newer Pythons hide a PermissionError there.
+        if stat.S_ISDIR(os.stat(git_path).st_mode):
+            return stat.S_ISREG(os.stat(git_path / "HEAD").st_mode)
+        return git_path.read_text(encoding="utf-8").startswith("gitdir:")
+    except (FileNotFoundError, UnicodeDecodeError):
         return False
-
-    if git_path.is_dir():
-        # .git is a directory - check for HEAD file
-        head_file = git_path / "HEAD"
-        return head_file.is_file()
-    else:
-        # .git is a file - check if it starts with gitdir:
-        try:
-            content = git_path.read_text(encoding="utf-8")
-            return content.startswith("gitdir:")
-        except (OSError, UnicodeDecodeError):
-            return False
+    except OSError:
+        return True
 
 
 def git_ancestor_problem(path: Path) -> str | None:

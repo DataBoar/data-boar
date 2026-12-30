@@ -29,6 +29,8 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **Card detection:** numbers after the first candidate are checked too. A later number counts only if it passes Luhn and has a known card brand prefix. Columns of random 16-digit IDs can give more false card findings than before.
 - **Possible-minor hint:** it reads more birth date formats and column names such as `birth_date`, and short hints such as `age` and `dn` match whole words only.
 - **Plugin files:** the regex and term sections of a unified file are loaded, and an empty section is accepted.
+- **Exchange Online:** every page of a mailbox is read, following the paging links Microsoft documents. A mailbox, message or attachment that fails is recorded and does not end the others, the token is renewed during long scans, and attachments are streamed with a size limit. Tested against a simulated tenant only.
+- **Microsoft 365 app-only credentials:** an unreadable certificate or key is a `config_error`, and a key under a `.git` entry that cannot be read is refused.
 
 ## 1.8.1.post1 (2026-12-24)
 
