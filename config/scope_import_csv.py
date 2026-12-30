@@ -40,6 +40,12 @@ def _strip_leading_garbage(text: str) -> str:
     return "\n".join(lines[i:])
 
 
+def detect_delimiter(text: str) -> str:
+    """``;`` when the header row uses it (GLPI, regional Excel exports), else ``,``."""
+    header = text.lstrip().partition("\n")[0]
+    return ";" if header.count(";") > header.count(",") else ","
+
+
 def _norm_header(h: str) -> str:
     return (h or "").strip().lower().replace(" ", "_")
 
@@ -118,13 +124,17 @@ def _resolve_type_and_driver(
     return t, None
 
 
-def _int_or_none(raw: str | None) -> int | None:
-    if raw is None or str(raw).strip() == "":
+def _port_or_none(raw: str | None) -> int | None:
+    text = str(raw or "").strip()
+    if not text:
         return None
     try:
-        return int(str(raw).strip(), 10)
+        port = int(text, 10)
     except ValueError:
-        return None
+        port = 0
+    if not 1 <= port <= 65535:
+        raise ValueError(f"invalid port {text!r} (expected 1 to 65535)")
+    return port
 
 
 def _scope_meta(row: dict[str, str]) -> dict[str, Any] | None:
@@ -184,7 +194,7 @@ def _row_to_target(row: dict[str, str], data_index: int) -> dict[str, Any]:
     name = (row.get("name") or "").strip() or _default_name(row, canonical, data_index)
 
     meta = _scope_meta(row)
-    port = _int_or_none(row.get("port"))
+    port = _port_or_none(row.get("port"))
 
     target: dict[str, Any] = {"name": name, "type": canonical}
 
@@ -276,7 +286,7 @@ def parse_scope_import_csv(text: str) -> list[dict[str, str]]:
         return []
 
     f = io.StringIO(cleaned)
-    reader = csv.DictReader(f)
+    reader = csv.DictReader(f, delimiter=detect_delimiter(cleaned))
     if reader.fieldnames is None:
         return []
 
@@ -284,6 +294,7 @@ def parse_scope_import_csv(text: str) -> list[dict[str, str]]:
     if "type" not in norm_headers:
         raise ValueError("CSV header must include a column named 'type'")
 
+    skipped_lines = len(text.splitlines()) - len(cleaned.splitlines())
     rows_out: list[dict[str, str]] = []
     for raw in reader:
         row: dict[str, str] = {}
@@ -296,6 +307,10 @@ def parse_scope_import_csv(text: str) -> list[dict[str, str]]:
             row[nk] = (v or "").strip()
         if _empty_row(row):
             continue
+        try:
+            _port_or_none(row.get("port"))
+        except ValueError as exc:
+            raise ValueError(f"line {skipped_lines + reader.line_num}: {exc}") from exc
         rows_out.append(row)
 
     if len(rows_out) > _MAX_DATA_ROWS:

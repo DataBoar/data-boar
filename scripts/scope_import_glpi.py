@@ -8,7 +8,9 @@ Without ``--yaml`` the script writes the canonical intermediate CSV to stdout (u
 inspection / manual editing before the YAML conversion step).
 
 With ``--yaml`` it pipes the canonical CSV through
-:func:`config.scope_import_csv.parse_csv_to_yaml_fragment` and prints the YAML fragment.
+:func:`config.scope_import_csv.csv_to_fragment_yaml` and prints the YAML fragment. GLPI exports
+have no path or database column, so rows that need one stop this step with an error: fill the
+intermediate CSV first and convert it with ``scripts/scope_import_csv.py``.
 """
 
 from __future__ import annotations
@@ -64,9 +66,18 @@ def _main() -> int:
     )
 
     if args.yaml:
-        from config.scope_import_csv import parse_csv_to_yaml_fragment
+        from config.scope_import_csv import csv_to_fragment_yaml
 
-        output_text = parse_csv_to_yaml_fragment(canonical_csv)
+        try:
+            output_text = csv_to_fragment_yaml(canonical_csv)
+        except ValueError as e:
+            print(
+                f"error: {e}\n"
+                "hint: run without --yaml, fill in the missing columns and convert "
+                "the CSV with scripts/scope_import_csv.py",
+                file=sys.stderr,
+            )
+            return 2
     else:
         output_text = canonical_csv
 

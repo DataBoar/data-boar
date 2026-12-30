@@ -37,6 +37,7 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **HubSpot:** reading stops when the samples are full, and a page limit that leaves objects out is recorded.
 - **MongoDB:** the scan goes on after a forbidden collection, covers `_id` and nested fields, marks only the field that holds the finding, and masks field names that are themselves personal data. Nested findings have new names, so they appear as new in the next comparison.
 - **Redis:** only the start of a long text value is read, binary values no longer fail, and the configured ACL user is used.
+- **Scope import:** exports separated by semicolons are read, an invalid port is an error that names the line, and the GLPI `--yaml` option works.
 
 ## 1.8.1.post1 (2026-12-24)
 

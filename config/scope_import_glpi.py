@@ -24,7 +24,7 @@ Usage::
 
     from config.scope_import_glpi import glpi_csv_to_canonical_csv
     canonical_text = glpi_csv_to_canonical_csv(raw_glpi_csv_text)
-    # then pass canonical_text to config.scope_import_csv.parse_csv_to_yaml_fragment
+    # then pass canonical_text to config.scope_import_csv.csv_to_fragment_yaml
 
 See ``scripts/scope_import_glpi.py`` for the CLI wrapper.
 """
@@ -34,6 +34,8 @@ from __future__ import annotations
 import csv
 import io
 import re
+
+from config.scope_import_csv import detect_delimiter
 
 # Columns emitted in the canonical CSV output.
 _CANONICAL_HEADER = [
@@ -169,7 +171,7 @@ def glpi_csv_to_canonical_csv(
     # Detect and normalise BOM + encoding quirks.
     text = raw_text.lstrip("\ufeff")
 
-    reader = csv.DictReader(io.StringIO(text))
+    reader = csv.DictReader(io.StringIO(text), delimiter=detect_delimiter(text))
     if reader.fieldnames is None:
         return _empty_canonical_csv()
 
