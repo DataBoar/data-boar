@@ -29,6 +29,26 @@ cp inventory/hosts.ini.example inventory/hosts.ini
 
 ```
 
+### Registre a chave SSH do host
+
+O Ansible confere a chave SSH de cada alvo. Ele recusa um host que não está no `known_hosts`. Registre cada alvo uma vez, antes da primeira execução:
+
+```bash
+# No alvo, por um canal confiável (console do provedor ou acesso físico)
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+
+# Na máquina de controle: leia a chave oferecida e mostre a impressão digital
+ssh-keyscan -t ed25519 <server> > /tmp/data_boar_host_key
+ssh-keygen -lf /tmp/data_boar_host_key
+
+# Somente se as duas impressões digitais forem idênticas
+cat /tmp/data_boar_host_key >> ~/.ssh/known_hosts
+rm /tmp/data_boar_host_key
+
+```
+
+Use o mesmo nome ou IP que está em `inventory/hosts.ini`. Se as impressões digitais forem diferentes, pare e descubra o motivo. Não desligue a conferência.
+
 ---
 
 ## Caminho A — Simples: pull da imagem + Docker Compose (sem Swarm)
@@ -92,6 +112,7 @@ Substitua qualquer padrão em `group_vars/all.yml` ou passe via `-e`:
 | `data_boar_port` | `8088` | Porta no host para a API |
 | `data_boar_dir` | `/opt/data_boar` | Diretório de trabalho no alvo |
 | `swarm_enabled` | `false` | Defina `true` para o Caminho B / Swarm |
+| `poc_db_bind_address` | `127.0.0.1` | Endereço que publica a porta do banco POC (`site-poc-db.yml`). Altere apenas em rede isolada e defina a sua própria `poc_db_password` |
 
 Exemplo de substituição:
 

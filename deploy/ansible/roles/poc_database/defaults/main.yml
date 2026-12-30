@@ -2,6 +2,7 @@
 # POC database role defaults
 poc_db_type: postgres        # postgres | mariadb
 poc_db_host: localhost
+poc_db_bind_address: 127.0.0.1  # host address that publishes the container port
 poc_db_port: 5432            # auto-set based on db_type in tasks
 poc_db_name: poc_databoar
 poc_db_user: poc_user

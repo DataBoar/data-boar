@@ -27,6 +27,26 @@ cp inventory/hosts.ini.example inventory/hosts.ini
 
 ```
 
+### Register the SSH host key
+
+Ansible checks the SSH host key of every target. It refuses a host that is not in `known_hosts`. Register each target once, before the first run:
+
+```bash
+# On the target, through a trusted channel (provider console or physical access)
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+
+# On the control machine: read the offered key and print its fingerprint
+ssh-keyscan -t ed25519 <server> > /tmp/data_boar_host_key
+ssh-keygen -lf /tmp/data_boar_host_key
+
+# Only if both fingerprints are identical
+cat /tmp/data_boar_host_key >> ~/.ssh/known_hosts
+rm /tmp/data_boar_host_key
+
+```
+
+Use the same name or IP as in `inventory/hosts.ini`. If the fingerprints differ, stop and find out why. Do not turn the check off.
+
 ---
 
 ## Path A — Simple: pull image + Docker Compose (no Swarm)
@@ -89,6 +109,7 @@ Override any default in `group_vars/all.yml` or pass via `-e`:
 | `data_boar_port` | `8088` | Host port for the API |
 | `data_boar_dir` | `/opt/data_boar` | Working directory on target |
 | `swarm_enabled` | `false` | Set `true` for Path B / Swarm |
+| `poc_db_bind_address` | `127.0.0.1` | Address that publishes the POC database port (`site-poc-db.yml`). Change it only on an isolated network, and set your own `poc_db_password` |
 
 Example override:
 
