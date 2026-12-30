@@ -2,7 +2,7 @@
 
 These manifests run the **image default**: web API and frontend. No `command`/`args` override. The app listens on the pod's `127.0.0.1:8088` and a Caddy sidecar publishes it on port **8080**. **Not tested** on a real cluster.
 
-> **Warning:** port 8080 has **no password and no API key**. Anyone who can reach the Service sees the findings and can start scans. Add a password in Caddy (or SSO) before you share it.
+> **Warning:** port 8080 has **no password and no API key**. Anyone who can reach the Service sees the findings and can start scans. No password is added here by design: authentication will come with RBAC/OAuth ([#86](https://github.com/DataBoar/data-boar/issues/86), not available yet). Share it only on a network you trust.
 
 ## Prerequisites
 
@@ -13,7 +13,7 @@ These manifests run the **image default**: web API and frontend. No `command`/`a
 
 The default ConfigMap is **minimal** (empty targets). When you expose the Service via **NodePort**, **LoadBalancer**, or **Ingress** so the API is reachable from untrusted networks:
 
-1. Add a password in Caddy or SSO in front of port 8080, or set **`api.require_api_key: true`** in `config.yaml` (see `configmap.yaml` comments).
+1. Put your own SSO or authenticating proxy in front of port 8080 if you have one, or set **`api.require_api_key: true`** in `config.yaml` (see `configmap.yaml` comments).
 1. Provide the key via **`api.api_key`** (not committed) or **`api.api_key_from_env`** pointing at a Kubernetes **Secret** (env var injected into the pod). Same pattern as [docs/deploy/DEPLOY.md](../../docs/deploy/DEPLOY.md) § hardening and [SECURITY.md](../../SECURITY.md).
 
 NetworkPolicy and `network-policy.example.yaml` are optional extra layers; they do not replace API key when the dashboard is reachable from a WAN.
@@ -42,7 +42,7 @@ kubectl apply -f deploy/kubernetes/configmap.yaml -f deploy/kubernetes/deploymen
 
 ## Access
 
-- Expose via NodePort, LoadBalancer, or Ingress to port 8080, only after you add a password.
+- Expose via NodePort, LoadBalancer, or Ingress to port 8080. It asks for no password (see the warning above).
 - Dashboard: `http://<external>:8080/`, API docs: `http://<external>:8080/docs`, health: `http://<external>:8080/health`.
 - The `<external>` host name or IP in the URL (without the port) must be listed in `api.trusted_hosts` in `config.yaml`; otherwise requests answer **400 `Invalid host header`**:
 

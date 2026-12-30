@@ -150,7 +150,7 @@ api:
   trusted_hosts: [192.168.1.50, databoar.example]
 ```
 
-Quem chegar nessa porta vê os achados; adicione senha no Caddy ou SSO se for relevante.
+Quem chegar nessa porta vê os achados; a autenticação virá com RBAC/OAuth (#86, ainda não disponível).
 
 ## 4. Executar com Docker Compose
 
@@ -210,7 +210,7 @@ Remover: `docker stack rm data-boar-audit`.
 
 ## 6. Kubernetes
 
-> **Atenção:** os manifestos publicam o proxy na porta 8080 **sem senha nem chave de API**. Quem alcançar o Service no cluster vê os achados e pode iniciar scans. Ponha senha no Caddy (ou SSO) antes de compartilhar. **Não testado** em cluster real.
+> **Atenção:** os manifestos publicam o proxy na porta 8080 **sem senha nem chave de API**. Quem alcançar o Service no cluster vê os achados e pode iniciar scans. Não há senha aqui por decisão de projeto: a autenticação virá com RBAC/OAuth (#86, ainda não disponível). Compartilhe só em rede de confiança. **Não testado** em cluster real.
 
 Manifests em `deploy/kubernetes/`. Defina a imagem em `deploy/kubernetes/deployment.yaml`. Aplique:
 

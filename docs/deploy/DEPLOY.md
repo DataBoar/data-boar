@@ -255,7 +255,7 @@ api:
   trusted_hosts: [192.168.1.50, databoar.example]
 ```
 
-Whoever reaches that port sees the findings; add a password in Caddy or your SSO if that matters to you.
+Whoever reaches that port sees the findings; authentication will come with RBAC/OAuth (#86, not available yet).
 
 ## 4. Run with Docker Compose
 
@@ -413,7 +413,7 @@ docker stack rm data-boar-audit
 
 ## 6. Deploy with Kubernetes
 
-> **Warning:** the manifests publish the proxy on port 8080 **without a password or API key**. Anyone who can reach the Service in the cluster sees the findings and can start scans. Add a password in Caddy (or SSO) before you share it. **Not tested** on a real cluster.
+> **Warning:** the manifests publish the proxy on port 8080 **without a password or API key**. Anyone who can reach the Service in the cluster sees the findings and can start scans. No password is added here by design: authentication will come with RBAC/OAuth (#86, not available yet). Share it only on a network you trust. **Not tested** on a real cluster.
 
 Kubernetes is an alternative to Docker Swarm for running the app in a cluster. The same image runs with default command (web API + frontend). Manifests are in `deploy/kubernetes/`.
 
