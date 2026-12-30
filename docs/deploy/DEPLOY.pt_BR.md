@@ -53,8 +53,8 @@ docker pull fabioleitao/data_boar:latest
 # Linux: compartilhe a rede do host para o app ficar em 127.0.0.1 (sem chave de API).
 docker run -d --network host -e API_HOST=127.0.0.1 -v "$(pwd)/data:/data" -e CONFIG_PATH=/data/config.yaml fabioleitao/data_boar:latest
 
-# Docker Desktop (macOS/Windows): --network host não é suportado; use o proxy sidecar (seção 3.1).
-# See TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md for refusal messages, /data UID 65532, and key how-to.
+# O Docker Desktop suporta --network host somente a partir da 4.34 (desligado por padrão: Configurações > Recursos > Rede); não testado aqui. Caso contrário, use o proxy sidecar (seção 3.1).
+# Veja TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md para as mensagens de recusa, /data UID 65532 e o passo a passo da chave.
 ```
 
 Garanta que `/data/config.yaml` exista (ex.: copie de `deploy/config.example.yaml` no repositório). Para atualizar quando novas versões forem publicadas: `docker pull fabioleitao/data_boar:latest` e reinicie o container ou stack.
@@ -111,14 +111,14 @@ docker build -t data_boar:latest .
 # Linux: compartilhe a rede do host para o app ficar em 127.0.0.1 (sem chave de API).
 docker run -d --name data-boar-audit --network host -e API_HOST=127.0.0.1 -v "$(pwd)/data:/data" -e CONFIG_PATH=/data/config.yaml data_boar:latest
 
-# Docker Desktop (macOS/Windows): --network host não é suportado; use o proxy sidecar (seção 3.1).
+# O Docker Desktop suporta --network host somente a partir da 4.34 (desligado por padrão: Configurações > Recursos > Rede); não testado aqui. Caso contrário, use o proxy sidecar (seção 3.1).
 ```
 
 Acesso: <http://localhost:8088/> (dashboard), <http://localhost:8088/docs> (API). O processo roda como **UID 65532**; se o bind mount de `/data` for dono de UID 1000 (ou só root), erros como “config not found” / “unable to open database file” podem ser só permissão. Prefira volume nomeado ou `chown 65532:65532`. Parar: `docker stop data-boar-audit && docker rm data-boar-audit`.
 
 ### 3.1 Publicar uma porta sem `--network host` (proxy sidecar)
 
-O Docker Desktop (macOS/Windows) **não** suporta `--network host`. O proxy (Caddy) junta-se à rede do próprio Data Boar, então o app fica em `127.0.0.1` e a porta publicada pertence ao proxy.
+O Docker Desktop (macOS/Windows) suporta `--network host` somente a partir da 4.34, e ele está desligado por padrão (Configurações > Recursos > Rede); não testado aqui. Caso contrário, use o proxy sidecar. O proxy (Caddy) junta-se à rede do próprio Data Boar, então o app fica em `127.0.0.1` e a porta publicada pertence ao proxy.
 
 1. `mkdir data && cp deploy/config.example.yaml data/config.yaml` (sua configuração).
 2. `sudo chown -R 65532:65532 data` (a imagem roda como UID 65532; Podman rootless: `podman unshare chown -R 65532:65532 data`).
@@ -143,6 +143,13 @@ services:
 
 4. `docker compose up -d` (ou `podman compose up -d`), então abra `http://127.0.0.1:8080`.
 
+Se retirar o `127.0.0.1:` para servir a rede, o nome ou IP que os usuários digitam na URL (sem a porta) precisa estar em `api.trusted_hosts` no `config.yaml`; caso contrário toda resposta é **400 `Invalid host header`**:
+
+```yaml
+api:
+  trusted_hosts: [192.168.1.50, databoar.example]
+```
+
 Quem chegar nessa porta vê os achados; adicione senha no Caddy ou SSO se for relevante.
 
 ## 4. Executar com Docker Compose
@@ -165,9 +172,13 @@ Podman é um runtime de contêiner daemonless e rootless — o padrão em
 RHEL/Fedora e recomendado em ambientes zero-trust.
 
 ```bash
-podman run -d --name data-boar \
-  -p 8088:8088 \
+# Linux: compartilhe a rede do host (sem chave de API).
+podman run -d \
+  --name data-boar \
+  --network host \
+  -e API_HOST=127.0.0.1 \
   -v ./data:/data:z \
+  -e CONFIG_PATH=/data/config.yaml \
   fabioleitao/data_boar:latest
 ```
 
@@ -267,7 +278,7 @@ Em implantações típicas, o estado fica sob **`/data`** (volume ou bind mount)
 # Baixar a imagem do Docker Hub (mesma imagem do Docker)
 podman pull fabioleitao/data_boar:latest
 
-# Executar como API + frontend (porta 8080) com bind mount para dados persistentes
+# Executar como API + frontend (porta 8088) com bind mount para dados persistentes
 # Linux: compartilhe a rede do host (sem chave de API).
 podman run -d \
   --name data-boar \
@@ -331,6 +342,7 @@ Licoes operacionais de implantacoes de lab (LAB-NODE-02, LMDE 7) serao documenta
    ```
 
 2. `cd deploy/ansible`, crie seu inventory (`cp inventory/hosts.ini.example inventory/hosts.ini`) e adicione o IP do servidor e o usuário SSH.
+   **Antes de aplicar:** um `config.yaml` deve já existir em `data_boar_dir` (padrão `/opt/data_boar`) no servidor remoto — a role não copia um. No Swarm, o serviço não monta nada em `/data`, então o contêiner não enxerga um arquivo do nó: acrescente um mount do seu config em `/data/config.yaml` antes de usar. **Não testado.**
 3. Dry-run, depois aplique:
 
    ```bash

@@ -990,7 +990,7 @@ docker run -d --network host -e API_HOST=127.0.0.1 -v "/path/to/your/data:/data"
 
 # http://127.0.0.1:8088
 
-# Docker Desktop (macOS/Windows): --network host não é suportado; use o proxy sidecar (seção 3.1 de DEPLOY.pt_BR.md).
+# Docker Desktop (macOS/Windows): --network host suportado somente a partir da 4.34 (desligado por padrão: Configurações > Recursos > Rede); não testado aqui; caso contrário use o proxy sidecar (seção 3.1 de DEPLOY.pt_BR.md).
 # Mensagens de recusa, UID 65532 em /data e o passo a passo da chave: TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md.
 ```
 

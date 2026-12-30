@@ -99,7 +99,7 @@ resource "docker_container" "postgres" {
 resource "local_file" "ansible_inventory" {
   content  = <<-INI
     [data_boar]
-    localhost ansible_connection=local data_boar_port=${var.data_boar_port}
+    localhost ansible_connection=local
   INI
   filename = "${path.module}/generated_inventory.ini"
 }

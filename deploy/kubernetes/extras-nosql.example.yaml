@@ -1,4 +1,5 @@
 # Kubernetes example: lean published image + nosql /extras pack (#2518).
+# OLD MODEL — not updated for the API_HOST / proxy-sidecar pattern; not tested.
 #
 # Build the pack for the image ABI (cp314t) on every node that can host the pod:
 #   python3 scripts/build_extras_pack.py --extra nosql --out /srv/data-boar/extras-pack

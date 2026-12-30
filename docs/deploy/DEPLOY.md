@@ -11,7 +11,7 @@ You can run the application with **plain Docker** (`docker run`), **Docker Compo
 The image sets **`API_HOST=0.0.0.0`** (`Dockerfile`), so a plain `docker run -p 8088:8088` listens on every interface and **refuses to start** (exit 2) unless you require an API key. The recommended default keeps Data Boar on **`127.0.0.1`** with **no key**: share the host network and set `API_HOST=127.0.0.1`.
 
 ```bash
-# Linux only: --network host behaves differently on Docker Desktop (macOS/Windows).
+# Linux recommended: --network host works on Docker Desktop 4.34+ only with host networking enabled (off by default); not tested here.
 mkdir -p data && cp deploy/config.example.yaml data/config.yaml
 sudo chown -R 65532:65532 data   # the image runs as UID 65532; Podman rootless: podman unshare chown -R 65532:65532 data
 docker run -d --network host -e API_HOST=127.0.0.1 -v "$PWD/data:/data" fabioleitao/data_boar:latest
@@ -219,11 +219,11 @@ docker run -d --name data-boar-audit \
   data_boar:latest
 ```
 
-Access: <http://localhost:8088/> (dashboard), <http://localhost:8088/docs> (API). The process runs as **UID 65532**; if a bind-mounted `/data` is owned by UID 1000 (or root-only), you may see misleading failures such as “config not found” or “unable to open database file” that are really permission errors — see [TROUBLESHOOTING_DOCKER_DEPLOYMENT.md](../ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md). `--network host` is **Linux only**; on Docker Desktop (macOS/Windows) use the Caddy proxy sidecar below instead of `-p 8088:8088`. To stop: `docker stop data-boar-audit && docker rm data-boar-audit`.
+Access: <http://localhost:8088/> (dashboard), <http://localhost:8088/docs> (API). The process runs as **UID 65532**; if a bind-mounted `/data` is owned by UID 1000 (or root-only), you may see misleading failures such as “config not found” or “unable to open database file” that are really permission errors — see [TROUBLESHOOTING_DOCKER_DEPLOYMENT.md](../ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md). `--network host` is best on Linux; on Docker Desktop it is supported only since 4.34 and off by default (Settings > Resources > Network) — not tested here; otherwise use the Caddy proxy sidecar below instead of `-p 8088:8088`. To stop: `docker stop data-boar-audit && docker rm data-boar-audit`.
 
 ### 3.1 Publish a port without `--network host` (proxy sidecar)
 
-Docker Desktop (macOS/Windows) does **not** support `--network host`. The proxy joins Data Boar's own network, so the app stays on `127.0.0.1` and the published port belongs to the proxy.
+Docker Desktop (macOS/Windows) supports `--network host` only since 4.34 and it is off by default (Settings > Resources > Network); not tested here. Otherwise use the proxy sidecar. The proxy joins Data Boar's own network, so the app stays on `127.0.0.1` and the published port belongs to the proxy.
 
 1. `mkdir data && cp deploy/config.example.yaml data/config.yaml` (your configuration).
 2. `sudo chown -R 65532:65532 data` (the image runs as UID 65532; rootless Podman: `podman unshare chown -R 65532:65532 data`).
@@ -247,6 +247,13 @@ services:
 ```
 
 4. `docker compose up -d` (or `podman compose up -d`), then open `http://127.0.0.1:8080`.
+
+If you drop `127.0.0.1:` to serve the network, the host name or IP users type in the URL (without the port) must be listed in `api.trusted_hosts` in `config.yaml`; otherwise every request answers **400 `Invalid host header`**:
+
+```yaml
+api:
+  trusted_hosts: [192.168.1.50, databoar.example]
+```
 
 Whoever reaches that port sees the findings; add a password in Caddy or your SSO if that matters to you.
 
@@ -573,6 +580,7 @@ Operational lessons from lab deployments (LAB-NODE-02, LMDE 7) will be documente
    ```
 
 2. `cd deploy/ansible`, create your inventory (`cp inventory/hosts.ini.example inventory/hosts.ini`) and add your server IP and SSH user.
+   **Before applying:** a `config.yaml` must already exist at `data_boar_dir` (default `/opt/data_boar`) on the remote server — the role does not copy one. For Swarm, the service mounts nothing into `/data`, so the container does not see a file on the node: add a mount of your config to `/data/config.yaml` before you use it. **Not tested.**
 3. Dry-run, then apply:
 
    ```bash

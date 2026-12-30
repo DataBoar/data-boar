@@ -89,14 +89,13 @@ Substitua qualquer padrão em `group_vars/all.yml` ou passe via `-e`:
 | Variável | Padrão | Descrição |
 |---|---|---|
 | `data_boar_image` | `fabioleitao/data_boar:latest` | Imagem Docker para pull |
-| `data_boar_port` | `8088` | Porta no host para a API |
 | `data_boar_dir` | `/opt/data_boar` | Diretório de trabalho no alvo |
 | `swarm_enabled` | `false` | Defina `true` para o Caminho B / Swarm |
 
 Exemplo de substituição:
 
 ```bash
-ansible-playbook site.yml -e "data_boar_port=9000"
+ansible-playbook site.yml -e "data_boar_dir=/srv/data_boar"
 
 ```
 

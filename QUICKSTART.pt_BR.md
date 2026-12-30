@@ -83,7 +83,7 @@ mkdir -Force data | Out-Null
 Copy-Item deploy\samples\config.starter-lgpd-eval.yaml data\config.yaml
 docker pull fabioleitao/data_boar:latest
 
-# O Docker Desktop não suporta --network host: use o proxy sidecar (sem chave de API).
+# O Docker Desktop suporta --network host somente a partir da 4.34 (desligado por padrão: Configurações > Recursos > Rede); não testado aqui. Caso contrário, use o proxy sidecar (sem chave de API).
 # Salve nesta pasta o compose.yaml da seção 3.1 de docs/deploy/DEPLOY.pt_BR.md e rode:
 docker compose -f compose.yaml up -d
 # http://127.0.0.1:8080
@@ -91,7 +91,7 @@ docker compose -f compose.yaml up -d
 
 **Não testado** no Docker Desktop.
 
-> **Docker Desktop (macOS/Windows):** `--network host` **não** é suportado lá, então o app não fica acessível desse jeito. Use o Compose com **proxy sidecar** de [docs/deploy/DEPLOY.pt_BR.md](docs/deploy/DEPLOY.pt_BR.md) ("publicar uma porta sem `--network host`") em vez disso. A imagem escuta em `0.0.0.0` por padrão e **recusa a subida** (código 2) quando você publica uma porta sem chave de API — veja [docs/ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md](docs/ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md).
+> **Docker Desktop (macOS/Windows):** `--network host` é suportado somente a partir do Docker Desktop 4.34 e está desligado por padrão (Configurações > Recursos > Rede); não testado aqui. Caso contrário, use o Compose com **proxy sidecar** de [docs/deploy/DEPLOY.pt_BR.md](docs/deploy/DEPLOY.pt_BR.md) ("publicar uma porta sem `--network host`") em vez disso. A imagem escuta em `0.0.0.0` por padrão e **recusa a subida** (código 2) quando você publica uma porta sem chave de API — veja [docs/ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md](docs/ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md).
 
 <details>
 <summary>Linux / macOS (bash)</summary>

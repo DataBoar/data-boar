@@ -44,6 +44,12 @@ kubectl apply -f deploy/kubernetes/
 
 - Expose via NodePort, LoadBalancer, or Ingress to port 8080, only after you add a password.
 - Dashboard: `http://<external>:8080/`, API docs: `http://<external>:8080/docs`, health: `http://<external>:8080/health`.
+- The `<external>` host name or IP in the URL (without the port) must be listed in `api.trusted_hosts` in `config.yaml`; otherwise requests answer **400 `Invalid host header`**:
+
+```yaml
+api:
+  trusted_hosts: [<external>]
+```
 
 ## CLI one-shot (Job)
 

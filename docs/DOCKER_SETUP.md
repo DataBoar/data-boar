@@ -13,7 +13,7 @@ The default image sets **`CONFIG_PATH=/data/config.yaml`**. Session **SQLite**, 
 **Upgrading your local image:** To refresh Docker Desktop with the current version from the repository, pull the image and restart your container(s):
 
 ```powershell
-# Docker Desktop does not support --network host: run the proxy sidecar (no API key).
+# Docker Desktop supports --network host only since 4.34 (off by default: Settings > Resources > Network); not tested here. Otherwise run the proxy sidecar (no API key).
 # Save compose.yaml from deploy/DEPLOY.md section 3.1 in this folder, then:
 docker compose -f compose.yaml pull
 docker compose -f compose.yaml up -d
@@ -30,7 +30,7 @@ docker run -d --name data-boar-audit --network host -e API_HOST=127.0.0.1 -v "${
 
 Repeat this whenever you want to pick up a new version pushed to Docker Hub (e.g. after releases or updates to the repo).
 
-**Loopback first (no key), then the key:** the image sets **`API_HOST=0.0.0.0`**, so `docker run -p 8088:8088` listens on every interface and **refuses to start** (exit 2) unless you require an API key. Keep Data Boar on **`127.0.0.1`** with **no key** by sharing the host network (`--network host`, Linux only) and setting `API_HOST=127.0.0.1`. On Docker Desktop (macOS/Windows) `--network host` is **not** supported — publish the port through the Caddy proxy sidecar ([deploy/DEPLOY.md](deploy/DEPLOY.md) §3.1). To expose Data Boar on the network instead, require an API key — the full how-to and every literal refusal message are in [TROUBLESHOOTING_DOCKER_DEPLOYMENT.md](ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md) ([pt-BR](ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md)). **Refusal messages, `/data` permissions (UID 65532: `sudo chown -R 65532:65532 data`; rootless Podman `podman unshare chown -R 65532:65532 data`), and the key** live in the same page. `api.host` in the config wins over `API_HOST`.
+**Loopback first (no key), then the key:** the image sets **`API_HOST=0.0.0.0`**, so `docker run -p 8088:8088` listens on every interface and **refuses to start** (exit 2) unless you require an API key. Keep Data Boar on **`127.0.0.1`** with **no key** by sharing the host network (`--network host`, best on Linux) and setting `API_HOST=127.0.0.1`. On Docker Desktop (macOS/Windows) `--network host` is supported only since 4.34 and is off by default (Settings > Resources > Network) — not tested here; otherwise publish the port through the Caddy proxy sidecar ([deploy/DEPLOY.md](deploy/DEPLOY.md) §3.1). To expose Data Boar on the network instead, require an API key — the full how-to and every literal refusal message are in [TROUBLESHOOTING_DOCKER_DEPLOYMENT.md](ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md) ([pt-BR](ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md)). **Refusal messages, `/data` permissions (UID 65532: `sudo chown -R 65532:65532 data`; rootless Podman `podman unshare chown -R 65532:65532 data`), and the key** live in the same page. `api.host` in the config wins over `API_HOST`.
 
 ## Extras and pool licensing (`/extras` + `DATA_BOAR_MACHINE_SEED`)
 
@@ -227,7 +227,7 @@ Config is in `data/config.yaml`. Run:
 ```powershell
 cd c:\Users\<username>\Documents\dev\data-boar
 
-# Docker Desktop does not support --network host: run the proxy sidecar (no API key).
+# Docker Desktop supports --network host only since 4.34 (off by default: Settings > Resources > Network); not tested here. Otherwise run the proxy sidecar (no API key).
 # Save compose.yaml from deploy/DEPLOY.md section 3.1 in this folder
 # (set image: data_boar:latest in it to run your local build), then:
 docker compose -f compose.yaml up -d

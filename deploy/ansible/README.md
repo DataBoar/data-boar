@@ -86,14 +86,13 @@ Override any default in `group_vars/all.yml` or pass via `-e`:
 | Variable | Default | Description |
 |---|---|---|
 | `data_boar_image` | `fabioleitao/data_boar:latest` | Docker image to pull |
-| `data_boar_port` | `8088` | Host port for the API |
 | `data_boar_dir` | `/opt/data_boar` | Working directory on target |
 | `swarm_enabled` | `false` | Set `true` for Path B / Swarm |
 
 Example override:
 
 ```bash
-ansible-playbook site.yml -e "data_boar_port=9000"
+ansible-playbook site.yml -e "data_boar_dir=/srv/data_boar"
 
 ```
 

@@ -61,6 +61,11 @@ spec:
             httpGet:
               path: /health
               port: 8080
+              # The kubelet's default Host is the pod IP, which TrustedHostMiddleware
+              # rejects with 400 "Invalid host header"; send the loopback name instead.
+              httpHeaders:
+                - name: Host
+                  value: "127.0.0.1"
             initialDelaySeconds: 10
             periodSeconds: 5
       volumes:

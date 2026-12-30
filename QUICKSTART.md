@@ -83,7 +83,7 @@ mkdir -Force data | Out-Null
 Copy-Item deploy\samples\config.starter-lgpd-eval.yaml data\config.yaml
 docker pull fabioleitao/data_boar:latest
 
-# Docker Desktop does not support --network host: run the proxy sidecar (no API key).
+# Docker Desktop supports --network host only since 4.34 (off by default: Settings > Resources > Network); not tested here. Otherwise run the proxy sidecar (no API key).
 # Save compose.yaml from docs/deploy/DEPLOY.md section 3.1 in this folder, then:
 docker compose -f compose.yaml up -d
 # http://127.0.0.1:8080
@@ -91,7 +91,7 @@ docker compose -f compose.yaml up -d
 
 **Not tested** on Docker Desktop.
 
-> **Docker Desktop (macOS/Windows):** `--network host` is **not** supported there, so the app is not reachable that way. Use the **proxy sidecar** Compose file from [docs/deploy/DEPLOY.md](docs/deploy/DEPLOY.md) ("publish a port without `--network host`") instead. The image listens on `0.0.0.0` by default and **refuses to start** (exit 2) when you publish a port without an API key — see [docs/ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md](docs/ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md).
+> **Docker Desktop (macOS/Windows):** `--network host` is supported only since Docker Desktop 4.34 and is off by default (Settings > Resources > Network); not tested here. Otherwise use the **proxy sidecar** Compose file from [docs/deploy/DEPLOY.md](docs/deploy/DEPLOY.md) ("publish a port without `--network host`") instead. The image listens on `0.0.0.0` by default and **refuses to start** (exit 2) when you publish a port without an API key — see [docs/ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md](docs/ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md).
 
 <details>
 <summary>Linux / macOS (bash)</summary>

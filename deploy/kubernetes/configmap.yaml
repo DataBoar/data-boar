@@ -17,7 +17,7 @@ data:
       output_dir: /data
     api:
       port: 8088
-      # Corporate-Entity-C / production: when the Service exposes 8088 beyond a trusted network, set:
+      # Corporate-Entity-C / production: when the Service exposes 8080 (proxy) beyond a trusted network, set:
       # require_api_key: true
       # and supply the key via Secret + env (e.g. api_key_from_env) — see README.md § Security.
     sqlite_path: /data/audit_results.db

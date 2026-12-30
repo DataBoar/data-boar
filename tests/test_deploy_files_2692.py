@@ -105,6 +105,15 @@ def test_k8s_service_and_probes_use_8080() -> None:
     data = yaml.safe_load(K8S_DEPLOYMENT_PATH.read_text(encoding="utf-8"))
     containers = {c["name"]: c for c in data["spec"]["template"]["spec"]["containers"]}
     assert containers["proxy"]["readinessProbe"]["httpGet"]["port"] == 8080
+    # TrustedHostMiddleware accepts only 127.0.0.1/localhost/api.host/api.trusted_hosts;
+    # the kubelet's default Host header (pod IP) would get a 400 "Invalid host header".
+    readiness_headers = {
+        h["name"]: h["value"]
+        for h in containers["proxy"]["readinessProbe"]["httpGet"].get("httpHeaders", [])
+    }
+    assert readiness_headers.get("Host") == "127.0.0.1", (
+        "readiness must send Host: 127.0.0.1"
+    )
     assert "livenessProbe" not in containers["proxy"]
     # Liveness runs inside the app container, so a hung app is the one restarted.
     command = containers["data-boar"]["livenessProbe"]["exec"]["command"]

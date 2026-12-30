@@ -2242,7 +2242,7 @@ tofu apply -var="db_enabled=true" -var="db_password=poc-test-123"
 uv run python scripts/populate_poc_database.py --db-type postgres --host localhost --write-config
 ```
 
-Key variables: `data_boar_image`, `data_boar_port` (default `8088`), `data_boar_config_path`,
+Key variables: `data_boar_image`, `data_boar_config_path`,
 `data_boar_output_dir`, `db_enabled`, `db_password`.
 
 Full module docs: `deploy/opentofu/README.md` — design rationale: `docs/adr/ADR-0016-opentofu-corporate-iac-path-alongside-ansible.md`.

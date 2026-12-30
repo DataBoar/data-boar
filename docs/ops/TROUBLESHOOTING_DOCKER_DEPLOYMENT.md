@@ -28,6 +28,7 @@ The shipped image sets **`API_HOST=0.0.0.0`** (`Dockerfile`), so a plain `docker
 | `api.require_api_key is true but the API key is shorter than 32 characters. Generate one with: openssl rand -hex 32` (exit 2) | weak key | `openssl rand -hex 32` |
 | `unable to open database file` (exit 3) | `/data` not writable by UID 65532 | `chown` (below) |
 | running, but `-p 8088:8088` answers nothing | app bound to `127.0.0.1` inside an isolated container network | share the network (below) |
+| 400 `Invalid host header` | the URL's host name or IP is not accepted by `TrustedHostMiddleware` | list the name/IP in `api.trusted_hosts` (below) |
 | 401 | missing or wrong header | send `X-API-Key` / Bearer |
 | 429 | 5 failed attempts in 60 s (default) | wait for `Retry-After`; fix the key in the client |
 
@@ -57,7 +58,7 @@ Same cause and fix; upgrade to the current image to get the two-way-out message 
 ### Recommended path: loopback, no key
 
 1. Make `/data` writable by UID 65532: `sudo chown -R 65532:65532 data` (rootless Podman: `podman unshare chown -R 65532:65532 data`).
-2. Run sharing the host network (Linux only; Docker Desktop on macOS/Windows does **not** share the host loopback the same way — not tested):
+2. Run sharing the host network (Linux recommended; Docker Desktop 4.34+ supports it but host networking is off by default — not tested here; otherwise use the proxy sidecar):
 
 ```bash
 docker run -d --network host -e API_HOST=127.0.0.1 -v "$PWD/data:/data" fabioleitao/data_boar:latest
@@ -104,6 +105,13 @@ Start with `--env-file data-boar.env`.
 ```bash
 set -a; . ./data-boar.env; set +a
 curl -H "X-API-Key: $DATA_BOAR_API_KEY" http://HOST:8088/status
+```
+
+The `HOST` you type in the URL (without the port) must be accepted by `TrustedHostMiddleware`: `127.0.0.1`, `localhost`, `api.host`, or a name/IP listed in `api.trusted_hosts` in `config.yaml`. Anything else (the server's LAN IP, a DNS name) answers **400 `Invalid host header`**:
+
+```yaml
+api:
+  trusted_hosts: [192.168.1.50, databoar.example]
 ```
 
 A plain browser sends no such header and gets **401**; this key serves scripts and API clients. For people, use the recommended path, or WebAuthn ([USAGE.md](../USAGE.md)).

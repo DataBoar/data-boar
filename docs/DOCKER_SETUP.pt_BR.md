@@ -13,7 +13,7 @@ A imagem padrão define **`CONFIG_PATH=/data/config.yaml`**. O **SQLite** da ses
 **Atualizando sua imagem local:** Para atualizar o Docker Desktop com a versão atual do repositório, faça pull da imagem e reinicie o(s) container(es):
 
 ```powershell
-# O Docker Desktop não suporta --network host: use o proxy sidecar (sem chave de API).
+# O Docker Desktop suporta --network host somente a partir da 4.34 (desligado por padrão: Configurações > Recursos > Rede); não testado aqui. Caso contrário, use o proxy sidecar (sem chave de API).
 # Salve nesta pasta o compose.yaml da seção 3.1 de deploy/DEPLOY.pt_BR.md e rode:
 docker compose -f compose.yaml pull
 docker compose -f compose.yaml up -d
@@ -225,7 +225,7 @@ O config fica em `data/config.yaml`. Execute:
 ```powershell
 cd c:\Users\<username>\Documents\dev\data-boar
 
-# O Docker Desktop não suporta --network host: use o proxy sidecar (sem chave de API).
+# O Docker Desktop suporta --network host somente a partir da 4.34 (desligado por padrão: Configurações > Recursos > Rede); não testado aqui. Caso contrário, use o proxy sidecar (sem chave de API).
 # Salve nesta pasta o compose.yaml da seção 3.1 de deploy/DEPLOY.pt_BR.md
 # (para rodar o seu build local, troque nele a imagem por data_boar:latest) e rode:
 docker compose -f compose.yaml up -d

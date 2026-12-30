@@ -10,7 +10,7 @@ Este documento ajuda quando o Data Boar roda **dentro de um container Docker ou 
 
 ## Recusa de inicialização, loopback e a chave de API
 
-A imagem publicada define **`API_HOST=0.0.0.0`** (`Dockerfile`), então um simples `docker run -p 8088:8088` escuta em todas as interfaces. Esse caminho é recusado de propósito (**exit 2**) a menos que você exija uma chave de API. O caminho recomendado mantém o Data Boar em **`127.0.0.1`** com **sem chave**.
+A imagem publicada define **`API_HOST=0.0.0.0`** (`Dockerfile`), então um simples `docker run -p 8088:8088` escuta em todas as interfaces. Esse caminho é recusado de propósito (**exit 2**) a menos que você exija uma chave de API. O caminho recomendado mantém o Data Boar em **`127.0.0.1`** sem chave.
 
 | Como está configurado | Chave | Inicialização |
 | --- | --- | --- |
@@ -28,6 +28,7 @@ A imagem publicada define **`API_HOST=0.0.0.0`** (`Dockerfile`), então um simpl
 | `api.require_api_key is true but the API key is shorter than 32 characters. Generate one with: openssl rand -hex 32` (exit 2) | chave fraca | `openssl rand -hex 32` |
 | `unable to open database file` (exit 3) | `/data` sem escrita pelo UID 65532 | `chown` (abaixo) |
 | rodando, mas `-p 8088:8088` não responde | app ligado a `127.0.0.1` dentro de uma rede isolada do container | compartilhe a rede (abaixo) |
+| 400 `Invalid host header` | o nome ou IP da URL não é aceito pelo `TrustedHostMiddleware` | liste o nome/IP em `api.trusted_hosts` (abaixo) |
 | 401 | header ausente ou errado | envie `X-API-Key` / Bearer |
 | 429 | 5 tentativas falhas em 60 s (padrão) | aguarde `Retry-After`; corrija a chave no cliente |
 
@@ -57,7 +58,7 @@ Mesma causa e correção; atualize para a imagem atual para ter a mensagem com a
 ### Caminho recomendado: loopback, sem chave
 
 1. Deixe `/data` gravável pelo UID 65532: `sudo chown -R 65532:65532 data` (Podman rootless: `podman unshare chown -R 65532:65532 data`).
-2. Rode compartilhando a rede do host (só Linux; o Docker Desktop no macOS/Windows **não** compartilha o loopback do host da mesma forma — não testado):
+2. Rode compartilhando a rede do host (recomendado em Linux; o Docker Desktop 4.34+ suporta, mas o host networking está desligado por padrão — não testado aqui; caso contrário, use o proxy sidecar):
 
 ```bash
 docker run -d --network host -e API_HOST=127.0.0.1 -v "$PWD/data:/data" fabioleitao/data_boar:latest
@@ -104,6 +105,13 @@ Inicie com `--env-file data-boar.env`.
 ```bash
 set -a; . ./data-boar.env; set +a
 curl -H "X-API-Key: $DATA_BOAR_API_KEY" http://HOST:8088/status
+```
+
+O `HOST` que você digita na URL (sem a porta) precisa ser aceito pelo `TrustedHostMiddleware`: `127.0.0.1`, `localhost`, `api.host` ou um nome/IP listado em `api.trusted_hosts` no `config.yaml`. Qualquer outro (o IP LAN do servidor, um nome DNS) responde **400 `Invalid host header`**:
+
+```yaml
+api:
+  trusted_hosts: [192.168.1.50, databoar.example]
 ```
 
 Um navegador comum não envia esse header e recebe **401**; essa chave serve scripts e clientes de API. Para pessoas, use o caminho recomendado, ou WebAuthn ([USAGE.pt_BR.md](../USAGE.pt_BR.md)).
