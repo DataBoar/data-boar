@@ -223,9 +223,18 @@ def test_archive_budget_expansion_ratio_before_materialize(tmp_path):
     assert any("max_expansion_ratio" in d for _, _, d in failures)
 
 
-def test_scan_compressed_encrypted_zip_member_records_failure(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-):
+def _mark_members_encrypted(path) -> None:
+    """Set the encryption flag of every entry in the local and central headers."""
+    data = bytearray(path.read_bytes())
+    for signature, flag_offset in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+        at = data.find(signature)
+        while at != -1:
+            data[at + flag_offset] |= 0x1
+            at = data.find(signature, at + 4)
+    path.write_bytes(bytes(data))
+
+
+def test_scan_compressed_encrypted_zip_member_records_failure(tmp_path):
     """Encrypted inner member without password must not masquerade as a clean archive scan."""
     root = tmp_path / "root"
     root.mkdir()
@@ -233,20 +242,7 @@ def test_scan_compressed_encrypted_zip_member_records_failure(
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("inner.txt", "CPF 123.456.789-00")
 
-    original_getinfo = zipfile.ZipFile.getinfo
-
-    def _encrypted_getinfo(self, name):  # type: ignore[no-untyped-def]
-        info = original_getinfo(self, name)
-        info.flag_bits = info.flag_bits | 0x1
-        return info
-
-    def _encrypted_read(self, name, pwd=None):  # type: ignore[no-untyped-def]
-        raise RuntimeError(
-            f"File {name!r} is encrypted, password required for extraction"
-        )
-
-    monkeypatch.setattr(zipfile.ZipFile, "getinfo", _encrypted_getinfo)
-    monkeypatch.setattr(zipfile.ZipFile, "read", _encrypted_read)
+    _mark_members_encrypted(zip_path)
 
     db = _DummyDB()
     scanner = DataScanner()
@@ -280,9 +276,7 @@ def test_scan_compressed_encrypted_zip_member_records_failure(
     assert len(inner_findings) == 0
 
 
-def test_scan_archive_at_path_wrong_password_records_failure(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-):
+def test_scan_archive_at_path_wrong_password_records_failure(tmp_path):
     zip_path = tmp_path / "bad_pwd.zip"
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("inner.txt", "hello")
@@ -290,20 +284,7 @@ def test_scan_archive_at_path_wrong_password_records_failure(
     db = _DummyDB()
     scanner = MagicMock()
     scanner.scan_file_content.return_value = None
-    original_getinfo = zipfile.ZipFile.getinfo
-
-    def _encrypted_getinfo(self, name):  # type: ignore[no-untyped-def]
-        info = original_getinfo(self, name)
-        info.flag_bits = info.flag_bits | 0x1
-        return info
-
-    def _bad_password_read(self, name, pwd=None):  # type: ignore[no-untyped-def]
-        if getattr(self, "pwd", None):
-            raise RuntimeError("Bad password for file 'inner.txt'")
-        raise RuntimeError("File 'inner.txt' is encrypted, password required")
-
-    monkeypatch.setattr(zipfile.ZipFile, "getinfo", _encrypted_getinfo)
-    monkeypatch.setattr(zipfile.ZipFile, "read", _bad_password_read)
+    _mark_members_encrypted(zip_path)
 
     scan_archive_at_path(
         archive_path=zip_path,

@@ -1053,18 +1053,26 @@ def iter_archive_members(
         if ext in allowed:
             yield (name, data)
 
+    def _archive_read_error(e: BaseException) -> None:
+        """Record that the container itself could not be read (never silent, #2574)."""
+        if on_member_read_failure is not None:
+            on_member_read_failure(
+                SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
+                display_name,
+                f"{display_name}: {type(e).__name__}: {clean_error(e)}",
+            )
+
     if archive_type == "zip":
         pwd = (pw.get(".zip") or pw.get("default") or "").encode("utf-8") or None
         try:
             with zipfile.ZipFile(path, "r") as z:
                 if pwd:
                     z.setpassword(pwd)
-                for name in z.namelist():
+                # infolist, not namelist: entries may repeat a name, and a lookup
+                # by name would read only the last one.
+                for info in z.infolist():
+                    name = info.filename
                     if name.endswith("/"):
-                        continue
-                    try:
-                        info = z.getinfo(name)
-                    except KeyError:
                         continue
                     if _after_examine(name, info.file_size):
                         return
@@ -1101,7 +1109,8 @@ def iter_archive_members(
                             )
                         continue
                     yield from _emit_member(name, data)
-        except (zipfile.BadZipFile, OSError):
+        except (zipfile.BadZipFile, OSError) as e:
+            _archive_read_error(e)
             return
 
     elif archive_type in ("tar", "tar.gz", "tar.bz2", "tar.xz"):
@@ -1112,14 +1121,6 @@ def iter_archive_members(
             mode = "r:bz2"
         elif archive_type == "tar.xz":
             mode = "r:xz"
-
-        def _tar_read_error(e: BaseException) -> None:
-            if on_member_read_failure is not None:
-                on_member_read_failure(
-                    SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
-                    display_name,
-                    f"{display_name}: {type(e).__name__}: {e}",
-                )
 
         if archive_type != "tar":
             # tarfile stops silently at a garbled header and never reaches the
@@ -1171,10 +1172,21 @@ def iter_archive_members(
                     f = tar.extractfile(member)
                     data = f.read() if f else b""
                     yield from _emit_member(member.name, data)
-        except (EOFError, zlib.error, lzma.LZMAError) as e:
-            _tar_read_error(e)
-            return
-        except (tarfile.ReadError, OSError):
+                # tarfile stops without an error at a damaged header; the members
+                # after it were never listed. A sound archive stops at a zero block
+                # or at the end of the file.
+                if tar.fileobj is not None:
+                    tar.fileobj.seek(tar.offset)
+                    if tar.fileobj.read(tarfile.BLOCKSIZE).strip(tarfile.NUL):
+                        raise tarfile.ReadError("damaged member header")
+        except (
+            tarfile.ReadError,
+            OSError,
+            EOFError,
+            zlib.error,
+            lzma.LZMAError,
+        ) as e:
+            _archive_read_error(e)
             return
 
     elif archive_type == "7z":
@@ -1272,7 +1284,8 @@ def iter_archive_members(
                     f"{display_name}: {type(e).__name__}: {e}",
                 )
             return
-        except (py7zr.Bad7zFile, OSError):
+        except (py7zr.Bad7zFile, OSError) as e:
+            _archive_read_error(e)
             return
 
     # Single-file compressed (gz/bz2/xz without tar): decompress with bounded streaming
