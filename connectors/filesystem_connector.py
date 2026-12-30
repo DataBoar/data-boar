@@ -827,12 +827,11 @@ def _check_ooxml_archive_limits(
                 )
             return True
 
-        for name in z.namelist():
+        # infolist, not namelist: a name may repeat, and a lookup by name would
+        # see only the last entry.
+        for info in z.infolist():
+            name = info.filename
             if name.endswith("/"):
-                continue
-            try:
-                info = z.getinfo(name)
-            except KeyError:
                 continue
             declared = info.file_size
             if declared > inner_size_limit:

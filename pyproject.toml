@@ -419,4 +419,4 @@ dev = [
 # manifest, so the installed package reported -alpha/TAMPER. Map: docs/releases/1.8.1.post1.md.
 # post2 fixes: one octet per fix. Map: docs/releases/1.8.1.post2.md.
 [tool.databoar]
-maturity_build = 236
+maturity_build = 237

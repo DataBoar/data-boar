@@ -47,8 +47,8 @@ def sample_epub_text(
         if on_read_barrier is not None:
             on_read_barrier(reason, f"{path.name}|{detail}")
 
-    def read_member(z: zipfile.ZipFile, name: str) -> bytes | None:
-        info = z.getinfo(name)
+    def read_member(z: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes | None:
+        name = info.filename
         try:
             return read_zip_member_bounded(
                 z,
@@ -76,18 +76,22 @@ def sample_epub_text(
         return ""
     try:
         with z:
-            names = z.namelist()
+            # infolist, not namelist: a name may repeat, and a lookup by name
+            # would read only the last entry.
+            by_name: dict[str, list[zipfile.ZipInfo]] = {}
+            for info in z.infolist():
+                by_name.setdefault(info.filename, []).append(info)
             # Optional: follow container.xml for OPF path (fallback: scan all html/xhtml)
-            opf_names = [n for n in names if n.lower().endswith(".opf")]
+            opf_names = [n for n in by_name if n.lower().endswith(".opf")]
             html_names = [
                 n
-                for n in names
+                for n in by_name
                 if n.lower().endswith((".xhtml", ".html", ".htm"))
                 and "META-INF" not in n.replace("\\", "/").split("/")
             ]
             to_read = html_names
             if not to_read and opf_names:
-                opf_raw = read_member(z, opf_names[0])
+                opf_raw = read_member(z, by_name[opf_names[0]][-1])
                 if opf_raw is not None:
                     if len(opf_raw) > _MAX_OPF_SCAN_BYTES:
                         record(
@@ -107,10 +111,9 @@ def sample_epub_text(
                     # merely ends with it, and keeps two different
                     # directories that share a basename (e.g. "A/ch1.xhtml"
                     # vs "B/ch1.xhtml") from colliding into one member.
-                    names_set = set(names)
                     opf_dir = posixpath.dirname(opf_names[0])
                     by_base: dict[str, list[str]] = {}
-                    for n in names:
+                    for n in by_name:
                         by_base.setdefault(n.split("/")[-1], []).append(n)
                     for i, m in enumerate(
                         re.finditer(
@@ -124,7 +127,7 @@ def sample_epub_text(
                         href_raw = m.group(1)
                         resolved = posixpath.normpath(posixpath.join(opf_dir, href_raw))
                         n: str | None = None
-                        if resolved in names_set:
+                        if resolved in by_name:
                             n = resolved
                         else:
                             candidates = by_base.get(href_raw.split("/")[-1])
@@ -132,13 +135,13 @@ def sample_epub_text(
                                 n = candidates[0]
                         if n is not None:
                             to_read.append(n)
-            for name in to_read[:200]:
+            for info in [i for n in to_read for i in by_name[n]][:200]:
                 if total >= max_chars:
                     break
-                low = name.lower()
+                low = info.filename.lower()
                 if low.endswith(".opf"):
                     continue
-                data = read_member(z, name)
+                data = read_member(z, info)
                 if data is None:
                     continue
                 raw = data.decode("utf-8", errors="replace")

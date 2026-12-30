@@ -39,6 +39,7 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **Redis:** only the start of a long text value is read, binary values no longer fail, and the configured ACL user is used.
 - **Scope import:** exports separated by semicolons are read, an invalid port is an error that names the line, and the GLPI `--yaml` option works.
 - **File names:** files whose names are not valid UTF-8 are scanned and reported with an escaped name.
+- **EPUB and Office files:** packages with repeated member names are examined entry by entry.
 
 ## 1.8.1.post1 (2026-12-24)
 
