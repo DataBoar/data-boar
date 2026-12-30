@@ -698,6 +698,11 @@ targets:
   path: "/mnt/nfs_data"             # local mount point
 ```
 
+For **sharepoint** (on-prem), three optional target keys bound each request:
+
+- `connect_timeout_seconds` and `read_timeout_seconds`: default to the global `timeouts` (25 and 90 seconds).
+- `max_file_bytes`: largest file to download, in bytes; default 2 GiB (`2147483648`). A larger file is not scanned and is recorded as a `skipped` scan failure.
+
 All share types use the same **file_scan** settings (extensions, recursive, scan_sqlite_as_db, sample_limit) from config. Findings appear in the **Filesystem findings** sheet.
 
 When you enable `file_scan.use_content_type: true`, the share connectors use the same helper as the filesystem connector. **Simple cloaking** here means the **filename extension** does not match the **real** container (e.g. PDF bytes behind a `.txt` or **non-text** extension such as `.mp3`). Extension-only tools route wrong; magic bytes still expose `%PDF-...` or a rich-media signature, so PDFs are treated as PDF for extraction, and **image/audio/video** with misleading extensions are remapped via the shared magic-byte table. **`scan_rich_media_metadata`** / **`scan_image_ocr`** apply to SMB, WebDAV, and SharePoint the same way (and inside **scan_compressed** archives when those members match). This remains **opt-in**; with the flag disabled, scanning stays extension-based for type choice (aside from explicit rich-media extensions when those flags add them to the effective extension set).

@@ -40,6 +40,10 @@ except ImportError:
     requests = None
     HttpNtlmAuth = None
 
+# Used without max_file_bytes in the target; same ceiling the online reader accepts.
+_DEFAULT_MAX_FILE_BYTES = 2 * 1024**3
+_DOWNLOAD_CHUNK_BYTES = 1024 * 1024
+
 SQLITE_EXTENSIONS = {".sqlite", ".sqlite3", ".db"}
 
 
@@ -51,6 +55,29 @@ def _normalize_extensions(extensions: Any) -> set[str]:
     if use_all:
         return set(SUPPORTED_EXTENSIONS)
     return {e if e.startswith(".") else f".{e.lstrip('*')}" for e in exts}
+
+
+def _download(
+    session: Any,
+    url: str,
+    local_path: str,
+    timeout: tuple[float, float],
+    max_bytes: int,
+) -> bool:
+    """Stream one file to disk; False when the body passes *max_bytes*."""
+    response = session.get(url, timeout=timeout, stream=True)
+    try:
+        response.raise_for_status()
+        written = 0
+        with open(local_path, "wb") as handle:
+            for chunk in response.iter_content(chunk_size=_DOWNLOAD_CHUNK_BYTES):
+                written += len(chunk)
+                if written > max_bytes:
+                    return False
+                handle.write(chunk)
+    finally:
+        response.close()
+    return True
 
 
 class SharePointConnector:
@@ -191,8 +218,15 @@ class SharePointConnector:
         list_files_url = (
             f"{site_url}/_api/web/GetFolderByServerRelativeUrl('{path_in_site}')/Files"
         )
+        timeout = (
+            float(self.config.get("connect_timeout_seconds", 25)),
+            float(self.config.get("read_timeout_seconds", 90)),
+        )
+        max_file_bytes = int(
+            self.config.get("max_file_bytes") or _DEFAULT_MAX_FILE_BYTES
+        )
         try:
-            r = session.get(list_files_url)
+            r = session.get(list_files_url, timeout=timeout)
             r.raise_for_status()
             data = r.json()
         except Exception as e:
@@ -219,21 +253,27 @@ class SharePointConnector:
             if not server_relative_url:
                 server_relative_url = f"/{path_in_site}/{name}".replace("//", "/")
             file_value_url = f"{site_url}/_api/web/GetFileByServerRelativeUrl('{server_relative_url}')/$value"
-            try:
-                r2 = session.get(file_value_url)
-                r2.raise_for_status()
-                content = r2.content
-            except Exception as e:
-                self.db_manager.save_failure(
-                    target_name, "permission_denied", f"{name}: {e}"
-                )
-                continue
             with tempfile.NamedTemporaryFile(
                 suffix=archive_temp_suffix(name, ext, self.compressed_extensions),
                 delete=False,
             ) as tmp:
-                tmp.write(content)
                 temp_path = tmp.name
+            try:
+                complete = _download(
+                    session, file_value_url, temp_path, timeout, max_file_bytes
+                )
+            except Exception as e:
+                self.db_manager.save_failure(
+                    target_name, "permission_denied", f"{name}: {e}"
+                )
+                os.unlink(temp_path)
+                continue
+            if not complete:
+                self.db_manager.save_failure(
+                    target_name, "skipped", f"{name}: file larger than max_file_bytes"
+                )
+                os.unlink(temp_path)
+                continue
             try:
                 if (
                     self.scan_compressed

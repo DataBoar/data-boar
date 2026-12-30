@@ -169,13 +169,13 @@ def _sharepoint_scan(
     db = FakeDB()
     session = MagicMock()
 
-    def _get(url: str) -> MagicMock:
+    def _get(url: str, **_kw: Any) -> MagicMock:
         resp = MagicMock()
         resp.raise_for_status.return_value = None
         if "GetFolderByServerRelativeUrl" in url:
             resp.json.return_value = {"d": {"results": entries}}
         else:
-            resp.content = content
+            resp.iter_content.return_value = [content]
         return resp
 
     session.get.side_effect = _get

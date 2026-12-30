@@ -698,6 +698,11 @@ targets:
   path: "/mnt/nfs_data"             # local mount point
 ```
 
+No **sharepoint** (on-prem), três chaves opcionais do alvo limitam cada requisição:
+
+- `connect_timeout_seconds` e `read_timeout_seconds`: o padrão vem do `timeouts` global (25 e 90 segundos).
+- `max_file_bytes`: maior arquivo a baixar, em bytes; padrão de 2 GiB (`2147483648`). Um arquivo maior não é varrido e fica registrado como falha de varredura `skipped`.
+
 Todos os tipos de share usam as mesmas configurações **file_scan** (extensions, recursive, scan_sqlite_as_db, sample_limit) da config. Os achados aparecem na planilha **Filesystem findings**.
 
 Com `file_scan.use_content_type: true`, os conectores de **compartilhamento** usam o mesmo helper que o filesystem. **Disfarce simples** aqui é quando a **extensão do nome** não bate com o **formato real** (ex.: bytes de PDF atrás de `.txt` ou de extensão **não textual** como `.mp3`). Quem só segue a extensão erra; os *magic bytes* ainda mostram `%PDF-...` ou assinatura de mídia rica — daí PDFs seguem o fluxo de PDF na extração e **imagem/áudio/vídeo** com extensão enganosa são remapeados pela mesma tabela. `scan_rich_media_metadata` / `scan_image_ocr` valem para SMB, WebDAV e SharePoint (e dentro de arquivos compactados quando o membro interno for elegível). Continua **opt-in**; com o flag desligado, a escolha de tipo segue a extensão (salvo inclusão explícita de extensões rich media quando esses flags ampliam o conjunto).
