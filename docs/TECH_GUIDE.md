@@ -1026,7 +1026,7 @@ Prepare `/data/config.yaml` from `deploy/config.example.yaml` (see [deploy/DEPLO
 - **Run:** Mount config at `/data/config.yaml` (see `deploy/config.example.yaml`). Run on the **host network** with `API_HOST=127.0.0.1` (Linux) or publish through the proxy sidecar on Docker Desktop — see the loopback-first note above.
 - **Compose:** `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml up -d` (prepare `./data/config.yaml` first). The committed `deploy/docker-compose.yml` already uses `network_mode: host` and `API_HOST: 127.0.0.1`.
 - **Swarm:** `docker stack deploy -c deploy/docker-compose.yml -c deploy/docker-compose.override.yml data-boar-audit`. `docker stack deploy` ignores `network_mode`, so attach the service to the external `host` network instead.
-- **Kubernetes:** `kubectl apply -f deploy/kubernetes/` (see [deploy/kubernetes/README.md](deploy/kubernetes/README.md)).
+- **Kubernetes:** `kubectl apply -f deploy/kubernetes/configmap.yaml -f deploy/kubernetes/deployment.yaml -f deploy/kubernetes/service.yaml` (see [deploy/kubernetes/README.md](deploy/kubernetes/README.md)).
 
 Full steps (build, push, single container, Compose, Swarm, Kubernetes): **[deploy/DEPLOY.md](deploy/DEPLOY.md)** ([pt-BR](deploy/DEPLOY.pt_BR.md)). For MCP, build and push from source: [DOCKER_SETUP.md](DOCKER_SETUP.md) ([pt-BR](DOCKER_SETUP.pt_BR.md)).
 

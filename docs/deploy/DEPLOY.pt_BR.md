@@ -215,7 +215,7 @@ Remover: `docker stack rm data-boar-audit`.
 Manifests em `deploy/kubernetes/`. Defina a imagem em `deploy/kubernetes/deployment.yaml`. Aplique:
 
 ```bash
-kubectl apply -f deploy/kubernetes/
+kubectl apply -f deploy/kubernetes/configmap.yaml -f deploy/kubernetes/deployment.yaml -f deploy/kubernetes/service.yaml
 ```
 
 Detalhes (NodePort, LoadBalancer, Ingress, persistência) em `deploy/kubernetes/README.md`.
@@ -375,7 +375,7 @@ O container usa a rede do host com `API_HOST=127.0.0.1`: fica acessível só no 
 | **Container único (Linux)**   | `docker run -d --network host -e API_HOST=127.0.0.1 -v ./data:/data data_boar:latest`  |
 | **Compose**           | `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml up -d`           |
 | **Swarm**             | `docker stack deploy -c deploy/docker-compose.yml -c deploy/docker-compose.override.yml data-boar-audit` |
-| **Kubernetes**        | `kubectl apply -f deploy/kubernetes/`                                                               |
+| **Kubernetes**        | `kubectl apply -f deploy/kubernetes/configmap.yaml -f deploy/kubernetes/deployment.yaml -f deploy/kubernetes/service.yaml`                                                               |
 | **Backup / restore**  | Dados em `/data` (seção 9): backup do volume ou bind mount; restaurar com o mesmo layout e validar `/health` |
 | **Podman (rootless)** | `podman pull fabioleitao/data_boar:latest` e `podman run -d --network host -e API_HOST=127.0.0.1 -v ./data:/data:z ...` (seção 10) |
 

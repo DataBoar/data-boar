@@ -431,7 +431,7 @@ From the **repository root**:
 # Optional: set image via env (or edit deploy/kubernetes/deployment.yaml)
 export IMAGE=fabioleitao/data_boar:latest
 
-kubectl apply -f deploy/kubernetes/
+kubectl apply -f deploy/kubernetes/configmap.yaml -f deploy/kubernetes/deployment.yaml -f deploy/kubernetes/service.yaml
 ```
 
 This creates the Deployment, Service (ClusterIP on 8088), and ConfigMap. For full details (NodePort, LoadBalancer, Ingress, persistence) see **deploy/kubernetes/README.md**.
@@ -613,7 +613,7 @@ The container uses the host network with `API_HOST=127.0.0.1`: it is reachable o
 | **Single container**     | `docker run -d --network host -e API_HOST=127.0.0.1 -v ./data:/data data_boar:latest` (section 3)                                                              |
 | **Docker Compose**       | `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml up -d` — prepare `./data/config.yaml` first (section 4) |
 | **Docker Swarm**         | `docker stack deploy -c deploy/docker-compose.yml -c deploy/docker-compose.override.yml data-boar-audit` (section 5)                            |
-| **Kubernetes**           | `kubectl apply -f deploy/kubernetes/` — see `deploy/kubernetes/README.md` for image and config (section 6)                                 |
+| **Kubernetes**           | `kubectl apply -f deploy/kubernetes/configmap.yaml -f deploy/kubernetes/deployment.yaml -f deploy/kubernetes/service.yaml` — see `deploy/kubernetes/README.md` for image and config (section 6)                                 |
 | **Backup / restore**     | Persisted data under `/data` (section 9): back up the mounted volume or bind mount; restore with the same layout, then verify `/health`        |
 | **Podman (rootless)**    | `podman pull fabioleitao/data_boar:latest` then `podman run -d --network host -e API_HOST=127.0.0.1 -v ./data:/data:Z ...` (section 10)                            |
 

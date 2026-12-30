@@ -31,7 +31,7 @@ export IMAGE=fabioleitao/data_boar:latest
 # Or: export IMAGE=ghcr.io/fabioleitao/data_boar:latest
 
 # Optional: use image from env in deployment (or edit deploy/kubernetes/deployment.yaml image field)
-kubectl apply -f deploy/kubernetes/
+kubectl apply -f deploy/kubernetes/configmap.yaml -f deploy/kubernetes/deployment.yaml -f deploy/kubernetes/service.yaml
 ```
 
 ## What runs
