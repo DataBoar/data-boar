@@ -55,6 +55,7 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **Optional deep-learning step (#2553), default change:** the model is no longer downloaded by itself. Put it in the local cache, or set `DATA_BOAR_DL_ALLOW_DOWNLOAD=1`. When the step was configured but did not run, the report says so, with the reason.
 - **POC generators (#2682):** the printed commands and configuration keys exist, and the troubleshooting matrix names the right keys.
 - **OpenTofu, default change:** the POC database listens on `127.0.0.1` only and refuses an empty password.
+- **Licence in long-lived processes:** the licence, the revocation list and the clock are read again at the start of each scan and of each report. A dashboard left running no longer keeps an expired licence valid, and a renewal needs no restart. A scan that is already running finishes with its full report, marked `EXPIRED`.
 
 ## 1.8.1.post1 (2026-12-24)
 

@@ -338,6 +338,7 @@ class AuditEngine:
             from core.licensing import LicenseBlockedError, get_license_guard
 
             guard = get_license_guard(self.config)
+            guard.reevaluate()
             if not guard.allows_scan():
                 c = guard.context
                 raise LicenseBlockedError(
@@ -529,6 +530,10 @@ class AuditEngine:
         )
         self._scan_progress.start_run(len(targets))
         final_status = "completed"
+        from core.licensing import get_license_guard
+
+        guard = get_license_guard(self.config)
+        guard.scan_started(session_id)
         try:
             if self._adaptive_rate_limit:
                 final_status = self._run_audit_targets_adaptive(targets)
@@ -556,6 +561,7 @@ class AuditEngine:
             final_status = "interrupted"
             raise
         finally:
+            guard.scan_finished()
             self.clear_running()
             from core.scan_audit_log import build_scan_audit_log
 

@@ -10,6 +10,10 @@ import json
 import logging
 import os
 import re
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -187,9 +191,17 @@ _TIER_DEFAULT_WORKER_CAP: dict[Tier, int | None] = {
 
 _guard_instance: LicenseGuard | None = None
 
+# Licence evaluation that grants the tier of the report being generated in this context.
+_report_context: ContextVar[LicenseContext | None] = ContextVar(
+    "data_boar_report_license_context", default=None
+)
+
 
 def get_license_guard(config: dict[str, Any] | None = None) -> LicenseGuard:
-    """Singleton guard for process lifetime (config merged once per first call)."""
+    """Singleton guard (config merged once per first call).
+
+    Scans and reports call ``reevaluate()`` so an expiry is seen without a restart.
+    """
     global _guard_instance
     if _guard_instance is None:
         _guard_instance = LicenseGuard(config or {})
@@ -233,7 +245,16 @@ class LicenseGuard:
         self._config = config
         self._lc = lc
         self._context: LicenseContext | None = None
-        self._evaluate()
+        self._evaluate_lock = threading.Lock()
+        # Evaluation the last scan started with: (session id, evaluation).
+        self._scan_grant: tuple[str | None, LicenseContext] | None = None
+        self._scan_running = False
+        self.reevaluate()
+
+    def reevaluate(self) -> LicenseContext:
+        """Read the licence, the revocation list and the clock again."""
+        with self._evaluate_lock:
+            self._evaluate()
         # Audit Trail (#719): every license evaluation outcome is recorded —
         # allow (OPEN/VALID/GRACE) at INFO, deny/expire at CRITICAL in enforced.
         c = self.context
@@ -244,6 +265,46 @@ class LicenseGuard:
             allowed=c.state in ("OPEN", "VALID", "GRACE"),
             detail=c.detail,
         )
+        return c
+
+    def scan_started(self, session_id: str | None) -> None:
+        """Keep the current tier for this scan and for its report."""
+        self._scan_grant = (session_id, self.context)
+        self._scan_running = True
+
+    def scan_finished(self) -> None:
+        self._scan_running = False
+
+    @contextmanager
+    def report_scope(self, session_id: str) -> Iterator[None]:
+        """Evaluate again for one report.
+
+        The report of the last scan keeps the tier that scan started with. Any
+        other report follows the licence as it is now.
+        """
+        current = self.reevaluate()
+        grant = self._scan_grant
+        granted = grant[1] if grant and grant[0] == session_id else current
+        token = _report_context.set(granted)
+        try:
+            yield
+        finally:
+            _report_context.reset(token)
+
+    @property
+    def tier_context(self) -> LicenseContext:
+        """Evaluation that grants features here.
+
+        Only expiry respects a scan that already started. A revoked, tampered or
+        otherwise refused licence takes effect at once.
+        """
+        current = self.context
+        if current.state != "EXPIRED":
+            return current
+        granted = _report_context.get()
+        if granted is None and self._scan_running and self._scan_grant:
+            granted = self._scan_grant[1]
+        return granted or current
 
     def _resolve_verify_key_sources(self) -> tuple[str, str]:
         """PEM of the Ed25519 verify key, and an unused path slot.

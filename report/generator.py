@@ -21,6 +21,7 @@ import logging
 import re
 import sys
 from collections import defaultdict
+from functools import wraps
 from pathlib import Path
 from typing import Any, Callable
 
@@ -2039,6 +2040,27 @@ def _build_report_info(
     return report_info
 
 
+def _licensed_report(build: Callable[..., str | None]) -> Callable[..., str | None]:
+    """Evaluate the licence again for the report that *build* generates."""
+
+    @wraps(build)
+    def run(
+        db_manager: Any,
+        session_id: str,
+        output_dir: str = ".",
+        config: dict | None = None,
+    ) -> str | None:
+        if not config:
+            return build(db_manager, session_id, output_dir, config)
+        from core.licensing.guard import get_license_guard
+
+        with get_license_guard(config).report_scope(session_id):
+            return build(db_manager, session_id, output_dir, config)
+
+    return run
+
+
+@_licensed_report
 def generate_report(
     db_manager: Any,
     session_id: str,
@@ -2077,14 +2099,16 @@ def generate_report(
     if config:
         from core.licensing.guard import get_license_guard
 
-        lic_ctx = get_license_guard(config).context
+        guard = get_license_guard(config)
+        lic_ctx = guard.context
+        granted = guard.tier_context
         cap = None
         if (
-            lic_ctx.state in ("VALID", "GRACE", "OPEN")
-            and lic_ctx.trial
-            and lic_ctx.max_report_rows > 0
+            granted.state in ("VALID", "GRACE", "OPEN")
+            and granted.trial
+            and granted.max_report_rows > 0
         ):
-            cap = lic_ctx.max_report_rows
+            cap = granted.max_report_rows
         if cap:
             db_rows_for_sheets, fs_rows_for_sheets, app_rows_for_sheets = (
                 _apply_trial_row_cap(
@@ -2212,6 +2236,7 @@ def generate_report(
     return str(primary_path) if primary_path else None
 
 
+@_licensed_report
 def generate_session_heatmap(
     db_manager: Any,
     session_id: str,
@@ -2231,14 +2256,16 @@ def generate_session_heatmap(
     if config:
         from core.licensing.guard import get_license_guard
 
-        lic_ctx = get_license_guard(config).context
+        guard = get_license_guard(config)
+        lic_ctx = guard.context
+        granted = guard.tier_context
         cap = None
         if (
-            lic_ctx.state in ("VALID", "GRACE", "OPEN")
-            and lic_ctx.trial
-            and lic_ctx.max_report_rows > 0
+            granted.state in ("VALID", "GRACE", "OPEN")
+            and granted.trial
+            and granted.max_report_rows > 0
         ):
-            cap = lic_ctx.max_report_rows
+            cap = granted.max_report_rows
         if cap:
             db_rows_for_sheets, fs_rows_for_sheets, app_rows_for_sheets = (
                 _apply_trial_row_cap(

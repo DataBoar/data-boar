@@ -855,6 +855,7 @@ def _raise_if_license_blocks_scan() -> None:
     from core.licensing.guard import get_license_guard
 
     g = get_license_guard(_get_config())
+    g.reevaluate()
     if g.allows_scan():
         return
     c = g.context
@@ -873,7 +874,9 @@ def _raise_if_feature_blocked(feature: str) -> None:
     """403 when the runtime tier denies a Pro/Enterprise feature."""
     from core.licensing.errors import FeatureTierBlockedError
     from core.licensing.feature_gate import require_feature
+    from core.licensing.guard import get_license_guard
 
+    get_license_guard(_get_config()).reevaluate()
     try:
         require_feature(_get_config(), feature)
     except FeatureTierBlockedError as exc:

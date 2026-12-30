@@ -147,6 +147,12 @@ O `alg` JOSE permanece **EdDSA** (Ed25519). O License Studio pode anexar o claim
 | `TAMPERED`         | Verificação de integridade de release / manifesto falhou                        |
 | `CRACKED`          | Reservado para futuros sinais anti-tamper (ex.: falhas de checagem de bytecode) |
 
+## Quando a licença é avaliada
+
+Na inicialização, no início de cada scan e no início de cada relatório ou exportação restrita por tier. Um processo de longa duração (dashboard, API) não precisa ser reiniciado para perceber um vencimento, uma renovação ou uma revogação. `/health` e `/about` mostram a avaliação mais recente.
+
+Uma licença que **vence durante um scan** não o interrompe: o scan termina e o relatório dele sai completo, com o tier com que o scan começou e o estado `EXPIRED`. O scan seguinte é recusado. Relatórios de sessões mais antigas seguem a licença atual. `REVOKED`, `TAMPERED` e os outros estados recusados limitam o tier na avaliação seguinte, mesmo com um scan em andamento.
+
 ## Fingerprint de máquina
 
 Computado como hex **SHA-256** sobre uma string estável construída a partir de:
@@ -173,7 +179,7 @@ Quando `DATA_BOAR_LICENSE_REVOCATION_PATH` / `licensing.revocation_list_path` **
 
 **Kill-switch matching (#717):** cada entrada pode nomear um **ID de licença** (claim `sub`), um **ID de token** (claim `jti`) ou um **ID de chave de assinatura** (claim `dbkid`). Qualquer match falha **fechado**: estado `REVOKED`, marca-d'água `REVOKED`, tier efetivo limitado a **Community**, mais um evento de auditoria `license_revoked` dedicado (WARNING) com o campo correspondente (`license_revoked:sub|jti|dbkid`). Revogar um `dbkid` desabilita **todos** os tokens assinados com aquela chave — a alavanca de emergência para uma chave de assinatura comprometida.
 
-**Distribuição:** a lista é lida de `DATA_BOAR_LICENSE_REVOCATION_PATH` (env) ou `licensing.revocation_list_path` (YAML) no momento da avaliação (inicialização / reavaliação) — **sem hot-reload por design**; reinicie o processo (ou o container) para captar uma lista atualizada. Um arquivo local é o padrão amigável a ambientes air-gapped.
+**Distribuição:** a lista é lida de `DATA_BOAR_LICENSE_REVOCATION_PATH` (env) ou `licensing.revocation_list_path` (YAML) no momento da avaliação. A licença, a lista e o relógio são lidos de novo no início de cada scan e de cada relatório, então uma lista atualizada vale sem reiniciar. Um arquivo local é o padrão amigável a ambientes air-gapped.
 
 ## Comportamento de trial / POC
 

@@ -81,7 +81,7 @@ def get_runtime_tier_for_features(cfg: dict[str, Any]) -> Tier:
         return map_dbtier_string_to_tier(yaml_tier) if yaml_tier else Tier.OPEN
 
     if guard.mode == "enforced":
-        c = guard.context
+        c = guard.tier_context
         if c.state in ("VALID", "GRACE"):
             dbtier_claim = str(getattr(c, "dbtier", "") or "").strip().lower()
             if dbtier_claim:

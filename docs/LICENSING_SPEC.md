@@ -143,6 +143,12 @@ JOSE `alg` stays **EdDSA** (Ed25519). License Studio can attach claim `dbmldsa_s
 | `TAMPERED`         | Release integrity / manifest check failed                              |
 | `CRACKED`          | Reserved for future anti-tamper signals (e.g. bytecode check failures) |
 
+## When the license is evaluated
+
+At startup, at the start of each scan, and at the start of each report or tier-gated export. A long-lived process (dashboard, API) does not need a restart to notice an expiry, a renewal or a revocation. `/health` and `/about` show the latest evaluation.
+
+A license that **expires during a scan** does not stop it: the scan finishes, and its report is complete, with the tier the scan started with and the state `EXPIRED`. The next scan is refused. Reports of older sessions follow the current license. `REVOKED`, `TAMPERED` and the other refused states cap the tier at the next evaluation, even for a running scan.
+
 ## Machine fingerprint
 
 Computed as **SHA-256** hex over a stable string built from:
@@ -169,7 +175,7 @@ When `DATA_BOAR_LICENSE_REVOCATION_PATH` / `licensing.revocation_list_path` **is
 
 **Kill-switch matching (#717):** each entry may name a **license id** (`sub` claim), a **token id** (`jti` claim), or a **signing key id** (`dbkid` claim). Any match fails **closed**: state `REVOKED`, watermark `REVOKED`, effective tier capped to **Community**, plus a dedicated `license_revoked` audit event (WARNING) with the matched field (`license_revoked:sub|jti|dbkid`). Revoking a `dbkid` disables **every** token signed with that key — the emergency lever for a compromised signing key.
 
-**Distribution:** the list is read from `DATA_BOAR_LICENSE_REVOCATION_PATH` (env) or `licensing.revocation_list_path` (YAML) at license evaluation time. To apply an updated revocation list, re-evaluate the license (e.g. restart the process or container). The path may point at a local file (air-gapped-friendly) or an operator-managed distribution.
+**Distribution:** the list is read from `DATA_BOAR_LICENSE_REVOCATION_PATH` (env) or `licensing.revocation_list_path` (YAML) at license evaluation time. The license, the list and the clock are read again at the start of each scan and of each report, so an updated list takes effect without a restart. The path may point at a local file (air-gapped-friendly) or an operator-managed distribution.
 
 ## Trial / POC behaviour
 

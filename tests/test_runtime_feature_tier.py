@@ -25,6 +25,7 @@ def _tampered_guard(mode: str) -> MagicMock:
     guard = MagicMock()
     guard.mode = mode
     guard.context = ctx
+    guard.tier_context = ctx
     return guard
 
 
