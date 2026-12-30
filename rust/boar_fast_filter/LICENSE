@@ -1,0 +1,15 @@
+Proprietary and Confidential
+Copyright (c) 2026 Fabio Tavares Leitão. All rights reserved.
+
+This software and associated documentation (the "Software") are proprietary
+and confidential. No license, express or implied, is granted to use, copy,
+modify, merge, publish, distribute, sublicense, or sell copies of the
+Software without the prior explicit written permission of the copyright
+holder.
+
+The Software is provided "AS IS", without warranty of any kind.
+
+NOTE: The final commercial license model is an open decision -- see
+docs/adr/ADR-0004-license-model.md (Maestro repo, canonical reference for
+private DataBoar repositories per its 2026-08-15 amendment). Until ratified,
+treat this repository as all-rights-reserved / proprietary.

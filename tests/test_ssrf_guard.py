@@ -531,3 +531,199 @@ def test_smb_retarget_via_redacted_merge_still_hits_ssrf_guard() -> None:
         SMBConnector(target, scanner=None, db_manager=db).run()
     mock_smb.register_session.assert_not_called()
     assert db.failures and "#832" in db.failures[0][2]
+
+
+# --- 5.29 (issue #2593): structured rejection kind (C1) ------------------------
+#
+# No real DNS anywhere in this file: the resolver is monkeypatched per case.
+
+
+def test_D5_29_1_dns_failure_kind_and_legacy_message(monkeypatch) -> None:
+    """D5.29-1: a resolver OSError must classify as dns_failed with the legacy text."""
+    import connectors.url_guard as guard
+
+    def _raise(_host: str):
+        raise OSError("getaddrinfo failed")
+
+    monkeypatch.setattr(guard, "_resolve_host_ips", _raise)
+    rej, ips = guard.classify_outbound_url(
+        "https://nonexistent.invalid.example-tld-x/api",
+        allow_private=False,
+        label="base_url",
+    )
+    assert ips == []
+    assert rej is not None
+    assert rej.kind == "dns_failed"
+    expected = (
+        "base_url rejected: DNS resolution failed for host "
+        "'nonexistent.invalid.example-tld-x' (getaddrinfo failed). "
+        "Fail-closed — refusing outbound connect. (#1552)"
+    )
+    assert rej.message == expected
+
+
+def test_D5_29_2_empty_resolution_is_no_addresses(monkeypatch) -> None:
+    """D5.29-2: a resolver returning [] must classify as no_addresses."""
+    import connectors.url_guard as guard
+
+    monkeypatch.setattr(guard, "_resolve_host_ips", lambda _host: [])
+    rej, ips = guard.classify_outbound_url(
+        "https://nowhere.invalid/api", label="base_url"
+    )
+    assert ips == []
+    assert rej is not None
+    assert rej.kind == "no_addresses"
+    expected = (
+        "base_url rejected: host 'nowhere.invalid' resolved to no addresses. "
+        "Fail-closed — refusing outbound connect. (#1552)"
+    )
+    assert rej.message == expected
+
+
+def test_D5_29_3_private_address_kind_and_opt_in(monkeypatch) -> None:
+    """D5.29-3: a private resolution is non_global; the explicit opt-in accepts it."""
+    import connectors.url_guard as guard
+
+    monkeypatch.setattr(
+        guard, "_resolve_host_ips", lambda _host: [ipaddress.ip_address("10.0.0.1")]
+    )
+    rej, ips = guard.classify_outbound_url(
+        "https://internal.example/api", allow_private=False, label="base_url"
+    )
+    assert ips == []
+    assert rej is not None
+    assert rej.kind == "non_global"
+    expected = (
+        "base_url rejected: host 'internal.example' resolves to 10.0.0.1 "
+        "[private (RFC1918 / ULA)]. Scanning internal/private networks requires "
+        f"explicit opt-in — add '{OPT_IN_KEY}: true' to this target. (#832)"
+    )
+    assert rej.message == expected
+
+    rej, ips = guard.classify_outbound_url(
+        "https://internal.example/api", allow_private=True, label="base_url"
+    )
+    assert rej is None
+    assert [str(i) for i in ips] == ["10.0.0.1"]
+
+
+def test_D5_29_4_invalid_url_scheme_or_missing_host(monkeypatch) -> None:
+    """D5.29-4: a refused scheme or a URL without a host is invalid_url."""
+    import connectors.url_guard as guard
+
+    monkeypatch.setattr(guard, "_resolve_host_ips", lambda _host: [])
+    rej, ips = guard.classify_outbound_url(
+        "ftp://example.com/file", allow_private=True, label="base_url"
+    )
+    assert ips == []
+    assert rej is not None
+    assert rej.kind == "invalid_url"
+    assert rej.message == (
+        "base_url rejected: scheme 'ftp' not allowed (only http/https). (#832)"
+    )
+
+    rej, ips = guard.classify_outbound_url(
+        "http:///no-host", allow_private=True, label="base_url"
+    )
+    assert ips == []
+    assert rej is not None
+    assert rej.kind == "invalid_url"
+    assert (
+        rej.message == "base_url rejected: no host found in 'http:///no-host'. (#832)"
+    )
+
+
+@pytest.mark.parametrize(
+    "url, allow_private, resolver, expected",
+    [
+        # dns_failed (D5.29-1): legacy text, byte for byte.
+        (
+            "https://dns-down.invalid/api",
+            False,
+            "raise",
+            (
+                "url rejected: DNS resolution failed for host 'dns-down.invalid' "
+                "(getaddrinfo failed). Fail-closed — refusing outbound connect. "
+                "(#1552)",
+                [],
+            ),
+        ),
+        # no_addresses (D5.29-2).
+        (
+            "https://nowhere.invalid/api",
+            False,
+            lambda _host: [],
+            (
+                "url rejected: host 'nowhere.invalid' resolved to no addresses. "
+                "Fail-closed — refusing outbound connect. (#1552)",
+                [],
+            ),
+        ),
+        # non_global (D5.29-3), without the opt-in.
+        (
+            "https://internal.example/api",
+            False,
+            lambda _host: [ipaddress.ip_address("10.0.0.1")],
+            (
+                "url rejected: host 'internal.example' resolves to 10.0.0.1 "
+                "[private (RFC1918 / ULA)]. Scanning internal/private networks "
+                "requires explicit opt-in — add 'allow_private_networks: true' "
+                "to this target. (#832)",
+                [],
+            ),
+        ),
+        # invalid_url (D5.29-4).
+        (
+            "ftp://example.com/file",
+            False,
+            None,
+            ("url rejected: scheme 'ftp' not allowed (only http/https). (#832)", []),
+        ),
+        # Success: a global address passes and keeps the pin ordering.
+        (
+            "https://1.1.1.1/api",
+            False,
+            lambda _host: [
+                ipaddress.ip_address("2001:4860:4860::8888"),
+                ipaddress.ip_address("8.8.8.8"),
+            ],
+            (
+                None,
+                [
+                    ipaddress.ip_address("8.8.8.8"),
+                    ipaddress.ip_address("2001:4860:4860::8888"),
+                ],
+            ),
+        ),
+    ],
+    ids=[
+        "dns-failed",
+        "no-addresses",
+        "non-global",
+        "invalid-url",
+        "success",
+    ],
+)
+def test_D5_29_5_adapter_keeps_legacy_contract(
+    monkeypatch, url, allow_private, resolver, expected
+) -> None:
+    """D5.29-5: resolve_and_validate_outbound_url returns exactly what it did before."""
+    import connectors.url_guard as guard
+
+    def _fake(host: str):
+        if resolver == "raise":
+            raise OSError("getaddrinfo failed")
+        return resolver(host) if callable(resolver) else []
+
+    monkeypatch.setattr(guard, "_resolve_host_ips", _fake)
+    assert (
+        guard.resolve_and_validate_outbound_url(
+            url, allow_private=allow_private, label="url"
+        )
+        == expected
+    )
+    # The adapter is a thin view over the structured result.
+    rej, ips = guard.classify_outbound_url(
+        url, allow_private=allow_private, label="url"
+    )
+    assert (rej.message if rej else None, ips) == expected

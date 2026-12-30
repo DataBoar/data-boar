@@ -1,6 +1,6 @@
 # Plan: Microsoft 365 read-only connectors via Microsoft Graph (SharePoint Online, OneDrive, Exchange Online)
 
-**Status:** In progress (Phase 0 personal OneDrive proof through the connector on 2026-11-18: [m365_graph_onedrive_delegated_2260_2026-11-18.md](../ops/evidence/m365_graph_onedrive_delegated_2260_2026-11-18.md); Phase 1 reader on `main` via PR #2265/#2271; SharePoint Online sites and work tenants not validated)
+**Status:** In progress (Phase 0 personal OneDrive proof 2026-11-18: [m365_graph_onedrive_delegated_2260_2026-11-18.md](../ops/evidence/m365_graph_onedrive_delegated_2260_2026-11-18.md); Phase 1 delegated reader on `main` via PR #2265/#2271; Phase 1c app-only merged via PR [#2453](https://github.com/DataBoar/data-boar/pull/2453) — **not-tested** on any real work tenant; Phase 1b delta, Phase 2 `exchange_online`, and Phase 3 consent guide on epic branch `epica/2487-2488-saida-e-sonda`, simulated Graph only, **not-tested** on customer tenants)
 **Date:** 2026-11-10 (updated 2026-11-22)
 **Authors:** Fabio Leitao
 **Priority:** H1
@@ -52,10 +52,10 @@ has no reader for these today.
 | ----- | ----------- | ------ |
 | 0 | Real proof against a personal OneDrive in delegated mode (device code, `Files.Read` + `offline_access`), folder scope via `root_folder`: Graph listing, download, Boar report. Proves personal OneDrive only, not SharePoint Online sites nor a work tenant. Issue [#2260](https://github.com/DataBoar/data-boar/issues/2260). | ✅ Done 2026-11-18: connector proof on presentation demo (`session_id` `c001d83a80c8_20261118_123726`); evidence [m365_graph_onedrive_delegated_2260_2026-11-18.md](../ops/evidence/m365_graph_onedrive_delegated_2260_2026-11-18.md) (prior 2026-11-17 probe outside connector noted in #2260 comments) |
 | 1 | `sharepoint_online` reader, delegated mode: device code flow, list/download inside the configured folder, reuse the file-connector extraction and detection, `@odata.nextLink` paging, honour `429` + `Retry-After`, simulated-Graph tests. Issue [#2261](https://github.com/DataBoar/data-boar/issues/2261). Operator runbook: `docs/ops/M365_GRAPH_DELEGATED_RUNBOOK.md`. | ✅ Done against a simulated Graph: PR [#2265](https://github.com/DataBoar/data-boar/pull/2265) merged 2026-11-17 (closes #2261) and PR [#2271](https://github.com/DataBoar/data-boar/pull/2271) merged 2026-11-18 (closes #2269); personal OneDrive proof (#2260) 2026-11-18 |
-| 1c | App-only (client credentials) for a work tenant, `Sites.Selected` vs `Sites.Read.All` to be confirmed. Issue [#2262](https://github.com/DataBoar/data-boar/issues/2262). | ⬜ Blocked: no work-tenant available; roadmap, no proof |
-| 1b | Incremental scan through Graph delta queries | ⬜ Pending |
-| 2 | Exchange Online mail: body and attachments, scoped by mailbox or group, application permission restricted by the tenant access policy | ⬜ Pending |
-| 3 | Permission and consent guide (en_US + pt_BR) ready for the customer DPO and IT team | ⬜ Pending |
+| 1c | App-only (client credentials) for a work tenant, `Sites.Selected` vs `Sites.Read.All` to be confirmed. Issue [#2262](https://github.com/DataBoar/data-boar/issues/2262). | ✅ Merged on `main` via PR [#2453](https://github.com/DataBoar/data-boar/pull/2453); **not-tested** on any real work tenant (simulated Graph + operator proofs on personal OneDrive only) |
+| 1b | Incremental scan through Graph delta queries | 🔄 In epic PR `epica/2487-2488-saida-e-sonda`; simulated Graph only; **not-tested** on real tenants |
+| 2 | Exchange Online mail: body and attachments, scoped by mailbox or group, application permission restricted by the tenant access policy | 🔄 In epic PR `epica/2487-2488-saida-e-sonda` (`exchange_online`); simulated Graph only; **not-tested** on real tenants |
+| 3 | Permission and consent guide (en_US + pt_BR) ready for the customer DPO and IT team ([#2266](https://github.com/DataBoar/data-boar/issues/2266)) | 🔄 In epic PR `epica/2487-2488-saida-e-sonda`; **not-tested** on real tenants |
 
 Out of scope: Teams/chat, any write path (#2048, #2050), Gmail/Workspace (#1158, #1167).
 

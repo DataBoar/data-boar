@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
 import json
+import os
 from pathlib import Path
 
 import jsonschema
 import pytest
 
+import core.sdk.boar_fast_filter_dogfood as dogfood
 from core.sdk.boar_fast_filter_dogfood import (
     GUEST_PARTY,
     filter_batch_with_mutual_attestation,
@@ -172,3 +176,78 @@ def test_dogfood_contains_crashing_guest_filter() -> None:
     )
     assert not result.channel_open
     assert result.reason is SafeHoldReason.GUEST_VIOLATION
+
+
+# --- #2474 / #2471 (5.16): trust-gate parity, Python fallback vs Rust extension ---
+# Same allowlist on both sides: only "trusted" and "degraded" pass. Every other
+# input (unverified, empty, other case, padding, typo, tinted) must be refused,
+# with or without the compiled extension. Inputs mirror the Rust unit test
+# ``guest_fails_closed_on_unverified_or_unknown_trust``.
+_TRUST_GATE_PARITY: list[tuple[str, bool]] = [
+    ("trusted", True),
+    ("degraded", True),
+    ("unknown", False),
+    ("", False),
+    ("Trusted", False),
+    ("trusted ", False),
+    (" trusted", False),
+    ("tursted", False),
+    ("untrusted", False),
+    ("adulterated", False),
+    ("expected", False),
+]
+
+
+@pytest.mark.parametrize(("level", "accepted"), _TRUST_GATE_PARITY)
+def test_python_trust_gate_is_allowlist(level: str, accepted: bool) -> None:
+    assert trust_is_acceptable_for_guest(level) is accepted
+
+
+@pytest.mark.parametrize(("level", "accepted"), _TRUST_GATE_PARITY)
+def test_dogfood_gate_without_extension_fails_closed(
+    level: str, accepted: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Simulate the wheel being absent: the dogfood gate must fall back to Python.
+    monkeypatch.setattr(dogfood, "_rust_guest_accepts", lambda _lvl: None)
+    assert guest_refuses_tinted_host(level) is (not accepted)
+
+
+@pytest.mark.parametrize(("level", "accepted"), _TRUST_GATE_PARITY)
+def test_handshake_refuses_unlisted_host_trust(level: str, accepted: bool) -> None:
+    h_priv, h_pub = generate_keypair()
+    g_priv, g_pub = generate_keypair()
+    ok, reason, _detail = run_mutual_handshake(
+        host_party="h",
+        guest_party="g",
+        host_trust_level=level,
+        guest_trust_level="trusted",
+        host_priv=h_priv,
+        guest_priv=g_priv,
+        host_pubkey_pinned=h_pub,
+        guest_pubkey_pinned=g_pub,
+        host_anchor="ha",
+        guest_anchor="ga",
+        host_release="hr",
+        guest_release="gr",
+    )
+    assert ok is accepted
+    if not accepted:
+        assert reason is SafeHoldReason.HOST_TRUST_REJECTED
+
+
+@pytest.mark.parametrize(("level", "accepted"), _TRUST_GATE_PARITY)
+def test_rust_and_python_trust_gates_agree(level: str, accepted: bool) -> None:
+    # With BOAR_REQUIRE_RUST=1 (scripts/check-all.sh) a missing extension fails
+    # LOUD per test; only environments without the build (GitHub CI) skip.
+    if importlib.util.find_spec("boar_fast_filter") is None:
+        if os.environ.get("BOAR_REQUIRE_RUST") == "1":
+            pytest.fail(
+                "boar_fast_filter is missing with BOAR_REQUIRE_RUST=1; trust-gate "
+                "parity (#2474) must not skip. Rebuild with: uv run maturin develop "
+                "--release --manifest-path rust/boar_fast_filter/Cargo.toml"
+            )
+        pytest.skip("boar_fast_filter not built; parity runs under check-all (#2474)")
+    rust_mod = importlib.import_module("boar_fast_filter")
+    rust = bool(rust_mod.guest_accepts_host_trust(level))
+    assert rust is accepted
+    assert trust_is_acceptable_for_guest(level) is rust

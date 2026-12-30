@@ -1,5 +1,12 @@
 """Language-neutral Plugin SDK helpers (#865 / #1116)."""
 
+from core.sdk.metadata_projection import (
+    MetadataProjectionError,
+    build_metadata_projection,
+    is_session_token,
+    new_projection_session_id,
+    sdk_envelope_fields,
+)
 from core.sdk.mutual_attestation import (
     AttestationPayload,
     MeshRole,
@@ -14,6 +21,11 @@ from core.sdk.mutual_attestation import (
 )
 
 __all__ = [
+    "MetadataProjectionError",
+    "build_metadata_projection",
+    "is_session_token",
+    "new_projection_session_id",
+    "sdk_envelope_fields",
     "AttestationPayload",
     "MeshRole",
     "SafeHoldReason",

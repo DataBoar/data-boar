@@ -12,6 +12,27 @@ from typing import Any
 
 from sqlalchemy import text
 
+# Public signal for the Redshift row-estimate fallback (plan T1.2, #2403):
+# Redshift has no ``pg_class.reltuples``, so the estimator returns ``None``.
+# Other modules detect the fallback via this constant instead of matching
+# strings (documented matrix fallback: ``SVV_TABLE_INFO`` or ``None``).
+REDSHIFT_NO_PG_CLASS_RELTUPLES = (
+    "redshift_no_pg_class_reltuples: Redshift lacks pg_class.reltuples; "
+    "estimate_table_rows returns None (SVV_TABLE_INFO fallback is a "
+    "documented follow-up)"
+)
+
+
+def _estimate_redshift(connection: Any, schema: str, table: str) -> int | None:
+    """Redshift: ``pg_class.reltuples`` is unavailable — return ``None``, never raise.
+
+    The scan pipeline already tolerates ``estimated_row_count=None``
+    (``SamplingManager``); this explicit helper exists so the ``None`` is
+    attributed to the right reason instead of "dialect not registered".
+    """
+    _ = connection, schema, table
+    return None
+
 
 def _positive_row_estimate(row: Any, idx: int = 0) -> int | None:
     if row is None:
@@ -86,6 +107,7 @@ def _estimate_mysql(connection: Any, schema: str, table: str) -> int | None:
 _ESTIMATORS: dict[str, Callable[[Any, str, str], int | None]] = {
     "postgresql": _estimate_postgresql,
     "postgres": _estimate_postgresql,
+    "redshift": _estimate_redshift,
     "mssql": _estimate_mssql,
     "microsoft sql server": _estimate_mssql,
     "oracle": _estimate_oracle,

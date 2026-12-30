@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import os
 import subprocess
 import sys
@@ -113,6 +114,23 @@ def _node(
     finally:
         server.shutdown()
         server.server_close()
+
+
+# A local daemon may send `GET /` to any new loopback port (#2507), so the fake server's
+# log cannot prove what the client sent: record the connections the client itself opens.
+_CONNECT_RECORDER = """
+import os, socket
+_real_connect = socket.socket.connect
+
+
+def _connect(self, address):
+    with open(os.environ["CONNECT_LOG"], "a") as fh:
+        fh.write(f"{address[1]}\\n" if isinstance(address, tuple) else "")
+    return _real_connect(self, address)
+
+
+socket.socket.connect = _connect
+"""
 
 
 def _cfg(*nodes: tuple[str, str, str]) -> dict:
@@ -695,23 +713,37 @@ def test_d2259_7_fetch_snapshot_never_sends_a_token_to_an_unlisted_host(
     default_mode: pytest.MonkeyPatch,
 ) -> None:
     default_mode.setenv(_HOSTS, "good.example")
-    with _node([_session("S1")], {"S1": [_finding(1)]}) as (url, seen):
+    connected: list = []
+    real_connect = socket.socket.connect
+
+    def _connect(sock, address):
+        connected.append(address)
+        return real_connect(sock, address)
+
+    default_mode.setattr(socket.socket, "connect", _connect)
+    with _node([_session("S1")], {"S1": [_finding(1)]}) as (url, _seen):
         snap = fetch_snapshot(HubNode("a", url), token="t")
     assert snap.status == "failed"
     assert snap.detail == "credential host not allowed"
-    assert seen == []
+    assert connected == []
 
 
 def test_d2259_8_cli_refuses_an_unlisted_node_host_and_sends_nothing(
     tmp_path: Path,
 ) -> None:
-    with _node([_session("S1")], {"S1": [_finding(1)]}) as (url, seen):
+    with _node([_session("S1")], {"S1": [_finding(1)]}) as (url, _seen):
         cfg = _write_cfg(
             tmp_path,
             [f"    - {{id: a, url: '{url}', api_key_from_env: DATA_BOAR_HUB_A_KEY}}"],
         )
         out = tmp_path / "hub.xlsx"
+        hook = tmp_path / "hook"
+        hook.mkdir()
+        (hook / "sitecustomize.py").write_text(_CONNECT_RECORDER)
+        log = tmp_path / "connects.log"
         env = {k: v for k, v in os.environ.items() if not k.startswith("DATA_BOAR_")}
+        env["PYTHONPATH"] = str(hook)
+        env["CONNECT_LOG"] = str(log)
         env["XDG_CONFIG_HOME"] = str(tmp_path / "xdg-empty")
         env[_HOSTS] = "good.example"
         env["DATA_BOAR_HUB_A_KEY"] = "hub-token"
@@ -727,4 +759,6 @@ def test_d2259_8_cli_refuses_an_unlisted_node_host_and_sends_nothing(
     assert proc.stderr.startswith("Hub error: hub.nodes["), proc.stderr
     assert "hub-token" not in proc.stderr + proc.stdout
     assert not out.exists()
-    assert seen == []
+    port = url.rsplit(":", 1)[1]
+    ports = log.read_text().split() if log.exists() else []
+    assert port not in ports, f"client connected to the unlisted host: {ports}"

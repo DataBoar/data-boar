@@ -435,6 +435,35 @@ def test_get_rust_regex_stage_status_tier_ok_no_rust_wheel(
         assert st["rust_accelerator_installed"] is False
 
 
+def test_d5_12_10_prefilter_status_hint_only_for_rust_extension_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D5.12-10: ``hint`` (not on PyPI + catalog URL) only for rust_extension_missing."""
+    from core.extras_runtime import EXTRAS_CATALOG_URL
+
+    reset_license_guard_for_tests()
+    monkeypatch.setattr("core.rust_regex_stage._rust_installed", lambda: False)
+    st = get_rust_regex_stage_status(
+        {"licensing": {"mode": "open", "effective_tier": "pro_plus"}}
+    )
+    assert st["reason"] == "rust_extension_missing"
+    assert "not distributed on PyPI" in st["hint"]
+    assert EXTRAS_CATALOG_URL in st["hint"]
+
+    reset_license_guard_for_tests()
+    below = get_rust_regex_stage_status(
+        {"licensing": {"mode": "open", "effective_tier": "pro"}}
+    )
+    assert below["reason"] == "tier_below_pro_plus"
+    assert "hint" not in below
+
+    reset_license_guard_for_tests()
+    monkeypatch.setenv("DATA_BOAR_PREFILTER", "off")
+    off = get_rust_regex_stage_status(_ENT_CFG)
+    assert off["reason"] == "env_off"
+    assert "hint" not in off
+
+
 def test_get_rust_regex_stage_status_tier_ok_with_rust_wheel() -> None:
     """Tier ok with Rust wheel -> active true, backend=rust, reason=None."""
     pytest.importorskip(

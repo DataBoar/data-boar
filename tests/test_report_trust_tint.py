@@ -91,6 +91,9 @@ def test_generate_report_prepends_watermark_when_degraded(tmp_path, monkeypatch)
         def get_aggregated_identification_risks(self, _sid):
             return []
 
+        def get_target_origins(self, _sid):
+            return {}
+
         def list_sessions(self):
             return [
                 {
@@ -122,7 +125,8 @@ def test_generate_report_prepends_watermark_when_degraded(tmp_path, monkeypatch)
     db = pd.read_excel(path, sheet_name="Database findings")
     # Findings still present (degraded keeps detail)
     assert len(db) >= 1
-    assert "Output withheld" not in set(db.get("Field", pd.Series(dtype=str)).tolist())
+    field_col = db["Field"] if "Field" in db.columns else pd.Series(dtype=str)
+    assert "Output withheld" not in set(field_col.tolist())
 
 
 def test_generate_report_stubs_findings_when_untrusted(tmp_path, monkeypatch):
@@ -149,6 +153,9 @@ def test_generate_report_stubs_findings_when_untrusted(tmp_path, monkeypatch):
 
         def get_aggregated_identification_risks(self, _sid):
             return []
+
+        def get_target_origins(self, _sid):
+            return {}
 
         def list_sessions(self):
             return [

@@ -20,7 +20,7 @@ Mapa de navegação para **treze** perfis de leitor. Índice completo: [README.m
 | | |
 | - | - |
 | **Entrada** | [pitch/PITCH_DPO.pt_BR.md](pitch/PITCH_DPO.pt_BR.md) |
-| **Trilha** | [COMPLIANCE_AND_LEGAL.pt_BR.md](COMPLIANCE_AND_LEGAL.pt_BR.md) → [pitch/PITCH_DPO_AND_LEGAL.pt_BR.md](pitch/PITCH_DPO_AND_LEGAL.pt_BR.md) → [COMPLIANCE_FRAMEWORKS.pt_BR.md](COMPLIANCE_FRAMEWORKS.pt_BR.md) → [MINOR_DETECTION.pt_BR.md](MINOR_DETECTION.pt_BR.md) → [JURISDICTION_COLLISION_HANDLING.pt_BR.md](JURISDICTION_COLLISION_HANDLING.pt_BR.md) |
+| **Trilha** | [COMPLIANCE_AND_LEGAL.pt_BR.md](COMPLIANCE_AND_LEGAL.pt_BR.md) → [pitch/PITCH_DPO_AND_LEGAL.pt_BR.md](pitch/PITCH_DPO_AND_LEGAL.pt_BR.md) → [COMPLIANCE_FRAMEWORKS.pt_BR.md](COMPLIANCE_FRAMEWORKS.pt_BR.md) → [MINOR_DETECTION.pt_BR.md](MINOR_DETECTION.pt_BR.md) → [JURISDICTION_COLLISION_HANDLING.pt_BR.md](JURISDICTION_COLLISION_HANDLING.pt_BR.md) → [ops/M365_GRAPH_GOVERNANCE.pt_BR.md](ops/M365_GRAPH_GOVERNANCE.pt_BR.md) (responsabilidades no Microsoft 365 e avaliação de impacto) |
 | **Evitar** | [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md) salvo integração; ADRs de engenharia |
 | **Sobreposição** | CISO ([SECURITY.pt_BR.md](SECURITY.pt_BR.md)); engenheiro de compliance (amostras) |
 
@@ -29,7 +29,7 @@ Mapa de navegação para **treze** perfis de leitor. Índice completo: [README.m
 | | |
 | - | - |
 | **Entrada** | [pitch/PITCH_CISO.pt_BR.md](pitch/PITCH_CISO.pt_BR.md) |
-| **Trilha** | [SECURITY.pt_BR.md](SECURITY.pt_BR.md) → [COMPLIANCE_TECHNICAL_REFERENCE.pt_BR.md](COMPLIANCE_TECHNICAL_REFERENCE.pt_BR.md) → [GRC_EXECUTIVE_REPORT_SCHEMA.pt_BR.md](GRC_EXECUTIVE_REPORT_SCHEMA.pt_BR.md) → [adr/ADR-0039-retention-evidence-posture-bonded-customs-adjacent-contexts.md](adr/ADR-0039-retention-evidence-posture-bonded-customs-adjacent-contexts.md) |
+| **Trilha** | [SECURITY.pt_BR.md](SECURITY.pt_BR.md) → [COMPLIANCE_TECHNICAL_REFERENCE.pt_BR.md](COMPLIANCE_TECHNICAL_REFERENCE.pt_BR.md) → [GRC_EXECUTIVE_REPORT_SCHEMA.pt_BR.md](GRC_EXECUTIVE_REPORT_SCHEMA.pt_BR.md) → [adr/ADR-0039-retention-evidence-posture-bonded-customs-adjacent-contexts.md](adr/ADR-0039-retention-evidence-posture-bonded-customs-adjacent-contexts.md) → [pitch/PITCH_CISO.pt_BR.md](pitch/PITCH_CISO.pt_BR.md#microsoft-365-descoberta-sem-agente) → [ops/M365_GRAPH_GOVERNANCE.pt_BR.md](ops/M365_GRAPH_GOVERNANCE.pt_BR.md) |
 | **Evitar** | Primers acadêmicos; tom de pitch para conselho |
 | **Sobreposição** | DPO (enquadramento legal); desenvolvedor (hardening de deploy) |
 

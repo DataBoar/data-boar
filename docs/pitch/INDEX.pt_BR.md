@@ -33,6 +33,7 @@ Governança de TI ([#631](https://github.com/DataBoar/data-boar/issues/631)) e C
 | Postura de segurança (público) | [SECURITY.pt_BR.md](../SECURITY.pt_BR.md) |
 | Storyboards de casos de uso | [use-cases/USE_CASES_HUB.pt_BR.md](../use-cases/USE_CASES_HUB.pt_BR.md) |
 | Navegação por preocupação | [MAP.pt_BR.md](../MAP.pt_BR.md) |
+| Governança do Microsoft 365 (responsabilidade do controlador, avaliação de impacto, modelos opcionais) | [M365_GRAPH_GOVERNANCE.pt_BR.md](../ops/M365_GRAPH_GOVERNANCE.pt_BR.md) |
 
 ## Idioma
 

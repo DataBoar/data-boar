@@ -1,11 +1,11 @@
 [project]
 name = "data-boar"
-version = "1.8.1"
+version = "1.8.1.post1"
 description = "Data Boar — compliance-aware discovery and mapping of personal and sensitive data across databases, files, and APIs (LGPD, GDPR, CCPA, and configurable frameworks)."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "BSD-3-Clause"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "NOTICE", "TRADEMARK.md", "pro/LICENSE"]
 authors = [{ name = "Fabio Tavares Leitão", email = "author@databoar.com.br" }]
 keywords = [
     "lgpd",
@@ -72,6 +72,7 @@ dependencies = [
     "kiwisolver>=1.4.9",
     "markupsafe>=3.0.3",
     "matplotlib>=3.10.8",
+    "msoffcrypto-tool>=6.1.0",
     "numpy>=2.4.6",
     "odfpy>=1.4.1",
     "openpyxl>=3.1.5",
@@ -86,12 +87,13 @@ dependencies = [
     "pydantic-core>=2.46.2",
     "pygments>=2.20.0",
     "pyparsing>=3.3.2",
-    "pypdf>=6.20.1",
+    "pypdf>=7.2.0",
     "pyjwt>=2.12.0",
     "python-dateutil>=2.9.0.post0",
     "python-docx>=1.2.0",
     "python-dotenv>=1.2.1",
     "python-multipart>=0.0.32",
+    "python-pptx>=1.0.2",
     "pyyaml>=6.0.3",
     "regex>=2026.5.9",
     "reportlab>=5.0.0",
@@ -157,7 +159,7 @@ sql-all = [
     "pyodbc>=5.3.0",
     "oracledb>=4.0.1",
 ]
-nosql = ["pymongo>=4.0", "redis>=8.1.0"]
+nosql = ["pymongo>=4.0", "redis>=8.1.0", "dnspython>=2.6.1"]
 bigdata = ["snowflake-connector-python>=4.6.0"]
 shares = ["smbprotocol>=1.2.0", "webdavclient3>=0.14.0", "requests_ntlm>=1.2.0"]
 # Scan inside .7z archives (ZIP/tar/tar.gz etc. use stdlib). See docs/plans/PLAN_COMPRESSED_FILES.md.
@@ -207,7 +209,13 @@ override-dependencies = ["pillow>=13.0.0"]
 
 [tool.pytest.ini_options]
 # Fail on any warning (DeprecationWarning, ResourceWarning, etc.) so the suite stays clean
-addopts = "-v -W error"
+# "-m 'not pg_live'": the live PostgreSQL posture test is out of default collection
+# (no skip, no deselect noise in CI/check-all); it runs only at the version bump with
+# `pytest -m pg_live` (a later -m on the command line overrides this one) (#2451).
+addopts = "-v -W error -m 'not pg_live'"
+markers = [
+    "pg_live: live PostgreSQL test (needs DATA_BOAR_TEST_PG_URL); excluded by default, run at the version bump with -m pg_live",
+]
 # Only the repo-root tests/ tree (see .gitignore /data-boar/): a nested duplicate worktree must not be collected.
 testpaths = ["tests"]
 norecursedirs = [
@@ -318,6 +326,13 @@ ignore_missing_imports = true
 warn_unused_ignores = false
 show_error_codes = true
 
+# B1 (PR #2652): the manifest is git-ignored, so the sdist drops it unless listed
+# here. Plain `uv build` builds the wheel from the sdist, so the sdist must carry it.
+[tool.hatch.build.targets.sdist]
+artifacts = [
+    "core/licensing/integrity_manifest.json",
+]
+
 [tool.hatch.build.targets.wheel]
 packages = [
     "app",
@@ -336,6 +351,9 @@ packages = [
     "report",
     "scanners",
     "utils",
+]
+artifacts = [
+    "core/licensing/integrity_manifest.json",
 ]
 
 [tool.hatch.build.targets.wheel.force-include]
@@ -397,5 +415,7 @@ dev = [
 # Last beta reconciliation: maturity_build = 116 (2026-08-22). RC cut entered rc band at 127.
 # GA promotion resets into the release band at 200 (does not continue from 127).
 # Map / notes: docs/releases/1.8.0.md (rc: docs/releases/1.8.0-rc.md; beta: docs/releases/1.8.0-beta.md).
+# post1 fix: .201 — PyPI 1.8.1 wheel/sdist shipped without the signed integrity
+# manifest, so the installed package reported -alpha/TAMPER. Map: docs/releases/1.8.1.post1.md.
 [tool.databoar]
-maturity_build = 200
+maturity_build = 201

@@ -167,6 +167,9 @@ printf '\033[32m%s\033[0m\n' "Rust Guard... Passed" >&2
 # silently importorskip'ing; this is the operator's LOUD-parity decision (cicatrix in #2186).
 echo "Running Rust build (maturin develop --release into venv)..." >&2
 if ! (
+  # #2417: fetch locked crates before going offline; cold cargo cache would fail the build
+  # (e.g., portable-atomic missing in offline mode on x86_64).
+  cargo fetch --locked --manifest-path "$REPO_ROOT/rust/boar_fast_filter/Cargo.toml" || exit 1
   export CARGO_NET_OFFLINE=true
   cd "$REPO_ROOT" || exit 1
   # "not installed" is the ONLY tolerated uninstall outcome; every other error fails the gate.

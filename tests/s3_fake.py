@@ -312,6 +312,13 @@ class RegexScanner:
         }
 
 
+def assert_plaintext_http_requests(fake: FakeS3) -> None:
+    """Every recorded request used ``http`` (P-5 / #2489 lab MinIO without TLS)."""
+    assert fake.requests, "expected at least one HTTP request"
+    for req in fake.requests:
+        assert req.scheme == "http", req.url
+
+
 def install_fake_dns(monkeypatch: Any, host_ips: dict[str, list[str]]) -> None:
     """Replace ``url_guard._resolve_host_ips`` with a fixed host -> IPs map (else ``OSError``)."""
     import connectors.url_guard as url_guard
@@ -336,6 +343,10 @@ class Req(NamedTuple):
     method: str
     url: str
     headers: dict[str, str]
+
+    @property
+    def scheme(self) -> str:
+        return urllib.parse.urlsplit(self.url).scheme
 
     @property
     def host(self) -> str:

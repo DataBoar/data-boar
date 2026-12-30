@@ -197,6 +197,9 @@ class FakeGraph:
         self._forbidden: set[str] = set()
         self._throttle: dict[str, Any] | None = None
         self._expire_after: int | None = None
+        self._delta_followup_pages: list[list[dict[str, Any]]] = []
+        self._expired_delta_tokens: set[str] = set()
+        self._delta_token_serial = 0
 
         self._counter = 0
         self._token_serial = 0
@@ -245,6 +248,14 @@ class FakeGraph:
         return out
 
     # -- knobs ----------------------------------------------------------------
+
+    def queue_delta_followup(self, pages: list[list[Any]]) -> None:
+        """Next delta response(s): each page is a list of extra item JSON dicts."""
+        self._delta_followup_pages = list(pages)
+
+    def expire_delta_token(self, token: str) -> None:
+        """Answer HTTP 410 to delta requests that carry this ``$deltatoken`` value."""
+        self._expired_delta_tokens.add(str(token))
 
     def forbid(self, path_or_id: str) -> None:
         """Answer 403 to every request about this item (metadata, children, content)."""
@@ -433,6 +444,8 @@ class FakeGraph:
             return _json(200, {"id": self.drive_id, "driveType": "personal"})
         if rest.startswith("/root:"):
             return self._by_path(rest[len("/root:") :])
+        if rest == "/root/delta" or rest.startswith("/root/delta"):
+            return self._delta(request)
         m = re.fullmatch(r"/items/([^/]+)(/children|/content)?", rest)
         if not m:
             self.violations.append(f"unexpected graph path: {raw}")
@@ -491,6 +504,49 @@ class FakeGraph:
         if node.deleted:
             body["deleted"] = {"state": "deleted"}
         return body
+
+    def _delta_scan_root_folder(self) -> list[_Item]:
+        """Items under the default acceptance-test root folder (direct children + files)."""
+        try:
+            root_item = self.items[self.id_of("/DataBoar-Sintetico")]
+        except StopIteration:
+            return []
+        out: list[_Item] = []
+        stack = list(root_item.children)
+        while stack:
+            it = stack.pop()
+            out.append(it)
+            if it.is_folder:
+                stack.extend(it.children)
+        return out
+
+    def _delta(self, request: httpx.Request) -> httpx.Response:
+        token = request.url.params.get("deltatoken") or request.url.params.get(
+            "$deltatoken"
+        )
+        if token is not None and str(token) in self._expired_delta_tokens:
+            return _json(
+                410,
+                {
+                    "error": {
+                        "code": "resyncRequired",
+                        "message": f"token expired {SECRET}410",
+                    }
+                },
+            )
+        if self._delta_followup_pages:
+            page = self._delta_followup_pages.pop(0)
+            values = page if isinstance(page, list) else []
+            body: dict[str, Any] = {"value": values}
+        else:
+            items = self._delta_scan_root_folder()
+            body = {"value": [self._item_json(it) for it in items]}
+        self._delta_token_serial += 1
+        next_tok = str(self._delta_token_serial)
+        body["@odata.deltaLink"] = (
+            f"https://{GRAPH_HOST}/v1.0/me/drive/root/delta?$deltatoken={next_tok}"
+        )
+        return _json(200, body)
 
     def _children(self, request: httpx.Request, item: _Item) -> httpx.Response:
         if not item.is_folder:

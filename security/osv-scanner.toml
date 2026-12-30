@@ -2,3 +2,7 @@
 [[IgnoredVulns]]
 id = "PYSEC-2026-217"
 reason = "mariadb 1.1.14 — no PyPI fix yet; optional extra excluded from test-extras on 3.13; pip-audit ignore in ci.yml"
+
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+reason = "pillow 13.0.0 — no fixed release yet; crash needs ImageMath div/mod, unused here; operator-approved 2026-12-22; remove and raise the floor once fixed (#2639)"

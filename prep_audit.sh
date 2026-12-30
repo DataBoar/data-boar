@@ -55,8 +55,8 @@ apt-get install -y libxml2-dev libxslt1-dev zlib1g-dev
 echo -e "${GREEN}7. Verificando instalação do gerenciador 'uv'...${NC}"
 if ! command -v uv &>/dev/null; then
   echo "Instalando o gerenciador uv (pinned tarball + sha256, #1905)..."
-  UV_VERSION="0.11.2"
-  UV_SHA256="7ac2ca0449c8d68dae9b99e635cd3bc9b22a4cb1de64b7c43716398447d42981"
+  UV_VERSION="0.13.10"
+  UV_SHA256="bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c"
   UV_TARBALL="uv-x86_64-unknown-linux-gnu.tar.gz"
   UV_URL="https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${UV_TARBALL}"
   tmpdir="$(mktemp -d)"

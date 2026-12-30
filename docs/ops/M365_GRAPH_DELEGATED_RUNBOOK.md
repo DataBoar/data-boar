@@ -149,10 +149,10 @@ Checklist for Phase 0:
 
 | Failure (`reason`) | Likely cause |
 | --- | --- |
-| `auth_required` | The scan did not run from a terminal, or ran from the web dashboard, the API or a scheduler. Delegated sign-in needs a human; unattended scans need app-only mode ([#2262](https://github.com/DataBoar/data-boar/issues/2262), not available yet). |
+| `auth_required` | The scan did not run from a terminal, or ran from the web dashboard, the API or a scheduler. Delegated sign-in needs a human; unattended scans use app-only mode ([#2262](https://github.com/DataBoar/data-boar/issues/2262)) — see [M365_GRAPH_APP_ONLY_RUNBOOK.md](M365_GRAPH_APP_ONLY_RUNBOOK.md) (not tenant-validated). |
 | `auth_failed` "token endpoint error invalid_client (AADSTS7000218)" | "Allow public client flows" is No. |
 | `auth_failed` "Microsoft sign-in was declined" or "code expired" | The consent was refused, or the code was not entered in time. Run again. |
 | `auth_failed` in a work or school tenant | The tenant may block device code flow through conditional access (Microsoft-managed policy). This runbook covers personal accounts only. |
-| `config_error` citing `#2262` | `auth.mode: app_only` or `drive` other than `me`: not available yet. |
+| `config_error` on mode or drive | Wrong pairing: `auth.mode: delegated` requires `drive: me`; `auth.mode: app_only` requires `drive: users`. See [USAGE.md](../USAGE.md). |
 | `scope_violation` "download host not allowlisted" | The real download host is not in the allowlist. Record the suffix only and report it (P0-5). |
 | `skipped` "N items skipped: ..." | Items outside the rules (shortcuts, packages, other drive). Counts only, no names. |

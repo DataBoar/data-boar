@@ -23,7 +23,7 @@ Não comece a partir de vários trechos soltos: use **uma** amostra versionada e
 - **Bancos SQL**: PostgreSQL, MySQL, MariaDB, SQLite, Microsoft SQL Server, Oracle (via drivers SQLAlchemy).
 - **Power BI (opcional)**: Descubra workspaces, datasets e tabelas via Power BI REST API; amostragem com DAX. OAuth2 do Azure AD (credenciais de cliente). Achados na planilha **Database findings**; inventário na aba **Data source inventory**.
 - **Power Apps / Dataverse (opcional)**: Descubra entidades e atributos via Dataverse Web API; amostragem de linhas. OAuth2 do Azure AD (credenciais de cliente). Achados na planilha **Database findings**; inventário na aba **Data source inventory**.
-- **Armazenamento de objetos (Enterprise, opcional)**: `type: object_storage` com drivers `s3` ou `s3_compatible`; SigV4 no produto (sem extra `boto3`). Ver [Armazenamento de objetos](#armazenamento-de-objetos-classe-s3) e [USAGE.pt_BR.md](USAGE.pt_BR.md).
+- **Armazenamento de objetos (Enterprise, opcional)**: `type: object_storage` com drivers `s3`, `s3_compatible` ou `azure_blob`; SigV4 no produto (sem extra `boto3`). Ver [Armazenamento de objetos](#armazenamento-de-objetos-classe-s3) e [USAGE.pt_BR.md](USAGE.pt_BR.md).
 - **Compartilhamentos remotos (opcional)**: SharePoint on-prem, WebDAV, SMB/CIFS, NFS — por FQDN ou IP com credenciais na config; instale `.[shares]`.
 - **Microsoft Graph em modo delegado (`sharepoint_online`, Enterprise)**: uma pasta do OneDrive do usuário que entrou, entrada por device code num terminal; o CI usa Graph simulado; prova em OneDrive pessoal pelo conector está registrada em [m365_graph_onedrive_delegated_2260_2026-11-18.pt_BR.md](ops/evidence/m365_graph_onedrive_delegated_2260_2026-11-18.pt_BR.md) ([#2260](https://github.com/DataBoar/data-boar/issues/2260)).
 - **NoSQL (opcional)**: MongoDB, Redis — instale dependências opcionais: `uv pip install -e ".[nosql]"`.
@@ -108,6 +108,25 @@ uv sync
 # Ou com pip (dentro de um virtualenv ativado)
 pip install -e .
 ```
+
+Pelo PyPI, sem clone: `pipx install data-boar` (ou `pip install data-boar` dentro de um virtualenv).
+
+<!-- extras-quick:begin -->
+
+**Vai varrer um banco, um compartilhamento ou um formato especial? Acrescente o extra** ([catálogo completo](PACKAGING_EXTRAS.pt_BR.md)):
+
+| Você varre | Extra |
+|---|---|
+| PostgreSQL | `postgres` |
+| MySQL | `mysql` |
+| SQL Server | `mssql` |
+| Compartilhamentos de rede (SMB/CIFS, WebDAV) | `shares` |
+| Arquivos `.7z` | `compressed` |
+| Texto em imagens (OCR; instale também o programa `tesseract`) | `richmedia` |
+
+`pipx install "data-boar[postgres,shares]"` · já instalado: `pipx inject data-boar "data-boar[postgres]"`
+
+<!-- extras-quick:end -->
 
 ### Tab completion no Bash (opcional)
 
@@ -439,7 +458,7 @@ Orientação rápida para as mais comuns:
 - `--web` — sobe a API REST / dashboard em vez da varredura única (precisa do gate de transporte acima: `--allow-insecure-http` ou TLS).
 - `--port N` / `--host HOST` — bind do `--web` (padrão `127.0.0.1:8088`; `--host 0.0.0.0` só com controles de rede).
 - `--validate-config` — pré-voo dos alvos, sem varredura (exit 0 se OK).
-- `--reset-data` — **perigoso**: apaga sessões/achados/relatórios do SQLite (auditado em `data_wipe_log`).
+- `--reset-data` — **perigoso**: apaga sessões/achados/relatórios do SQLite; **preserva** `data_wipe_log` (auditoria append-only de operações de wipe) e `notification_send_log` (auditoria append-only de notificações do operador, ADR-0037). Operações de wipe são auditadas em `data_wipe_log`.
 
 Ao usar a API (`--web`), o servidor carrega a config de **`CONFIG_PATH`** (variável de ambiente) ou `config.yaml` no diretório de trabalho se `--config` não for informado na CLI.
 
@@ -474,7 +493,7 @@ Para **implantação**, **uso da API web** (com exemplos de requisição/respost
 
 ## Bancos e drivers suportados
 
-| Engine           | Driver (config)             | Extra opcional (`pip install 'data-boar[…]'`) | Nota                                                                                                                                  |
+| Engine           | Driver (config)             | Extra opcional (`pip install "data-boar[…]"`) | Nota                                                                                                                                  |
 | -----------      | --------------------------- | --------------------------------------------- | -------------------------                                                                                                             |
 | PostgreSQL       | `postgresql+psycopg2`       | `postgres`                                    | psycopg2-binary                                                                                                                       |
 | MySQL            | `mysql+pymysql`             | `mysql`                                       | pymysql (Python puro)                                                                                                                 |
@@ -487,7 +506,7 @@ Para **implantação**, **uso da API web** (com exemplos de requisição/respost
 | MongoDB          | `mongodb`                   | `nosql`                                       | pymongo                                                                                                                               |
 | Redis            | `redis`                     | `nosql`                                       | redis                                                                                                                                 |
 
-Para MongoDB/Redis, adicione um alvo com `type: database` e `driver: mongodb` ou `redis` (host, port, database/password conforme necessário). Instale dependências opcionais: `uv pip install -e ".[nosql]"`. Sem o extra, esses conectores gravam **`scan_failures.reason=missing_optional_dependency`** (não **`unreachable`**). Para Snowflake, adicione um alvo com `type: database` e `driver: snowflake` e instale o extra `.[bigdata]`. Para **todos os motores SQL** em lab/Docker: `uv pip install -e ".[sql-all]"` ou `pip install 'data-boar[sql-all]'`.
+Para MongoDB/Redis, adicione um alvo com `type: database` e `driver: mongodb` ou `redis` (host, port, database/password conforme necessário). Instale dependências opcionais: `uv pip install -e ".[nosql]"`. Sem o extra, esses conectores gravam **`scan_failures.reason=missing_optional_dependency`** (não **`unreachable`**). Para Snowflake, adicione um alvo com `type: database` e `driver: snowflake` e instale o extra `.[bigdata]`. Para **todos os motores SQL** em lab/Docker: `uv pip install -e ".[sql-all]"` ou `pip install "data-boar[sql-all]"`. Todos os extras, com dependência do sistema e licença: [catálogo de extras](PACKAGING_EXTRAS.pt_BR.md).
 
 **Amostragem Redis (#1348 Part B):** `SCAN` até `file_scan.sample_limit` chaves (padrão do engine **5**). Os nomes nessa janela são varridos juntos como contexto compartilhado. Nomes LOW amostram pelo `TYPE` (`GET` / `HSCAN` / `LRANGE` / `SSCAN` / `ZRANGE` / `XRANGE`). Tipos não suportados gravam **`redis_value_not_sampled`** (contagens JSON), não `unreachable`. O teto de payload `value_sample_limit` é o padrão do construtor (**100**); **não há chave YAML**. Preview: 500 caracteres. Achados: `table_name="keys"`, `column_name=<chave>`. Loopback/RFC1918 ainda precisam de `allow_private_networks: true`. Ver [USAGE.pt_BR.md](USAGE.pt_BR.md) (*Redis*).
 
@@ -685,11 +704,11 @@ Com `file_scan.use_content_type: true`, os conectores de **compartilhamento** us
 
 Para **uma única execução** sem alterar o config gravado: CLI **`--content-type-check`**, ou **`POST /scan`** / **`POST /start`** com **`content_type_check: true`**, ou a caixa no dashboard (mesma ideia que **`--scan-compressed`** / **`scan_compressed`** para arquivos compactados).
 
-## Armazenamento de objetos (classe S3)
+## Armazenamento de objetos (classe S3 e Azure Blob)
 
 <a id="armazenamento-de-objetos-classe-s3"></a>
 
-Leitura somente (**listagem** no estilo ListObjectsV2 + **GET** de objeto) em **um bucket**, depois o mesmo pipeline **`file_scan`** dos shares (extensões, compactados, SQLite como banco, mídia rica opcional). Tier **Enterprise** (`connector_s3_object_storage` e `connector_s3_compatible` na licença). Implementação: `connectors/object_storage_connector.py` (camada comum) + registro em `connectors/object_storage_driver.py`; drivers embutidos `s3` e `s3_compatible` em `connectors/object_storage_s3.py` com `s3_addressing.py` / `s3_sigv4.py` (**sem** extra `.[cloud]` / `botocore`).
+Leitura somente (**listagem** no estilo ListObjectsV2 + **GET** de objeto) em **um bucket**, depois o mesmo pipeline **`file_scan`** dos shares (extensões, compactados, SQLite como banco, mídia rica opcional). Tier **Enterprise** (`connector_s3_object_storage`, `connector_s3_compatible` e `connector_azure_blob` na licença). Implementação: `connectors/object_storage_connector.py` (camada comum) + registro em `connectors/object_storage_driver.py`; drivers embutidos `s3` e `s3_compatible` em `connectors/object_storage_s3.py` com `s3_addressing.py` / `s3_sigv4.py` (**sem** extra `.[cloud]` / `botocore`), e `azure_blob` em `connectors/object_storage_azure.py`.
 
 | Driver | Destino | Credenciais | Notas |
 | ------ | ------- | ----------- | ----- |
@@ -698,7 +717,23 @@ Leitura somente (**listagem** no estilo ListObjectsV2 + **GET** de objeto) em **
 
 **Contrato de rede:** um peer HTTPS fixado por alvo; DNS validado via `url_guard` compartilhado; **redirects nunca são seguidos**. Falhas e inventário usam frases fixas (sem texto do corpo do servidor nos achados). **Limites:** `max_objects`, `max_download_bytes`, `max_object_bytes`, timeouts de conexão/leitura; cada um pode ser `unlimited` de forma explícita (auditado). Varreduras parciais registram motivos em **Target coverage** no Excel (`report/generator.py`).
 
-**Situação.** Testes de aceitação e de driver usam **`tests/s3_fake.py`** (S3 simulado). Prova do operador contra **SeaweedFS 4.54** (Podman, TLS) em [object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md](ops/evidence/object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md). Amazon S3: prova do operador contra o serviço real em **2026-11-25** (sessão `882f4d7642da_20261125_172825`, ver [#2312](https://github.com/DataBoar/data-boar/issues/2312#issuecomment-7177171006)) com usuário IAM somente leitura. MinIO / R2: **não testados contra o serviço real** (compatíveis por desenho; prova no appliance do fornecedor fica com o operador). Desenho: `docs/desenho/2306.md`. Exemplos YAML: [USAGE.pt_BR.md](USAGE.pt_BR.md).
+**Situação.** Testes de aceitação e de driver usam **`tests/s3_fake.py`** (S3 simulado). Prova do operador contra **SeaweedFS 4.54** (Podman, TLS) em [object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md](ops/evidence/object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md). Amazon S3: prova do operador contra o serviço real em **2026-11-25** (sessão `882f4d7642da_20261125_172825`, ver [#2312](https://github.com/DataBoar/data-boar/issues/2312#issuecomment-7177171006)) com usuário IAM somente leitura. MinIO / R2: **não testados contra o serviço real** (compatíveis por desenho; prova no appliance do fornecedor fica com o operador). Desenho: `docs/desenho/2306.md`. Exemplos YAML: [USAGE.pt_BR.md](USAGE.pt_BR.md). Um gateway S3 do JuiceFS ce-v1.4.2 (Podman, HTTP sem TLS em loopback) também foi lido em **2026-12-12** com um CSV sintético, e as duas recusas sem as flags de liberação foram confirmadas ([#2519](https://github.com/DataBoar/data-boar/issues/2519)).
+
+#### Azure Blob Storage (`driver: azure_blob`, Enterprise)
+
+Listagem (List Blobs) e download (Get Blob), somente leitura, de um container, com o mesmo pipeline `file_scan`, os mesmos limites e o mesmo relatório de **Target coverage** dos drivers S3.
+
+| Chave | Significado |
+| --- | --- |
+| `account_name` | Conta de armazenamento (3 a 24 letras minúsculas ou dígitos); faz parte do hostname público, não é segredo |
+| `container_name` | Container a ler |
+| `prefix` | Opcional; defina quando o SAS ou o escopo de listagem exigir |
+| `endpoint_suffix` | Opcional, lista fechada: `core.windows.net` (padrão), `core.usgovcloudapi.net`, `core.chinacloudapi.cn` |
+| `auth.sas_token_from_env` | Nome da variável de ambiente com o SAS do container |
+
+**Credencial:** SAS de container só com leitura e listagem (`sp=rl`, `sr=c`), somente HTTPS (`spr=https`), com data de expiração. Entra ID ainda não é suportado ([#2368](https://github.com/DataBoar/data-boar/issues/2368)). Shared Key (`account_key_from_env`) tem defeito de assinatura conhecido e é recusada pela Azure ([#2369](https://github.com/DataBoar/data-boar/issues/2369)).
+
+**Situação:** testado contra o Azure Blob Storage real em **2026-11-25** (sessão `882f4d7642da_20261125_172825`, ver [#2312](https://github.com/DataBoar/data-boar/issues/2312#issuecomment-7177171006)), só com dados sintéticos, usando SAS de container. Os sufixos de nuvens soberanas são aceitos na configuração; não há teste registrado contra elas. Valide na sua conta antes de produção. Exemplo YAML: [USAGE.pt_BR.md](USAGE.pt_BR.md).
 
 **Validação de criptografia forte / controles (`scan.validate_crypto`, `--validate-crypto`):** Flag opt-in (desligada por padrão). Quando ativa via config, CLI, caixa no dashboard ou corpo da API **`validate_crypto: true`**, o motor liga a validação de criptografia forte nessa execução (CLI / API / dashboard sobrescrevem o config). Quando off ou ausente, esse caminho é ignorado — sem mudança de comportamento. **Fase 2 + Fase 3:** conectores honram opções de transporte e fazem probe; SQL/Mongo/Redis também aplicam inferência Fase 3 por padrão de nome (contagem por categoria em **`inferred_controls_summary`** — heurística; exige revisão humana). Grava **`crypto_controls_audit`**; planilha Excel **Crypto & controls** (detalhes allowlisted — sem segredos, tokens, URLs ou listas de identificadores). Ver [USAGE.pt_BR.md](USAGE.pt_BR.md) e [USAGE.md](USAGE.md) (*Strong crypto / controls*).
 
@@ -801,9 +836,13 @@ A conferência no Windows lê a ACL como identificadores de segurança (SIDs), n
 
 **Risco.** O refresh token vale 90 dias para esse tipo de cliente e se renova a cada uso ([refresh tokens](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens)); com `Files.Read`, o arquivo é uma credencial em repouso que lê o drive inteiro do usuário. Guarde-o em disco criptografado do host da varredura, fora de qualquer repositório ou backup que saia do host. Para revogar: apague o arquivo **e** revogue o consentimento como acima (conta pessoal, usuário de trabalho ou o administrador em Aplicativos empresariais).
 
-### Modo app-only: planejado, não entregue
+### Modo app-only: implementado, não validado
 
-Varreduras sem pessoa de um tenant de trabalho usariam acesso **app-only** com credencial de **certificado** e a permissão `Sites.Selected`, que limita o aplicativo aos conjuntos de sites (e, segundo a Microsoft, listas, pastas ou arquivos) que um administrador concede explicitamente ([visão geral das permissões Selected](https://learn.microsoft.com/en-us/graph/permissions-selected-overview)). Isso está **planejado** na [#2262](https://github.com/DataBoar/data-boar/issues/2262): **não entregue e não validado**. Hoje `auth.mode: app_only` falha com `config_error`.
+Varreduras sem pessoa em tenant de trabalho usam acesso **app-only** com credencial de **certificado** e permissões de aplicativo (padrão `Files.Read.All`; `Sites.Selected` documentado como opção futura, com prova em tenant — [visão geral das permissões Selected](https://learn.microsoft.com/en-us/graph/permissions-selected-overview)). Entregue na [#2262](https://github.com/DataBoar/data-boar/issues/2262) / T8.4: **`auth.mode: app_only`** com `drive: users`, apenas testes simulados — **não validado em nenhum tenant de cliente** (provas P-1 a P-11). Runbook do operador: [M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md](ops/M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md). Chaves de configuração: [USAGE.pt_BR.md](USAGE.pt_BR.md).
+
+### Governança (responsabilidade do cliente)
+
+O cliente é o **controlador**. A finalidade, a base legal, o escopo, a retenção dos resultados e qualquer aviso aos colaboradores são decisões do CISO, do DPO e do jurídico do cliente, e não da ferramenta. O leitor só lê, grava achados sem conteúdo e não decide nada sobre os dados. O texto completo, com as fontes oficiais e os passos da avaliação de impacto (LGPD art. 38 e GDPR art. 35), está em [M365_GRAPH_GOVERNANCE.pt_BR.md](ops/M365_GRAPH_GOVERNANCE.pt_BR.md). Nada ali promete conformidade; é evidência técnica, não aconselhamento jurídico.
 
 ## Adicionando novos conectores
 
@@ -818,9 +857,12 @@ Três recursos Pro+ compartilham uma única visão só de metadados de uma sess�
 | Planilha de evidências RoPA + JSON | `--export-ropa SESSION_ID` | `core/ropa_export.py` | `ropa_export` |
 | Export SARIF 2.1.0 | `--export-sarif SESSION_ID` | `core/sarif_export.py` | `findings_siem_push` |
 | Push pós-varredura para SIEM / webhook | `notifications.findings_push` | `core/findings_push.py`, gancho em `utils/notify.py` | `findings_siem_push` |
+| Incidentes ITSM pós-varredura (Jira / ServiceNow) | `notifications.itsm` | `core/itsm_outbound.py`, gancho `_maybe_sync_itsm` em `utils/notify.py` | `findings_siem_push` |
 
 - **Gate de tier:** as duas chaves são entradas explícitas `Tier.PRO_PLUS` em `FEATURE_TIER_MAP`. Os exports de CLI chamam `require_feature` e saem com **2** em tier inferior; o push é fail-soft (ignorado com aviso, auditado em `notification_send_log`). `Tier.OPEN` contorna como no restante.
-- **Validação de config:** `config/loader.py` valida `ropa:` (chaves desconhecidas rejeitadas, tamanhos limitados) e `notifications.findings_push` (regra https/loopback, sem credenciais embutidas, segredos literais recusados, `auth_env` com os prefixos de credencial e o gate de hosts do operador no modo estrito).
+- **Validação de config:** `config/loader.py` valida `ropa:` (chaves desconhecidas rejeitadas, tamanhos limitados), `notifications.findings_push` (regra https/loopback, sem credenciais embutidas, segredos literais recusados, `auth_env` com os prefixos de credencial e o gate de hosts do operador no modo estrito) e `notifications.itsm` (`normalize_itsm`: `provider` jira|servicenow, `project_key` obrigatório para Jira com `enabled`, mesmas regras de URL/auth de `base_url` que o push). O `payload_template` opcional mapeia nomes de campos de sessão e de achado permitidos para JSON do consumidor (`format` deve permanecer `json`); quando ausente, `core/findings_push.build_push_body` emite o envelope padrão `data-boar.findings-push` sem mudança. O adaptador `slack` exige só `webhook_env` (sem `url` no YAML); o loader recusa `url`, `auth_env`, `payload_template` e `format` diferente de `json` para esse adaptador.
+- **Saída ITSM:** `core/itsm_outbound.process_itsm_for_session` mapeia cada `FindingRecord` no escopo para Jira `POST /rest/api/3/issue` ou ServiceNow `POST /api/now/table/incident`; prioridade/urgência segue a sensibilidade. Dedupe por impressão digital em SQLite auxiliar (`itsm_ticket_links`); `on_duplicate: comment` envia comentário Jira ou `work_notes` no ServiceNow. Mesmo transporte HTTP pinado do push de achados; fail-soft (nunca bloqueia a varredura).
+- **Adaptador Slack (`adapter: slack`):** `core/findings_push._slack_push_bodies` monta um payload Block Kit de varredura concluída e um POST por achado **HIGH** novo no escopo (somente metadados de `FindingRecord`). A URL de saída vem em tempo de execução de `os.environ[webhook_env]`; `_auth_headers` fica vazio. Vários corpos reutilizam o mesmo transporte HTTP pinado e linhas de auditoria por tentativa que um POST único.
 - **Linha de base do delta:** a sessão anterior mais recente com status `completed` ou `completed_errors` e o mesmo `config_scope_hash` (quando ambos são conhecidos). Sem linha de base → campos de delta `null`.
 - **Transporte do push:** `http.client` com conexão fixada nos endereços validados pelo guarda SSRF (verificação TLS contra o nome de host configurado, TLS mínimo 1.2), sem redirecionamentos, leitura de resposta limitada, tentativas limitadas com backoff injetável (os testes não dormem).
 - **Testes:** todos offline (`http.server` em loopback, porta efêmera, certificado autoassinado para o caminho TLS); o SARIF é validado contra um subconjunto estrutural do schema 2.1.0.
@@ -1052,6 +1094,56 @@ A [ISO/IEC 27041](https://www.iso.org/standard/44405.html) trata se os **método
 ### Nota para o público CISO
 
 Validação independente e certificação explicam boa parte do custo de bancadas forenses comerciais (exemplos: **FTK**, **Magnet AXIOM**). O modelo **open-core** do Data Boar **não** afirma equivalência com esses produtos nem com imageadores listados no CFTT. É um caminho **complementar**: **código transparente** mais validação sintética **ADR-0007**, adequado a **inventário de PII e apoio a compliance**. *Laudo* oficial e aquisição de disco/RAM continuam com ferramentas e peritos DFIR ([ADR-0025](adr/ADR-0025-compliance-positioning-evidence-inventory-not-legal-conclusion-engine.md)).
+
+## T1 PostgreSQL features (posture, storage inventory, RAG detector)
+
+Essas funcionalidades enviadas no **épico #2410** e descritas no desenho **`docs/desenho/T1.6.md`** e no plano **`docs/plans/PLAN_POSTGRES_FAMILY_COMPAT.md`**.
+
+**Integração na varredura:** após o fim da amostragem de colunas de cada alvo PostgreSQL, o `SQLConnector` chama `collect_postgres_posture` quando `postgres_posture_allowed(config)` é verdadeiro (feature Enterprise `postgres_exposure_lens`). O resultado vai para `data_source_inventory`, o protocolo de inventário `postgresql_posture` e a planilha **PostgreSQL exposure** — não há chave YAML dedicada além de licenciamento / tier efetivo.
+
+### T1.3 — Postura / lente de exposição (Enterprise)
+
+A **lente de postura** (`core/postgres_posture.py`) roda após um scan SQL e enriquece `data_source_inventory.raw_details` com três sub-cargas: **exposição** (tabelas com RLS sinalizadas `public_readable`), **RAG** (tabelas com `vector` + `text` colunas) e **Fase A de Storage** (metadados de buckets Supabase). É **apenas-leitura no catalog do PostgreSQL**: consulta `pg_class`, `pg_policies`, `pg_proc` e `information_schema.table_privileges` usando o mesmo driver de leitura já usado pelo `SQLConnector` — sem amplificação de credenciais, sem mudança de schema, sem migração.
+
+- **Tier Enterprise:** a chave `postgres_exposure_lens` está definida como `Tier.ENTERPRISE` em `core/licensing/tier_features.py`; a funcionalidade está ativada por padrão no modo `open` e condicionada pelo tier efetivo em tiers restritos.
+- **Marcador `public_readable`:** quando uma tabela tem `relrowsecurity = false` (RLS desligado, o padrão do Postgres) e um achado de **sensibilidade HIGH**, a lente sinaliza `access_exposure_flag = public_readable`. Uma tabela com RLS e uma política permissiva (`USING (true)`) recebe `policy_risk = permissive_no_tenant`. Uma função `SECURITY DEFINER` cujo papel de grantee é ampla recebe `security_definer_exposed`. Um `PUBLIC` grant em `table_privileges` produz o mesmo flag `public_readable` (reutilizando o primitivo da issue #1083).
+- **Contrato fail-soft:** cada query da lente fica em seu próprio `try/except Exception`; uma falha transforma o status em `unavailable` com `error` definido pelo nome da exceção (nunca a mensagem da célula, no padrão #2370). As outras duas lentes continuam inalteradas.
+- **Somente catalogos:** a lente nunca lê dados de usuários — lê apenas metadados de catalog (`pg_class.relrowsecurity`, `pg_policies.qual`, `information_schema.table_privileges.grantee = 'PUBLIC'`). O flag `public_readable` significa "RLS está desligado ou o papel `PUBLIC` detém um grant: qualquer papel com acesso lê todas as linhas. É exposição na internet apenas onde uma camada de API (por exemplo Supabase PostgREST) serve a tabela. Este relatório é evidência, não conclusão jurídica." (nota fixa na planilha da aba).
+
+**Perguntas em aberto (para o PM; suposição adotada entre parênteses):**
+
+- **Q1** (cliente/produto) O marcador `public_readable` deve continuar com esse nome em Postgres não‑Supabase, ou o relatório deve mostrar o fato ("RLS off", "PUBLIC grant") em vez do rótulo? (Adotada: rótulo do T1.3 como está + nota fixa na aba. Se a resposta for "fato", muda o módulo T1.3 e as colunas da aba: R2.)
+- **Q2** (produto) Com a licença permitindo, a postura roda sempre ou só com opt‑in no config? (Adotada: sempre que o tier permite, como pede o aceite da #2432. Se for opt‑in, acrescenta‑se uma chave de config lida em `postgres_posture_allowed` e um DT.)
+- **Q3** (técnica) Na retomada, cobrir as tabelas concluídas antes lendo os achados HIGH da sessão no banco? (Adotada: não; `partial_resume` declarado.)
+
+### T1.4 — Inventário de Storage Supabase (Enterprise)
+
+Fase A do inventário de Storage Supabase (`core/postgres_storage_inventory.py`) lê as colunas de metadado de `storage.buckets` e uma amostra de `storage.objects` metadado — **nunca** corpos de objetos. É **fail-soft por design**: um `storage` schema ausente, erro de catalog ou falha HTTP significa "nenhuma linha / página vazia", nunca um scan quebrado. Fase B (content via a Storage API) fica fora do escopo deste suite de aceitação.
+
+- **Tier Enterprise:** a funcionalidade fica atrás da chave `postgres_exposure_lens` Enterprise; a query SQL e a fallback REST exigem ambos o allowlist de host `*.supabase.co` (review #2415).
+- **Consulta de buckets:** `_BUCKETS_QUERY` seleciona `id`, `name`, `public`, `file_size_limit` e `allowed_mime_types` em `storage.buckets` (schema Supabase atual; fixtures de aceitação alinhados nesta branch). A fase B (corpo de objetos via Storage API) continua fora da fase A de postura.
+- **Contrato fail-soft:** `_fetch_all` captura qualquer exceção e retorna `[]`; `_require_supabase_host` levanta `ValueError` se o host não for `*.supabase.co`; os caminhos REST fazem *stream-read* com caps de byte (review #2415) e abortam antes de bufferizar além do cap.
+
+### T1.5 — Detetor RAG / pgvector (Enterprise)
+
+O detetor RAG (`core/rag_table_detector.py`) sinaliza tabelas que têm tanto uma coluna `vector` (`udt_name = 'vector'`) quanto uma coluna text/varchar/bytea irmã na mesma tabela (o padrão "embedding + content"). Reutiliza `core/postgres_exposure_lens.py` da T1.3 para o sinal RLS / política permissiva. O detetor é **call‑scoped**: toda chamada sem o parâmetro `exposure_lens` sempre usa o módulo canonical default, nunca a lente que uma chamada anterior deixou para trás (review #2416).
+
+- **Tier Enterprise:** a funcionalidade fica atrás da chave `postgres_exposure_lens` Enterprise; no modo `open` roda por padrão; em tiers restritos fica condicionada pelo `effective_tier`.
+- **Caso positivo:** uma tabela com colunas `embedding vector(1536)` e `content text` é sinalizada como tabela RAG; o detetor também identifica a coluna text (a que vai para `scan_column`), nunca a coluna vector.
+- **Casos negativos:** uma tabela apenas de vector (sem irmã text) não é sinalizada; uma tabela apenas de text (sem coluna vector) não é sinalizada.
+- **Injeção de dependência call‑scope:** o detetor aceita um parâmetro `exposure_lens` (ou um constructor / setter de nível de módulo) para que o teste QA possa injetar um stub; uma chamada sem o parâmetro sempre usa o módulo canonical default, nunca a lente deixada para trás por uma chamada anterior.
+
+As perguntas em aberto do detetor RAG seguem as **Q1–Q3** da **T1.3** (lente de exposição); opt‑in de postura e `partial_resume` usam as mesmas respostas adotadas salvo DT futuro só para RAG.
+
+### T1.5b — Wiring da sonda de exposição em vetores (issue #2488)
+
+Módulo: `core/vector_exposure_probe.py`. Config: `config/loader.py` → `normalize_config` → `vector_probe` (`enabled`, `embedding_url`, `max_sample_rows`, `time_budget_seconds`).
+
+**Caminho do scan:** `AuditEngine` injeta `_vector_probe` no config do target SQL (`core/engine.py`). Depois que o `SQLConnector` grava achados de coluna, `_save_postgres_posture` chama `collect_postgres_posture(..., vector_probe=..., database_findings=get_findings()[0], target_name=...)`. `_run_rag` roda o detetor RAG e, com `enabled`, `enrich_rag_tables_for_posture`.
+
+**Caminho do relatório:** `report/generator.py` → `_postgres_posture_rows` adiciona nas linhas `Kind: rag_table` as colunas *Derived from PII*, *V2 score*, *V2 rows sampled*, *V2 nearest row ids*.
+
+V2 só roda quando `embedding_url` resolve para um cliente (hoje: `stub://<dim>` em testes/demo). Falhas são por tabela (`vector_probe_v2_status`) e não abortam a coleta de postura.
 
 ## Licença e direitos autorais
 

@@ -48,6 +48,23 @@ On Windows, the **recommended** flow for non-technical users is **pipx** — see
 
 **Linux via pipx:** on Debian/Ubuntu and Fedora with Python >=3.12 available, `pipx install data-boar` is usually direct. On the RHEL9 family and Alpine/musl there is one onboarding pre-step — see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) before `pipx install`.
 
+<!-- extras-quick:begin -->
+
+**Scanning a database, a share or a special format? Add its extra** ([full catalog](docs/PACKAGING_EXTRAS.md)):
+
+| You scan | Extra |
+|---|---|
+| PostgreSQL | `postgres` |
+| MySQL | `mysql` |
+| SQL Server | `mssql` |
+| Network shares (SMB/CIFS, WebDAV) | `shares` |
+| `.7z` archives | `compressed` |
+| Text in images (OCR; also install the `tesseract` program) | `richmedia` |
+
+`pipx install "data-boar[postgres,shares]"` · already installed: `pipx inject data-boar "data-boar[postgres]"`
+
+<!-- extras-quick:end -->
+
 **macOS via Homebrew (own tap):** `brew tap DataBoar/databoar && brew install data-boar`, then `data-boar --demo`. Uses Homebrew’s Python (pip into a venv) — not an embedded interpreter. Details: [docs/ops/HOMEBREW_TAP.md](docs/ops/HOMEBREW_TAP.md).
 
 Open [http://127.0.0.1:8088/en/](http://127.0.0.1:8088/en/) — demo findings already loaded (or `/pt-br/`).

@@ -97,6 +97,7 @@ _DATA_BOAR_LONG_OPTIONS: frozenset[str] = frozenset(
         "--ropa-output",
         "--sarif-output",
         "--scan-compressed",
+        "--scan-stdin",
         "--scan-stego",
         "--session",
         "--technician",

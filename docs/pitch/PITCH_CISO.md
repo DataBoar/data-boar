@@ -56,6 +56,16 @@ Git and similar VCS targets are an **emerging** evidence path (connector dogfood
 - Which findings require **legal** review before remediation tickets?
 - Are **minor-related** columns in scope for this sprint?
 
+## Microsoft 365: discovery without an agent
+
+Two states, kept apart on purpose. Do not present the second as if it were the first.
+
+**Delivered today (pilot, delegated mode, proven only on a personal OneDrive test account).** A read-only reader, run as a one-shot scan from a terminal by a user who signs in to their own account. It finds personal data in OneDrive files without installing an agent on any endpoint, and it does not change or label the files. Findings carry locations, data types and counts, not the content. Enterprise tier. Operator proof from **2026-11-18** is in [m365_graph_onedrive_delegated_2260_2026-11-18.md](../ops/evidence/m365_graph_onedrive_delegated_2260_2026-11-18.md); synthetic-folder proof (T8.1) is **pending**. It has **not** been tested on a work tenant or on SharePoint Online.
+
+**Roadmap (app-only, [#2262](https://github.com/DataBoar/data-boar/issues/2262): planned, not validated, no tenant).** Access granted by the tenant administrator to an application, for scheduled scans without an interactive sign-in. The design applies least privilege (minimum permissions; scope limited per site through `Sites.Selected` where the tenant allows it), an application identity by certificate with rotation and revocation, and zero trust (verify explicitly, assume breach, limit access in time and scope). The application's access is expected to appear in the tenant's audit log, under the administrator's control. That is the platform's expected behaviour; it must be confirmed on a real tenant before it is claimed.
+
+Full governance text, for your team and your DPO: [M365_GRAPH_GOVERNANCE.md](../ops/M365_GRAPH_GOVERNANCE.md).
+
 ## Next step
 
 - **Board narrative:** [PITCH_STAKEHOLDER.md](PITCH_STAKEHOLDER.md)

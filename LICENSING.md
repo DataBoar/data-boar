@@ -5,13 +5,14 @@
 ## Community (open-core)
 
 - **License:** BSD 3-Clause — see [LICENSE](LICENSE) (English text is authoritative). Convenience translation: [LICENSE.pt_BR.md](LICENSE.pt_BR.md).
-- **Scope:** Everything in this repository **outside** the `pro/` directory, unless a path carries its own explicit notice.
+- **Scope:** Open-core **software source** and documentation **outside** `pro/`, `api/static/mascot/`, `api/static/favicon.ico`, and paths with their own license file (for example `rust/boar_fast_filter/`).
+- **Brand assets:** Not covered by BSD-3 — see [TRADEMARK.md](TRADEMARK.md) and [docs/MASCOT.md](docs/MASCOT.md).
 
 ## Pro tier (`pro/`)
 
 - **License:** Proprietary / all rights reserved — see [`pro/LICENSE`](pro/LICENSE).
 - **Scope:** All source under `pro/` (including per-file copyright headers that point back to `pro/LICENSE`).
-- **Commercial model:** The final commercial license terms for `pro/` remain under active definition (tracked in issue [#1576](https://github.com/DataBoar/data-boar/issues/1576) and related planning docs). Until ratified, the default in `pro/LICENSE` governs.
+- **Commercial model:** The final commercial license terms for `pro/` remain under active definition (tracked in issue [#2457](https://github.com/DataBoar/data-boar/issues/2457) and related planning docs). Until ratified, the default in `pro/LICENSE` governs.
 
 ## Runtime license-key gate vs copyright boundary
 

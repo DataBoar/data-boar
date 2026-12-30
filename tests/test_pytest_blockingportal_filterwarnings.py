@@ -16,7 +16,7 @@ RETIRED_FILTER = (
 def test_pyproject_keeps_werror_without_blockingportal_ignore() -> None:
     data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
     opts = data["tool"]["pytest"]["ini_options"]
-    assert opts["addopts"] == "-v -W error"
+    assert opts["addopts"] == "-v -W error -m 'not pg_live'"
     filters = opts.get("filterwarnings") or []
     assert isinstance(filters, list)
     joined = "\n".join(filters)

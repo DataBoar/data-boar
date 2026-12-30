@@ -107,6 +107,19 @@ def test_dockerfile_extras_runtime_extension_point() -> None:
     assert "assert_in_artifact_imports" in smoke
 
 
+def test_dockerfiles_stay_lean_nosql_comes_from_extras_pack() -> None:
+    """#2518: published image stays lean; nosql is a /extras pack from a repo script."""
+    for dockerfile in (DOCKERFILE, REPO_ROOT / "Dockerfile.nogil"):
+        text = dockerfile.read_text(encoding="utf-8")
+        assert '"/app[sql-community,mssql,oracle]"' in text
+        assert "nosql" not in text
+    script = REPO_ROOT / "scripts" / "build_extras_pack.py"
+    assert script.is_file(), "nosql must ship via the /extras pack script"
+    body = script.read_text(encoding="utf-8")
+    assert "nosql" in body
+    assert "cp314t" in body
+
+
 def test_collect_runtime_rootfs_script_bundles_tls_and_db_libs() -> None:
     text = COLLECT_SCRIPT.read_text(encoding="utf-8")
     assert "ca-certificates.crt" in text
@@ -318,6 +331,37 @@ def test_docker_image_smoke_script_passes_on_built_image() -> None:
     if version:
         cmd.append(version)
     subprocess.run(cmd, check=True, cwd=REPO_ROOT)
+
+
+def test_dockerignore_excludes_feedbacks_folder() -> None:
+    """#2660 B1: a literal `docs/feedbacks` entry in .dockerignore does not
+    match the real folder `docs/feedbacks, reviews, comments and criticism/`,
+    so it silently failed to exclude it and `COPY . .` leaked ~1.2 GB of
+    non-tracked files into the build context. The entry must glob-match the
+    real directory name.
+    """
+    import fnmatch
+
+    # The real folder is gitignored (local-only, confidential) so it never exists
+    # in a CI checkout; take its exact name from the tracked .gitignore entry
+    # instead of globbing the local filesystem.
+    gitignore_text = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
+    match = re.search(r"^docs/(feedbacks[^/\n]*)/$", gitignore_text, re.MULTILINE)
+    assert match, (
+        "docs/feedbacks* entry is gone from .gitignore; update or drop this test"
+    )
+    rel = f"docs/{match.group(1)}"
+
+    dockerignore = REPO_ROOT / ".dockerignore"
+    patterns = [
+        line.strip()
+        for line in dockerignore.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith(("#", "!"))
+    ]
+    assert any(
+        fnmatch.fnmatch(rel, pattern) or fnmatch.fnmatch(f"{rel}/", pattern)
+        for pattern in patterns
+    ), f"no .dockerignore pattern matches {rel!r}; it would leak into the build context"
 
 
 def test_compose_data_boar_healthcheck_is_exec_form() -> None:

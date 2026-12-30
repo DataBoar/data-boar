@@ -199,6 +199,12 @@ Class: override.
 Integer (built-in default 0).
 An invalid integer is ignored and the configuration value is kept.
 Class: override.
+.TP
+.B RATE_LIMIT_SCAN_TEXT_PER_MINUTE
+Integer, minimum 1 (built-in default 30).
+Limit of POST /scan\-text requests per minute.
+An invalid integer is ignored and the configuration value is kept.
+Class: override.
 .
 .SS SQL sampling
 .TP
@@ -309,6 +315,21 @@ Service name reported to the OTLP collector, following the OpenTelemetry convent
 (built-in default
 .IR data\-boar ).
 There is no configuration key for it.
+Class: fallback.
+.
+.SS Demonstration scripts
+.TP
+.B DATABASE_URL
+SQLAlchemy database URL for
+.BR scripts/demo_vector_probe.py ,
+the read-only vector-exposure posture demo.
+Apply the synthetic pgvector fixture under
+.IR tests/fixtures/pgvector_synthetic/schema.sql
+before pointing this URL at a database; use a laboratory or fixture instance only, not production data.
+The same value may be passed as
+.B \-\-database-url
+on the command line.
+When unset, the script prints setup instructions and exits without connecting.
 Class: fallback.
 .
 .SS Variables set by the program (do not set)

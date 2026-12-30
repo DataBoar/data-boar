@@ -170,7 +170,8 @@ def get_rust_regex_stage_status(cfg: dict[str, Any] | None) -> dict[str, Any]:
     Returns a dict with keys: ``active``, ``name``, ``backend``, ``tier``,
     ``reason``, ``engine``, ``rust_accelerator_installed``, ``accelerated_count``,
     ``translated_count``, ``python_fallback_count``, ``rust_only_count``,
-    ``python_fallback_reasons``, ``rust_only_patterns``.
+    ``python_fallback_reasons``, ``rust_only_patterns``; plus ``hint`` only when
+    ``reason == "rust_extension_missing"`` (task 5.12).
     """
     # Check env override first
     if os.environ.get("DATA_BOAR_PREFILTER", "").strip().lower() in (
@@ -196,4 +197,14 @@ def get_rust_regex_stage_status(cfg: dict[str, Any] | None) -> dict[str, Any]:
 
     patterns = _build_patterns_from_config(cfg)
     _stage, status = build_rust_regex_stage(patterns, licensing_config=cfg)
-    return status.to_prefilter_dict()
+    out = status.to_prefilter_dict()
+    if out.get("reason") == "rust_extension_missing":
+        # Actionable text for PyPI/pipx installs (task 5.12, C6); reason codes unchanged.
+        from core.extras_runtime import EXTRAS_CATALOG_URL
+
+        out["hint"] = (
+            "The Rust accelerator (boar_fast_filter, Pro+) is not distributed on PyPI; "
+            "this install runs the Python regex path (fail-soft). Distribution "
+            f'channel: see the "Rust accelerator" note in {EXTRAS_CATALOG_URL}'
+        )
+    return out

@@ -43,7 +43,7 @@ from collections import deque
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import httpx
 
@@ -56,10 +56,13 @@ from connectors.filesystem_connector import (
 )
 from core.about import get_http_user_agent
 from core.archives import (
+    archive_temp_suffix,
     default_compressed_extensions,
     is_supported_archive,
     normalize_compressed_extensions,
+    path_has_compressed_extension,
 )
+from connectors import m365_app_only_auth
 from core.connector_registry import register
 from core.content_type import (
     choose_effective_pdf_extension,
@@ -205,6 +208,10 @@ def install_download_log_filter(suffixes: Any) -> None:
 # ----------------------------------------------------------------------------
 
 
+_DELTA_STATE_MARKER = "databoar-m365-graph-delta"
+_DELTA_STATE_VERSION = "1"
+
+
 class _Settings(NamedTuple):
     tenant: str
     client_id: str
@@ -225,6 +232,95 @@ class _Settings(NamedTuple):
     throttle_max_wait: int
     include_names: frozenset[str]
     token_cache_path: Path | None
+    mode: str
+    assertion_lifetime: int
+    cred_paths: m365_app_only_auth.AppOnlyCredentialPaths | None
+    users: m365_app_only_auth.AppOnlyUserScope | None
+    sync_mode: str
+    delta_state_path: Path | None
+
+
+def _parse_sync_settings(cfg: dict[str, Any]) -> tuple[str, Path | None]:
+    """Optional ``sync`` block: ``full`` (default) or ``delta`` with a state file path."""
+    sync = cfg.get("sync")
+    if sync is None:
+        return "full", None
+    if not isinstance(sync, dict):
+        raise _config_error("sync must be a mapping")
+    mode = sync.get("mode", "full")
+    if mode == "full":
+        return "full", None
+    if mode != "delta":
+        raise _config_error("sync.mode must be 'full' or 'delta'")
+    raw = sync.get("delta_state_path")
+    if not isinstance(raw, str) or not raw or not os.path.isabs(raw):
+        raise _config_error("sync.delta_state_path must be an absolute file path")
+    return "delta", Path(raw).resolve()
+
+
+def _load_delta_state(
+    path: Path, *, graph_host: str, graph_prefix: bytes
+) -> dict[str, str]:
+    if not os.path.lexists(path):
+        return {}
+    from core.l3_transformed_rows import L3ContainmentError, verify_owner_containment
+
+    try:
+        verify_owner_containment(path)
+        raw = path.read_text(encoding="utf-8")
+        data = json.loads(raw)
+    except (OSError, ValueError, L3ContainmentError):
+        return {}
+    if (
+        not isinstance(data, dict)
+        or data.get("format") != _DELTA_STATE_MARKER
+        or data.get("version") != _DELTA_STATE_VERSION
+    ):
+        return {}
+    drives = data.get("drives")
+    if not isinstance(drives, dict):
+        return {}
+    out: dict[str, str] = {}
+    for key, link in drives.items():
+        if not isinstance(key, str) or not isinstance(link, str):
+            continue
+        safe = _safe_next_link(link, graph_host, graph_prefix)
+        if safe is not None:
+            out[key] = str(safe)
+    return out
+
+
+def _save_delta_state(
+    path: Path,
+    drives: dict[str, str],
+    *,
+    graph_host: str,
+    graph_prefix: bytes,
+) -> None:
+    from core.l3_transformed_rows import L3ContainmentError, persist_l3_body
+
+    safe: dict[str, str] = {}
+    for key, link in drives.items():
+        if not isinstance(key, str) or not isinstance(link, str):
+            continue
+        url = _safe_next_link(link, graph_host, graph_prefix)
+        if url is not None:
+            safe[key] = str(url)
+    parent = path.parent
+    try:
+        if not os.path.lexists(parent):
+            os.mkdir(parent, stat.S_IRWXU)
+            os.chmod(parent, stat.S_IRWXU)
+        body = json.dumps(
+            {
+                "format": _DELTA_STATE_MARKER,
+                "version": _DELTA_STATE_VERSION,
+                "drives": safe,
+            }
+        )
+        persist_l3_body(path, body)
+    except (OSError, L3ContainmentError):
+        return
 
 
 def _config_error(message: str) -> SharePointOnlineError:
@@ -428,6 +524,8 @@ CACHE_UNRECOGNISED_MESSAGE = (
 
 def _token_cache_path(auth: dict[str, Any]) -> Path | None:
     """Optional refresh-token cache (the only optional key; absent = memory only)."""
+    from connectors.git_utils import git_ancestor_problem
+
     if "token_cache_path" not in auth:
         return None
     if not _posix_file_permissions():
@@ -440,9 +538,9 @@ def _token_cache_path(auth: dict[str, Any]) -> Path | None:
     parent = path.parent
     if path.name in ("", ".", ".."):
         raise _cache_refused("it must name a file")
-    for ancestor in (parent, *parent.parents):
-        if os.path.lexists(ancestor / ".git"):
-            raise _cache_refused("it is inside a git repository")
+    git_problem = git_ancestor_problem(path)
+    if git_problem:
+        raise _cache_refused(git_problem)
     if os.path.lexists(parent):
         problem = _private_dir_problem(parent)
         if problem:
@@ -468,19 +566,70 @@ def _validate(cfg: dict[str, Any]) -> _Settings:
     """Validate the target YAML; every key is required and nothing is assumed."""
     from core.connector_registry import missing_required_keys
 
-    missing = missing_required_keys(cfg, REQUIRED_KEYS)
-    if missing:
-        raise _config_error(
-            f"required key {missing[0]} is missing (sharepoint_online has no defaults)"
-        )
     auth = cfg.get("auth")
     if not isinstance(auth, dict):
         raise _config_error("auth must be a mapping")
     mode = auth.get("mode")
     if mode == "app_only":
-        raise _config_error("auth.mode app_only is not available yet (#2262)")
+        graph_root, graph_host, graph_prefix = _graph_base(cfg)
+        try:
+            users, cred_paths = m365_app_only_auth.validate_app_only_target(
+                cfg, graph_host=graph_host
+            )
+        except ValueError as problem:
+            raise _config_error(str(problem)) from None
+        suffixes = cfg.get("download_host_suffixes")
+        if (
+            not isinstance(suffixes, list)
+            or not suffixes
+            or not all(
+                isinstance(x, str) and _HOST_SUFFIX.fullmatch(x.lower())
+                for x in suffixes
+            )
+        ):
+            raise _config_error(
+                "download_host_suffixes must be a non-empty list of suffixes that start "
+                "with a dot and have at least two labels"
+            )
+        _operator_approves_hosts(cfg)
+        sync_mode, delta_state_path = _parse_sync_settings(cfg)
+        return _Settings(
+            tenant=str(auth.get("tenant")),
+            client_id=str(auth.get("client_id")),
+            login_host=str(auth.get("login_host")).lower(),
+            scopes=str(auth.get("scopes")),
+            graph_root=graph_root,
+            graph_host=graph_host,
+            graph_prefix=graph_prefix,
+            download_suffixes=tuple(x.lower() for x in suffixes),
+            root_folder=users.root_folder,
+            root_segments=users.root_segments,
+            root_folder_id=None,
+            include_names=_include_names(cfg.get("include_names")),
+            token_cache_path=None,
+            max_depth=_int_key(cfg, "max_depth", 1, 256),
+            max_file_bytes=_int_key(cfg, "max_file_bytes", 1, 2 * 1024**3),
+            page_size=_int_key(cfg, "page_size", 1, 1000),
+            max_pages=_int_key(cfg, "max_pages_per_folder", 1, 1_000_000),
+            http_timeout=_int_key(cfg, "http_timeout_seconds", 1, 600),
+            throttle_max_wait=_int_key(cfg, "throttle_max_wait_seconds", 1, 600),
+            mode="app_only",
+            assertion_lifetime=cred_paths.assertion_lifetime_seconds,
+            cred_paths=cred_paths,
+            users=users,
+            sync_mode=sync_mode,
+            delta_state_path=delta_state_path,
+        )
+
+    missing = missing_required_keys(cfg, REQUIRED_KEYS)
+    if missing:
+        raise _config_error(
+            f"required key {missing[0]} is missing (sharepoint_online has no defaults)"
+        )
     if mode != "delegated":
         raise _config_error("auth.mode must be 'delegated'")
+    if cfg.get("drive") == "users":
+        raise _config_error("drive users requires auth.mode app_only")
     tenant = auth.get("tenant")
     if not isinstance(tenant, str) or not _TENANT.fullmatch(tenant):
         raise _config_error(
@@ -532,6 +681,7 @@ def _validate(cfg: dict[str, Any]) -> _Settings:
             raise _config_error("root_folder_id has an invalid format")
         root_folder_id = raw_id
 
+    sync_mode, delta_state_path = _parse_sync_settings(cfg)
     return _Settings(
         tenant=tenant,
         client_id=client_id,
@@ -552,6 +702,12 @@ def _validate(cfg: dict[str, Any]) -> _Settings:
         max_pages=_int_key(cfg, "max_pages_per_folder", 1, 1_000_000),
         http_timeout=_int_key(cfg, "http_timeout_seconds", 1, 600),
         throttle_max_wait=_int_key(cfg, "throttle_max_wait_seconds", 1, 600),
+        mode="delegated",
+        assertion_lifetime=0,
+        cred_paths=None,
+        users=None,
+        sync_mode=sync_mode,
+        delta_state_path=delta_state_path,
     )
 
 
@@ -604,6 +760,13 @@ def _oauth_failure(body: dict[str, Any], status: int) -> SharePointOnlineError:
     return SharePointOnlineError("auth_failed", f"token endpoint error {error}{suffix}")
 
 
+def _unread_user_entry(guid: str) -> ScopeEntry:
+    """App-only ``list_scope()``: a user whose drive was not read (account not
+    confirmed, or a 403 on the drive). The entry is the user's, never a folder
+    under ``users.root_folder`` (design T8.4 §4 item 9)."""
+    return ScopeEntry(f"onedrive:users/{guid}", 0, "folder", "permission_denied")
+
+
 def _status_failure(status: int, where: str) -> SharePointOnlineError:
     if status == 403:
         return SharePointOnlineError(
@@ -651,6 +814,9 @@ def _safe_next_link(link: Any, host: str, prefix: bytes) -> httpx.URL | None:
         or not path.startswith(prefix)
         or b".." in path.split(b"/")
         or b"%2e" in path.lower()
+        or b"%2f" in path.lower()
+        or b"%5c" in path.lower()
+        or b"\\" in path
     ):
         return None
     return url
@@ -730,8 +896,14 @@ class SharePointOnlineConnector:
         self._settings: _Settings | None = None
         self._tokens: _Tokens | None = None
         self._drive_id: str = ""
+        # app-only, root_folder "/": the drive root may lack parentReference.driveId
+        # (design T8.4 §4.3, P-10); then the first child gives the reference.
+        self._drive_id_from_first_child = False
         self._tmpdir: str | None = None
         self._user_agent = get_http_user_agent()
+        self._drive_api_prefix: str = "me/drive"
+        self._display_user_guid: str = ""
+        self._app_only_extra: dict[str, int] | None = None
 
         fs_opts = target_config.get("file_scan") or {}
         self.scan_compressed = bool(fs_opts.get("scan_compressed"))
@@ -772,15 +944,21 @@ class SharePointOnlineConnector:
 
     def run(self) -> None:
         """Scan the configured folder; every failure becomes ``save_failure``."""
-        counts = dict.fromkeys(IGNORED_REASONS, 0)
+        counts: dict[str, int] = {reason: 0 for reason in IGNORED_REASONS}
         stats = {"listed": 0, "downloaded": 0, "depth_limited": 0}
         try:
             client = self._session()
             try:
                 self._tmpdir = tempfile.mkdtemp(prefix="databoar-m365-")
                 _restrict_temp_dir(self._tmpdir)
-                for item in self._walk(client, stats):
-                    self._handle_item(client, item, counts, stats)
+                if self._settings is not None and self._settings.mode == "app_only":
+                    self._run_app_only_scan(client, counts, stats)
+                elif self._settings is not None and self._settings.sync_mode == "delta":
+                    for item in self._walk_delta(client, stats):
+                        self._handle_item(client, item, counts, stats)
+                else:
+                    for item in self._walk(client, stats):
+                        self._handle_item(client, item, counts, stats)
             finally:
                 client.close()
             ignored = sum(counts.values())
@@ -815,6 +993,55 @@ class SharePointOnlineConnector:
         try:
             client = self._session()
             try:
+                settings = self._settings
+                if (
+                    settings is not None
+                    and settings.mode == "app_only"
+                    and settings.users is not None
+                ):
+                    entries: list[ScopeEntry] = []
+                    extra = {
+                        "not_a_user": 0,
+                        "disabled": 0,
+                        "no_drive": 0,
+                        "excluded": 0,
+                    }
+                    users_scope = settings.users
+                    user_ids = self._app_only_user_ids(client, extra)
+                    self._app_only_extra = extra
+                    for guid in user_ids:
+                        self._display_user_guid = guid
+                        self._drive_api_prefix = f"users/{guid}/drive"
+                        if not users_scope.include_disabled:
+                            enabled = self._app_only_account_enabled(client, guid)
+                            if enabled is False:
+                                extra["disabled"] += 1
+                                continue
+                            if enabled is None:
+                                # design T8.4 §4 item 9 (DEC-A8): not read, shown
+                                # as a user entry; the other users are listed
+                                entries.append(_unread_user_entry(guid))
+                                continue
+                        try:
+                            for item in self._walk(client, stats):
+                                entries.append(
+                                    ScopeEntry(
+                                        item.display_path,
+                                        item.size,
+                                        item.kind,
+                                        item.skipped_reason,
+                                    )
+                                )
+                        except SharePointOnlineError as failure:
+                            if failure.reason == "not_found":
+                                extra["no_drive"] += 1
+                                continue
+                            if failure.reason == "permission_denied":
+                                entries.append(_unread_user_entry(guid))
+                                continue
+                            raise
+                    self._app_only_extra = None
+                    return entries
                 return [
                     ScopeEntry(i.display_path, i.size, i.kind, i.skipped_reason)
                     for i in self._walk(client, stats)
@@ -841,18 +1068,20 @@ class SharePointOnlineConnector:
     def _session(self) -> httpx.Client:
         self._settings = _validate(self.config)
         install_download_log_filter(self._settings.download_suffixes)
-        cached = self._load_cache()
-        if cached is None and not self._interactive_allowed():
-            raise SharePointOnlineError("auth_required", AUTH_REQUIRED_MESSAGE)
         client = self._open_api_client()
         try:
-            if cached is not None:
-                # Renew from the cache: no device code, no new MFA.
-                self._tokens = _Tokens("", cached, self._monotonic())
-                cached = None
-                self._renew(client)
+            if self._settings.mode == "app_only":
+                self._app_only_fetch_token(client)
             else:
-                self._device_code_sign_in(client)
+                cached = self._load_cache()
+                if cached is None and not self._interactive_allowed():
+                    raise SharePointOnlineError("auth_required", AUTH_REQUIRED_MESSAGE)
+                if cached is not None:
+                    self._tokens = _Tokens("", cached, self._monotonic())
+                    cached = None
+                    self._renew(client)
+                else:
+                    self._device_code_sign_in(client)
         except BaseException:
             client.close()
             raise
@@ -1021,6 +1250,21 @@ class SharePointOnlineConnector:
         stream: bool = False,
     ) -> httpx.Response:
         """Send with the 429/503 and 5xx policies (section 6 of the design)."""
+        settings = self._settings
+        if settings is not None:
+            problem = m365_app_only_auth.check_request_allowed(
+                mode=settings.mode,
+                method=request.method,
+                url=request.url,
+                tenant=settings.tenant,
+                login_host=settings.login_host,
+                graph_host=settings.graph_host,
+                graph_prefix=settings.graph_prefix,
+                download_suffixes=settings.download_suffixes,
+                allow_delta=settings.sync_mode == "delta",
+            )
+            if problem:
+                raise SharePointOnlineError("scope_violation", problem)
         prefix = f"{where}: " if where else ""
         cap = self._settings.throttle_max_wait if self._settings else 120
         throttled = 0
@@ -1065,6 +1309,191 @@ class SharePointOnlineConnector:
             raise SharePointOnlineError("auth_failed", SIGN_IN_EXPIRED_MESSAGE)
         self._sleep(seconds)
 
+    def _app_only_fetch_token(self, client: httpx.Client) -> None:
+        settings = self._settings
+        if settings is None or settings.cred_paths is None:
+            raise _config_error("app_only mode has no credential configured")
+        # The key is opened (every file control again), used and dropped inside
+        # sign_client_assertion; it is never kept on the connector (design T8.4 §3).
+        try:
+            assertion = m365_app_only_auth.sign_client_assertion(
+                settings.cred_paths,
+                client_id=settings.client_id,
+                tenant=settings.tenant,
+                login_host=settings.login_host,
+            )
+        except ValueError as problem:
+            raise _config_error(str(problem)) from None
+        status, body = self._login_post(
+            client,
+            "token",
+            {
+                "grant_type": "client_credentials",
+                "client_id": settings.client_id,
+                "scope": settings.scopes,
+                "client_assertion_type": m365_app_only_auth.ASSERTION_TYPE,
+                "client_assertion": assertion,
+            },
+        )
+        if status != 200:
+            raise _oauth_failure(body, status)
+        self._store_app_only_token(body)
+
+    def _store_app_only_token(self, body: dict[str, Any]) -> None:
+        access = body.get("access_token")
+        if not isinstance(access, str) or not access:
+            raise SharePointOnlineError(
+                "auth_failed", "token endpoint returned no access token"
+            )
+        lifetime = _bounded_int(body.get("expires_in"), 1, 86_400, 3600)
+        self._tokens = _Tokens(access, None, self._monotonic() + lifetime)
+
+    def _run_app_only_scan(
+        self, client: httpx.Client, counts: dict[str, int], stats: dict[str, int]
+    ) -> None:
+        if self._settings is None or self._settings.users is None:
+            raise SharePointOnlineError(
+                "config_error", "app_only scan needs validated settings with users"
+            )
+        users_scope = self._settings.users
+        extra = {"not_a_user": 0, "disabled": 0, "no_drive": 0, "excluded": 0}
+        user_ids = self._app_only_user_ids(client, extra)
+        self._app_only_extra = extra
+        unconfirmed = 0
+        try:
+            for guid in user_ids:
+                self._display_user_guid = guid
+                self._drive_api_prefix = f"users/{guid}/drive"
+                if not users_scope.include_disabled:
+                    enabled = self._app_only_account_enabled(client, guid)
+                    if enabled is False:
+                        extra["disabled"] += 1
+                        continue
+                    if enabled is None:
+                        unconfirmed += 1
+                        continue
+                try:
+                    for item in self._walk(client, stats):
+                        self._handle_item(client, item, counts, stats)
+                except SharePointOnlineError as failure:
+                    if failure.reason == "not_found":
+                        extra["no_drive"] += 1
+                        continue
+                    if failure.reason == "permission_denied":
+                        self._save_failure(failure.reason, failure.detail)
+                        continue
+                    raise
+        finally:
+            # design T8.4 §4.2: written once per target, with the count, even when
+            # a later user ends the target
+            if unconfirmed:
+                self._save_failure(
+                    "permission_denied",
+                    "cannot confirm the account is enabled "
+                    f"(users.include_disabled is false): {unconfirmed} "
+                    + ("user" if unconfirmed == 1 else "users"),
+                )
+        self._app_only_extra = None
+        parts = [f"{k}={v}" for k, v in extra.items() if v]
+        if parts:
+            self._save_failure("skipped", ", ".join(parts))
+
+    def _app_only_user_ids(
+        self, client: httpx.Client, extra: dict[str, int]
+    ) -> list[str]:
+        settings = self._settings
+        if settings is None or settings.users is None:
+            raise _config_error("app_only mode has no users scope")
+        scope = settings.users
+        if scope.source == "list":
+            return list(scope.user_ids)
+        if scope.group_id is None:
+            raise _config_error("users.group_id is required when users.source is group")
+        members: list[str] = []
+        url = httpx.URL(
+            f"{settings.graph_root}/groups/{quote(scope.group_id, safe='')}/members"
+        )
+        seen_links = {str(url)}
+        pages = 0
+        while True:
+            body = self._graph_json(client, url, "users.group_id")
+            pages += 1
+            values = body.get("value")
+            if not isinstance(values, list):
+                raise SharePointOnlineError(
+                    "scope_violation",
+                    "users.group_id: 200 response without a list 'value' is a scope violation",
+                )
+            rows = values
+            for row in rows:
+                if not isinstance(row, dict):
+                    extra["not_a_user"] += 1
+                    continue
+                if row.get("@odata.type") != m365_app_only_auth.GRAPH_USER_TYPE:
+                    extra["not_a_user"] += 1
+                    continue
+                uid = row.get("id")
+                if isinstance(uid, str) and _GUID.fullmatch(uid):
+                    members.append(uid)
+                else:
+                    extra["not_a_user"] += 1
+            # design T8.4 §4.1: fail before reading any file, and before reading
+            # more pages, as soon as the group is known to be over the limit
+            if len(members) > scope.max_users:
+                raise _config_error("the group has more users than users.max_users")
+            link = body.get("@odata.nextLink")
+            if link is None:
+                break
+            if not rows:
+                raise SharePointOnlineError(
+                    "scope_violation",
+                    "users.group_id: empty page with @odata.nextLink rejected",
+                )
+            next_url = _safe_next_link(link, settings.graph_host, settings.graph_prefix)
+            if next_url is None or str(next_url) in seen_links:
+                raise SharePointOnlineError(
+                    "scope_violation",
+                    "users.group_id: unexpected @odata.nextLink rejected",
+                )
+            if pages >= settings.max_pages:
+                raise SharePointOnlineError(
+                    "scope_violation",
+                    "users.group_id: too many pages in the members listing",
+                )
+            seen_links.add(str(next_url))
+            url = next_url
+        return members
+
+    def _app_only_account_enabled(self, client: httpx.Client, guid: str) -> bool | None:
+        settings = self._settings
+        if settings is None:
+            raise SharePointOnlineError(
+                "config_error", "app_only account check needs validated settings"
+            )
+        url = httpx.URL(
+            f"{settings.graph_root}/users/{quote(guid, safe='')}"
+            "?$select=id,accountEnabled"
+        )
+        resp = self._graph_get(client, url, where=guid)
+        try:
+            if resp.status_code == 403:
+                return None
+            if resp.status_code != 200:
+                return None
+            body = resp.json()
+        except ValueError:
+            return None
+        finally:
+            resp.close()
+        if not isinstance(body, dict):
+            return None
+        enabled = body.get("accountEnabled")
+        if enabled is True:
+            return True
+        if enabled is False:
+            return False
+        return None
+
     def _login_post(
         self,
         client: httpx.Client,
@@ -1073,7 +1502,10 @@ class SharePointOnlineConnector:
         *,
         deadline: float | None = None,
     ) -> tuple[int, dict[str, Any]]:
-        assert self._settings is not None
+        if self._settings is None:
+            raise SharePointOnlineError(
+                "config_error", "settings not validated before login post"
+            )
         request = client.build_request(
             "POST",
             f"https://{self._settings.login_host}/{self._settings.tenant}/"
@@ -1099,7 +1531,10 @@ class SharePointOnlineConnector:
     def _device_code_sign_in(self, client: httpx.Client) -> None:
         if not self._interactive_allowed():
             raise SharePointOnlineError("auth_required", AUTH_REQUIRED_MESSAGE)
-        assert self._settings is not None
+        if self._settings is None:
+            raise SharePointOnlineError(
+                "config_error", "settings not validated before device code sign in"
+            )
         with _DEVICE_CODE_LOCK:
             started = self._monotonic()
             status, body = self._login_post(
@@ -1122,6 +1557,11 @@ class SharePointOnlineConnector:
             lifetime = _bounded_int(body.get("expires_in"), 60, 1800, 900)
             interval = _bounded_int(body.get("interval"), 1, 60, 5)
             deadline = started + lifetime
+            if not (isinstance(verification_uri, str) and isinstance(user_code, str)):
+                raise SharePointOnlineError(
+                    "unreachable",
+                    "verification_uri/user_code not strings after validation",
+                )
             self._prompt(verification_uri, user_code, lifetime)
             form = {
                 "grant_type": DEVICE_CODE_GRANT,
@@ -1193,7 +1633,14 @@ class SharePointOnlineConnector:
         if tokens is None:
             raise SharePointOnlineError("auth_failed", TOKEN_REJECTED_MESSAGE)
         now = self._monotonic()
-        if tokens.refresh is not None:
+        if self._settings is None:
+            raise SharePointOnlineError(
+                "config_error", "settings not validated before access token refresh"
+            )
+        if self._settings.mode == "app_only":
+            if now >= tokens.expires_at - REFRESH_MARGIN_SECONDS:
+                self._app_only_fetch_token(client)
+        elif tokens.refresh is not None:
             if now >= tokens.expires_at - REFRESH_MARGIN_SECONDS:
                 self._renew(client)
         elif now >= tokens.expires_at:
@@ -1204,6 +1651,9 @@ class SharePointOnlineConnector:
     def _renew(self, client: httpx.Client) -> None:
         """Refresh grant; the new refresh token replaces (and drops) the old one."""
         assert self._settings is not None and self._tokens is not None
+        if self._settings.mode == "app_only":
+            self._app_only_fetch_token(client)
+            return
         refresh = self._tokens.refresh
         if refresh is None:
             self._sign_in_again(client)
@@ -1244,6 +1694,11 @@ class SharePointOnlineConnector:
         stream: bool = False,
     ) -> httpx.Response:
         """GET with a per-request bearer; one refresh and one retry on 401."""
+        settings = self._settings
+        if settings is None:
+            raise SharePointOnlineError(
+                "config_error", "settings not validated before graph get"
+            )
         for attempt in (1, 2):
             token = self._access_token(client)
             request = client.build_request(
@@ -1262,7 +1717,10 @@ class SharePointOnlineConnector:
                 return resp
             resp.close()
             if attempt == 1:
-                self._renew(client)
+                if settings.mode == "app_only":
+                    self._app_only_fetch_token(client)
+                else:
+                    self._renew(client)
         raise SharePointOnlineError("auth_failed", TOKEN_REJECTED_MESSAGE)
 
     def _graph_json(
@@ -1288,7 +1746,19 @@ class SharePointOnlineConnector:
         """Resolve the root folder once; return ``(item id, display path)``."""
         settings = self._settings
         assert settings is not None
-        if settings.root_folder is not None:
+        drive_prefix = (
+            self._drive_api_prefix if settings.mode == "app_only" else "me/drive"
+        )
+        if settings.mode == "app_only":
+            if settings.root_segments:
+                encoded = "".join(
+                    "/" + quote(seg, safe="") for seg in settings.root_segments
+                )
+                url = httpx.URL(f"{settings.graph_root}/{drive_prefix}/root:{encoded}")
+            else:
+                url = httpx.URL(f"{settings.graph_root}/{drive_prefix}/root")
+            where = "users.root_folder"
+        elif settings.root_folder is not None:
             encoded = "".join(
                 "/" + quote(seg, safe="") for seg in settings.root_segments
             )
@@ -1304,19 +1774,38 @@ class SharePointOnlineConnector:
         parent = body.get("parentReference")
         drive_id = parent.get("driveId") if isinstance(parent, dict) else None
         item_id = body.get("id")
+        allow_root_facet = settings.mode == "app_only" and not settings.root_segments
+        bad_facets = ("remoteItem", "package")
+        if not allow_root_facet:
+            bad_facets = ("root", "remoteItem", "package")
+        is_folder = isinstance(body.get("folder"), dict)
+        is_app_root = allow_root_facet and "root" in body
+        has_drive_id = isinstance(drive_id, str) and bool(drive_id)
+        first_child_reference = is_app_root and not has_drive_id
         if (
-            not isinstance(body.get("folder"), dict)
-            or any(k in body for k in ("root", "remoteItem", "package"))
-            or not isinstance(drive_id, str)
-            or not drive_id
+            not (is_folder or is_app_root)
+            or any(k in body for k in bad_facets)
+            or not (has_drive_id or first_child_reference)
             or not isinstance(item_id, str)
             or not item_id
         ):
+            if settings.mode == "app_only":
+                raise _config_error(
+                    "users.root_folder must be a folder inside the user's drive"
+                )
             raise _config_error(
                 "root_folder must be a folder inside the signed-in user's drive"
             )
-        self._drive_id = drive_id
-        if settings.root_folder is not None:
+        self._drive_id = drive_id if isinstance(drive_id, str) and drive_id else ""
+        self._drive_id_from_first_child = first_child_reference
+        if settings.mode == "app_only":
+            tail = (
+                ""
+                if not settings.root_segments
+                else "/" + "/".join(settings.root_segments)
+            )
+            display = f"onedrive:users/{self._display_user_guid}{tail}"
+        elif settings.root_folder is not None:
             display = f"onedrive:{settings.root_folder}"
         else:
             display = f"onedrive:/{_printable(body.get('name') or item_id)}"
@@ -1327,8 +1816,11 @@ class SharePointOnlineConnector:
     ) -> Iterator[dict[str, Any] | _ListingViolation]:
         settings = self._settings
         assert settings is not None
+        drive_prefix = (
+            self._drive_api_prefix if settings.mode == "app_only" else "me/drive"
+        )
         url = httpx.URL(
-            f"{settings.graph_root}/me/drive/items/{quote(folder_id, safe='')}/children"
+            f"{settings.graph_root}/{drive_prefix}/items/{quote(folder_id, safe='')}/children"
             f"?$top={settings.page_size}"
         )
         seen_links = {str(url)}
@@ -1354,7 +1846,39 @@ class SharePointOnlineConnector:
             seen_links.add(str(next_url))
             url = next_url
 
+    def _folder_excluded(
+        self, display_path: str, exclude_segments: tuple[tuple[str, ...], ...]
+    ) -> bool:
+        if not exclude_segments or not self._display_user_guid:
+            return False
+        # Split by '/' to validate exact GUID match (avoid prefix collisions like user123 vs user1234)
+        parts = display_path.split("/")
+        if (
+            len(parts) < 3
+            or parts[0] != "onedrive:users"
+            or parts[1] != self._display_user_guid
+        ):
+            return False
+        if display_path == f"onedrive:users/{self._display_user_guid}":
+            rel_segments: tuple[str, ...] = ()
+        else:
+            # Valid user GUID matched; take remaining segments
+            rel_segments = tuple(s for s in parts[2:] if s)
+        return m365_app_only_auth.folder_path_excluded(rel_segments, exclude_segments)
+
     def _classify(self, value: Any) -> str | None:
+        if self._drive_id_from_first_child:
+            # Only the first child sets the reference; without a usable driveId
+            # there is none, and every item counts as another drive (fail closed).
+            self._drive_id_from_first_child = False
+            first_parent = (
+                value.get("parentReference") if isinstance(value, dict) else None
+            )
+            first_drive = (
+                first_parent.get("driveId") if isinstance(first_parent, dict) else None
+            )
+            if isinstance(first_drive, str) and first_drive:
+                self._drive_id = first_drive
         if not isinstance(value, dict):
             return "no_facet"
         for facet, reason in (
@@ -1367,8 +1891,10 @@ class SharePointOnlineConnector:
                 return reason
         parent = value.get("parentReference")
         drive_id = parent.get("driveId") if isinstance(parent, dict) else None
-        if not isinstance(drive_id, str) or drive_id.casefold() != (
-            self._drive_id.casefold()
+        if (
+            not self._drive_id
+            or not isinstance(drive_id, str)
+            or drive_id.casefold() != self._drive_id.casefold()
         ):
             return "other_drive"
         item_id = value.get("id")
@@ -1378,14 +1904,199 @@ class SharePointOnlineConnector:
             return None
         return "no_facet"
 
+    def _delta_drive_key(self) -> str:
+        return f"me:drive:{self._drive_id or 'unknown'}"
+
+    def _display_path_for_delta_row(
+        self, value: dict[str, Any], root_display: str
+    ) -> str | None:
+        parent = value.get("parentReference")
+        if not isinstance(parent, dict):
+            return None
+        raw_path = parent.get("path")
+        name = value.get("name")
+        if not isinstance(raw_path, str) or not isinstance(name, str) or not name:
+            return None
+        marker = "/drive/root:"
+        if marker not in raw_path:
+            return None
+        tail = unquote(raw_path.split(marker, 1)[1])
+        folder_path = "/" + tail.strip("/") if tail.strip("/") else ""
+        if folder_path:
+            parent_display = f"onedrive:{folder_path}"
+        else:
+            parent_display = "onedrive:"
+        display = f"{parent_display}/{name}"
+        # Use proper path segment matching to avoid prefix collisions
+        root_parts = root_display.split("/")
+        display_parts = display.split("/")
+        if len(display_parts) < len(root_parts):
+            return None
+        if display_parts[: len(root_parts)] != root_parts:
+            return None
+        return display
+
+    def _walk_delta(
+        self, client: httpx.Client, stats: dict[str, int]
+    ) -> Iterator[_Item]:
+        """Incremental enumeration via Graph ``/drive/root/delta`` (delegated ``me`` drive)."""
+        settings = self._settings
+        if settings is None or settings.delta_state_path is None:
+            raise SharePointOnlineError(
+                "config_error", "delta scan needs sync.delta_state_path"
+            )
+        root_display = self._resolve_root(client)[1]
+        state_path = settings.delta_state_path
+        stored = _load_delta_state(
+            state_path,
+            graph_host=settings.graph_host,
+            graph_prefix=settings.graph_prefix,
+        )
+        drive_key = self._delta_drive_key()
+        if drive_key in stored:
+            url: httpx.URL | str = stored[drive_key]
+        else:
+            url = httpx.URL(
+                f"{settings.graph_root}/me/drive/root/delta?$top={settings.page_size}"
+            )
+        try:
+            yield from self._yield_delta_pages(
+                client, stats, root_display, url, drive_key, stored, state_path
+            )
+        except SharePointOnlineError as failure:
+            if failure.reason == "not_found" and "HTTP 410" in failure.detail:
+                yield from self._walk(client, stats)
+                return
+            raise
+
+    def _yield_delta_pages(
+        self,
+        client: httpx.Client,
+        stats: dict[str, int],
+        root_display: str,
+        url: httpx.URL | str,
+        drive_key: str,
+        stored: dict[str, str],
+        state_path: Path,
+    ) -> Iterator[_Item]:
+        settings = self._settings
+        assert settings is not None
+        current = httpx.URL(url) if isinstance(url, str) else url
+        seen_links = {str(current)}
+        pages = 0
+        latest_link: str | None = None
+        while True:
+            resp = self._graph_get(client, current, where="drive.delta")
+            try:
+                status = resp.status_code
+                if status == 410:
+                    raise _status_failure(status, "drive.delta")
+                if status != 200:
+                    raise _status_failure(status, "drive.delta")
+                try:
+                    body = resp.json()
+                except ValueError:
+                    body = None
+            finally:
+                resp.close()
+            if not isinstance(body, dict):
+                raise SharePointOnlineError(
+                    "unreachable",
+                    "drive.delta: malformed response from Microsoft Graph",
+                )
+            pages += 1
+            values = body.get("value")
+            if isinstance(values, list):
+                for value in values:
+                    if not isinstance(value, dict):
+                        continue
+                    display = self._display_path_for_delta_row(value, root_display)
+                    if display is None:
+                        continue
+                    stats["listed"] += 1
+                    parent_display = display.rsplit("/", 1)[0]
+                    item = self._to_item(value, parent_display)
+                    item = _Item(
+                        item.kind,
+                        display,
+                        item.name,
+                        item.item_id,
+                        item.size,
+                        item.skipped_reason,
+                        item.failure,
+                    )
+                    names = settings.include_names
+                    if (
+                        names
+                        and item.kind == "file"
+                        and item.skipped_reason is None
+                        and item.name not in names
+                    ):
+                        continue
+                    rel_depth = max(
+                        0, len(display[len(root_display) :].strip("/").split("/"))
+                    )
+                    if rel_depth > settings.max_depth:
+                        stats["depth_limited"] += 1
+                        continue
+                    yield item
+            next_link = body.get("@odata.nextLink")
+            delta_link = body.get("@odata.deltaLink")
+            if isinstance(delta_link, str):
+                safe = _safe_next_link(
+                    delta_link, settings.graph_host, settings.graph_prefix
+                )
+                if safe is not None:
+                    latest_link = str(safe)
+            if next_link is None:
+                break
+            next_url = _safe_next_link(
+                next_link, settings.graph_host, settings.graph_prefix
+            )
+            if next_url is None or str(next_url) in seen_links:
+                raise SharePointOnlineError(
+                    "scope_violation",
+                    "drive.delta: unexpected @odata.nextLink rejected",
+                )
+            if pages >= settings.max_pages:
+                raise SharePointOnlineError(
+                    "scope_violation",
+                    "drive.delta: too many pages in one delta query",
+                )
+            seen_links.add(str(next_url))
+            current = next_url
+        if latest_link is not None:
+            merged = dict(stored)
+            merged[drive_key] = latest_link
+            _save_delta_state(
+                state_path,
+                merged,
+                graph_host=settings.graph_host,
+                graph_prefix=settings.graph_prefix,
+            )
+
     def _walk(self, client: httpx.Client, stats: dict[str, int]) -> Iterator[_Item]:
         """Breadth-first walk by item id from the resolved root folder."""
-        assert self._settings is not None
+        settings = self._settings
+        if settings is None:
+            raise SharePointOnlineError(
+                "config_error", "settings not validated before walk"
+            )
         root_id, root_display = self._resolve_root(client)
         queue: deque[tuple[str, str, int]] = deque([(root_id, root_display, 0)])
         seen = {root_id}
         while queue:
             folder_id, display, depth = queue.popleft()
+            if (
+                settings.mode == "app_only"
+                and settings.users is not None
+                and self._folder_excluded(
+                    display, settings.users.exclude_folder_segments
+                )
+            ):
+                if self._app_only_extra is not None:
+                    self._app_only_extra["excluded"] += 1
+                continue
             try:
                 for value in self._children(client, folder_id, display):
                     if isinstance(value, _ListingViolation):
@@ -1401,7 +2112,7 @@ class SharePointOnlineConnector:
                         break
                     stats["listed"] += 1
                     item = self._to_item(value, display)
-                    names = self._settings.include_names
+                    names = settings.include_names
                     if (
                         names
                         and item.kind == "file"
@@ -1413,7 +2124,7 @@ class SharePointOnlineConnector:
                         if item.item_id in seen:
                             continue
                         seen.add(item.item_id)
-                        if depth + 1 < self._settings.max_depth:
+                        if depth + 1 < settings.max_depth:
                             queue.append((item.item_id, item.display_path, depth + 1))
                         else:
                             stats["depth_limited"] += 1
@@ -1440,7 +2151,8 @@ class SharePointOnlineConnector:
         kind: Literal["file", "folder"] = (
             "folder" if isinstance(data.get("folder"), dict) else "file"
         )
-        item_id = data.get("id") if isinstance(data.get("id"), str) else ""
+        raw_id = data.get("id")
+        item_id = raw_id if isinstance(raw_id, str) else ""
         return _Item(
             kind, f"{parent_display}/{name}", name, item_id, size, reason, None
         )
@@ -1464,7 +2176,10 @@ class SharePointOnlineConnector:
             return
         ext = Path(item.name).suffix.lower()
         if ext not in self.extensions and not (
-            self.scan_compressed and ext in self.compressed_extensions
+            self.scan_compressed
+            and path_has_compressed_extension(
+                Path(item.name), self.compressed_extensions
+            )
         ):
             return
         assert self._settings is not None
@@ -1511,22 +2226,25 @@ class SharePointOnlineConnector:
         """Download one file to the private temp dir; return the temp path."""
         settings = self._settings
         assert settings is not None
+        drive_prefix = (
+            self._drive_api_prefix if settings.mode == "app_only" else "me/drive"
+        )
         content_url = httpx.URL(
-            f"{settings.graph_root}/me/drive/items/{quote(item.item_id, safe='')}/content"
+            f"{settings.graph_root}/{drive_prefix}/items/{quote(item.item_id, safe='')}/content"
         )
         where = item.display_path
         for attempt in (1, 2):
             resp = self._graph_get(client, content_url, where=where, stream=True)
             try:
                 if resp.status_code == 200:
-                    return self._write_body(resp, where, ext)
+                    return self._write_body(resp, where, ext, item.name)
                 if resp.status_code != 302:
                     raise _status_failure(resp.status_code, where)
                 location = resp.headers.get("location")
             finally:
                 resp.close()
             url, host, ips = self._approve_location(location, where)
-            status, path = self._fetch_download(url, host, ips, where, ext)
+            status, path = self._fetch_download(url, host, ips, where, ext, item.name)
             if path is not None:
                 return path
             if status in (401, 403, 404, 410) and attempt == 1:
@@ -1565,7 +2283,7 @@ class SharePointOnlineConnector:
         return url, host, ips
 
     def _fetch_download(
-        self, url: httpx.URL, host: str, ips: list[Any], where: str, ext: str
+        self, url: httpx.URL, host: str, ips: list[Any], where: str, ext: str, name: str
     ) -> tuple[int, str | None]:
         """GET the pre-authenticated URL with a separate client (no Authorization)."""
         assert self._settings is not None
@@ -1598,20 +2316,23 @@ class SharePointOnlineConnector:
             )
             try:
                 if resp.status_code == 200:
-                    return 200, self._write_body(resp, where, ext)
+                    return 200, self._write_body(resp, where, ext, name)
                 return resp.status_code, None
             finally:
                 resp.close()
         finally:
             downloader.close()
 
-    def _write_body(self, resp: httpx.Response, where: str, ext: str) -> str:
+    def _write_body(self, resp: httpx.Response, where: str, ext: str, name: str) -> str:
         """Stream the body into the temp dir, aborting above ``max_file_bytes``."""
         assert self._settings is not None and self._tmpdir is not None
         cap = self._settings.max_file_bytes
         total = 0
         with tempfile.NamedTemporaryFile(
-            dir=self._tmpdir, prefix="item-", suffix=ext, delete=False
+            dir=self._tmpdir,
+            prefix="item-",
+            suffix=archive_temp_suffix(name, ext, self.compressed_extensions),
+            delete=False,
         ) as handle:
             path = handle.name
             try:
@@ -1638,7 +2359,9 @@ class SharePointOnlineConnector:
         display = item.display_path
         if (
             self.scan_compressed
-            and ext in self.compressed_extensions
+            and path_has_compressed_extension(
+                Path(item.name), self.compressed_extensions
+            )
             and is_supported_archive(Path(temp_path), exts=self.compressed_extensions)
         ):
             scan_archive_at_path(

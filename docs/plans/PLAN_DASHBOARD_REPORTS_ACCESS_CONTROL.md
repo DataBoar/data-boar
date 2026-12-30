@@ -126,6 +126,7 @@ See [SECURITY.md](../SECURITY.md), [USAGE.md](../USAGE.md), [TECH_GUIDE.md](../T
 | `POST` | `/{locale_slug}/config` | HTML | Save config | `admin` or mutating role |
 | `GET` | `/{locale_slug}/reports` | HTML | Session list | `authenticated` |
 | `POST` | `/scan`, `/start` | JSON | Start background scan | `scanner` or `authenticated` |
+| `POST` | `/scan-text` | JSON | Pre-LLM text scan for PII classes (gated: `api.scan_text`) | `scanner` or `authenticated` |
 | `GET` | `/status` | JSON | Runtime status + canonical `trust_state` / `trust_reasons` / `output_confidence` + `enterprise_surface` + `dashboard_transport` | `authenticated` or automation via API key |
 | `GET` | `/report` | XLSX | Last report download | `reports_reader`+ |
 | `GET` | `/heatmap` | PNG | Last heatmap | `reports_reader`+ |

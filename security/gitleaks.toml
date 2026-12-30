@@ -22,6 +22,11 @@ regexes = [
   '''operador-senha-teste-20''',
   '''outra-senha-operador-21''',
   '''aceitacao-senha-operador-20''',
+  # FP 2026-12-17: valores sintéticos do desenho e dos testes de aceitação da tarefa 5.29
+  # (#2593, mascaramento de chave do Datadog em docs/desenho/5.29.md e no fixture de teste
+  # que a implementa), não credencial real.
+  '''synthetic-api-key-0001''',
+  '''synthetic-app-key-0002''',
 ]
 paths = [
   '''scripts/generate_synthetic_poc_corpus\.py''',

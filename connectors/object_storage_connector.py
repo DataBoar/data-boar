@@ -27,6 +27,7 @@ import shutil
 import tempfile
 import time
 import urllib.parse
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -368,6 +369,7 @@ class ObjectStorageConnector:
         self._server_header: str | None = None
         self._budget_left: int | None = None
         self._host = ""
+        self._insecure_http = False
         self._obj_counter = 0
         self._limit_failures: list[str] = []
         self._ended: str | None = None
@@ -467,6 +469,9 @@ class ObjectStorageConnector:
         if not isinstance(settings, DriverSettings):
             raise _Stop("config_error", "driver returned invalid settings")
         self._settings = settings
+        dest_url = driver.destination(settings)
+        dest_parts = urllib.parse.urlsplit(dest_url)
+        self._insecure_http = dest_parts.scheme == "http"
         self._creds = self._read_credentials(cfg, driver)
 
     @staticmethod
@@ -600,11 +605,25 @@ class ObjectStorageConnector:
 
     # --------------------------------------------------------------- network
 
+    def _warn_insecure_http(self) -> None:
+        from utils.audit_log_display import audit_log_target_label
+
+        warnings.warn(
+            "object_storage target "
+            f"{audit_log_target_label(self.config, default='object storage')} "
+            "uses plaintext HTTP (allow_insecure_http); credentials and object "
+            "data are not encrypted in transit",
+            UserWarning,
+            stacklevel=2,
+        )
+
     def _open_client(self) -> httpx.Client:
         driver, settings = self._require()
         url = driver.destination(settings)
         parts = urllib.parse.urlsplit(url)
-        if parts.scheme != "https" or not parts.hostname:
+        if parts.scheme not in ("https", "http") or not parts.hostname:
+            raise _Stop("config_error", "the driver destination must be an https URL")
+        if parts.scheme == "http" and not self._insecure_http:
             raise _Stop("config_error", "the driver destination must be an https URL")
         self._host = parts.hostname.lower()
         # R6c-2: the guard is called once, with allow_private=True. The URL is built by the
@@ -626,6 +645,14 @@ class ObjectStorageConnector:
                     "scope_violation",
                     "the destination host resolves to an address that is not allowed",
                 )
+        if self._insecure_http:
+            for ip in ips:
+                if not ip.is_private:
+                    raise _Stop(
+                        "scope_violation",
+                        "the destination host resolves to an address that is not allowed",
+                    )
+            self._warn_insecure_http()
         connect, read = self._timeouts
         timeout = httpx.Timeout(connect=connect, read=read, write=read, pool=connect)
         headers = {"User-Agent": get_http_user_agent()}
@@ -655,7 +682,8 @@ class ObjectStorageConnector:
 
     def _check_prepared(self, prepared: PreparedGet) -> None:
         parts = urllib.parse.urlsplit(prepared.url)
-        if parts.scheme != "https" or (parts.hostname or "").lower() != self._host:
+        scheme = "http" if self._insecure_http else "https"
+        if parts.scheme != scheme or (parts.hostname or "").lower() != self._host:
             raise _Stop("scope_violation", "a driver request left the destination host")
 
     def _observe(self, response: httpx.Response) -> None:
@@ -1229,7 +1257,10 @@ class ObjectStorageConnector:
                 "status": status,
                 **self._coverage(),
             }
-            transport = "tls=https" if self._responses else "unknown"
+            if self._responses:
+                transport = "none" if self._insecure_http else "tls=https"
+            else:
+                transport = "unknown"
             if self._server_header is not None:
                 technical["server_header"] = self._server_header
         raw: dict[str, Any] = {"executive": executive}

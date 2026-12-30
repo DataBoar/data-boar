@@ -22,7 +22,7 @@
 
 .EXAMPLE
     .\scripts\pypi-publish.ps1 -Target testpypi
-    .\scripts\pypi-publish.ps1 -Target pypi -Ref main
+    .\scripts\pypi-publish.ps1 -Target pypi -Ref v1.8.1.post1
 #>
 param(
     [ValidateSet("testpypi", "pypi")]
@@ -31,6 +31,12 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+# B2 (PR #2652): production PyPI is irreversible; it only ships from a release tag.
+if ($Target -eq "pypi" -and $Ref -notmatch '^v[0-9]') {
+    Write-Host "production PyPI needs a release tag: -Ref v<version> (got ref: $Ref)" -ForegroundColor Red
+    exit 2
+}
 
 if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
     Write-Host "gh: not found. Install GitHub CLI and run gh auth login." -ForegroundColor Red

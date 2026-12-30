@@ -310,6 +310,29 @@ def _ci_step_run_texts(job: dict) -> list[str]:
     return out
 
 
+def _step_named(job: dict, name_fragment: str) -> dict:
+    for step in job.get("steps") or []:
+        if isinstance(step, dict) and name_fragment in str(step.get("name") or ""):
+            return step
+    raise AssertionError(f"no step matching {name_fragment!r}")
+
+
+def _assert_release_integrity_manifest_shell_hardening(step: dict) -> None:
+    """Release tag names must not interpolate into ``run:`` shell (injection class)."""
+    env = step.get("env") or {}
+    assert env.get("RELEASE_TAG") == "${{ github.event.release.tag_name }}"
+    assert env.get("REPO") == "${{ github.repository }}"
+    run = step.get("run")
+    assert isinstance(run, str)
+    assert 'TAG="$RELEASE_TAG"' in run
+    assert "invalid release tag" in run
+    assert re.search(r'\[\[ "\$TAG" =~ \^v\?\[0-9\]', run)
+    assert 'gh release download "$TAG"' in run
+    assert '--repo "$REPO"' in run
+    assert "${{ github.event.release.tag_name }}" not in run
+    assert "${{ github.repository }}" not in run
+
+
 def test_sbom_workflow_present_and_valid() -> None:
     data = _load_workflow("sbom.yml")
     assert data.get("name") == "SBOM"
@@ -1181,6 +1204,27 @@ def test_publish_pypi_workflow_present_and_valid() -> None:
     assert "HOMEBREW_TAP_TOKEN" in bump_secrets
 
 
+def test_publish_pypi_integrity_manifest_download_shell_hardening() -> None:
+    """Build job must pass release tags via env + format gate before ``gh release download``."""
+    data = _load_workflow("publish-pypi.yml")
+    build = data["jobs"]["build"]
+    step = _step_named(build, "integrity manifest")
+    _assert_release_integrity_manifest_shell_hardening(step)
+    env = step.get("env") or {}
+    assert env.get("TARGET") == "${{ github.event.inputs.target }}"
+    run = str(step.get("run"))
+    assert "production PyPI needs a release tag" in run
+    assert '[ "$TARGET" = "pypi" ]' in run
+
+
+def test_native_packages_integrity_manifest_fetch_shell_hardening() -> None:
+    """build-deb-rpm uses the same env-indirect tag pattern as publish-pypi.yml."""
+    data = _load_workflow("native-packages.yml")
+    build = data["jobs"]["build-deb-rpm"]
+    step = _step_named(build, "integrity manifest")
+    _assert_release_integrity_manifest_shell_hardening(step)
+
+
 def test_publish_pypi_yml_pins_actions_to_shas() -> None:
     """ADR-0074: publish-pypi.yml pins all third-party Actions (incl. pypa/gh-action-pypi-publish)."""
     text = (WORKFLOWS / "publish-pypi.yml").read_text(encoding="utf-8")
@@ -1216,7 +1260,7 @@ def test_native_packages_workflow_present_and_valid() -> None:
     assert "release" in on
     env = data.get("env") or {}
     assert env.get("WHEELHOUSE_TAG") == "wheelhouse-x86-64-v1-2026-07-29"
-    assert env.get("UV_PYTHON") == "3.14.10+freethreaded"
+    assert env.get("UV_PYTHON") == "3.14.11+freethreaded"
     assert env.get("NFPM_VERSION") == "2.47.0"
     assert env.get("DISABLE_SQLALCHEMY_CEXT") == "1"
     assert re.fullmatch(r"[0-9a-f]{64}", str(env.get("NFPM_SHA256") or ""))

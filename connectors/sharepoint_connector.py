@@ -12,9 +12,11 @@ from typing import Any
 from core.about import get_http_user_agent
 from core.connector_registry import register
 from core.archives import (
+    archive_temp_suffix,
     default_compressed_extensions,
     is_supported_archive,
     normalize_compressed_extensions,
+    path_has_compressed_extension,
 )
 
 from connectors.filesystem_connector import (
@@ -110,10 +112,14 @@ class SharePointConnector:
 
     def run(self) -> None:
         if not _REQUESTS_NTLM_AVAILABLE:
+            from core.extras_runtime import missing_optional_message
+
             self.db_manager.save_failure(
                 self.config.get("name", "SharePoint"),
                 "error",
-                'requests and requests_ntlm required. Install with: pip install requests requests_ntlm or uv pip install -e ".[shares]"',
+                missing_optional_message(
+                    subject="SharePoint connector (requests_ntlm)", extra="shares"
+                ),
             )
             return
         target_name = self.config.get("name", "SharePoint")
@@ -166,6 +172,18 @@ class SharePointConnector:
         session.headers["User-Agent"] = get_http_user_agent()
         session.verify = verify_ssl
         if use_ntlm and user and password:
+            # Type narrowing for pyright: unreachable when _REQUESTS_NTLM_AVAILABLE is true.
+            if HttpNtlmAuth is None:
+                from core.extras_runtime import missing_optional_message
+
+                self.db_manager.save_failure(
+                    target_name,
+                    "error",
+                    missing_optional_message(
+                        subject="SharePoint connector (requests_ntlm)", extra="shares"
+                    ),
+                )
+                return
             session.auth = HttpNtlmAuth(user, password)
         elif user and password:
             session.auth = (user, password)
@@ -189,7 +207,10 @@ class SharePointConnector:
                 continue
             ext = Path(name).suffix.lower()
             if ext not in self.extensions and not (
-                self.scan_compressed and ext in self.compressed_extensions
+                self.scan_compressed
+                and path_has_compressed_extension(
+                    Path(name), self.compressed_extensions
+                )
             ):
                 continue
             server_relative_url = item.get(
@@ -207,13 +228,18 @@ class SharePointConnector:
                     target_name, "permission_denied", f"{name}: {e}"
                 )
                 continue
-            with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
+            with tempfile.NamedTemporaryFile(
+                suffix=archive_temp_suffix(name, ext, self.compressed_extensions),
+                delete=False,
+            ) as tmp:
                 tmp.write(content)
                 temp_path = tmp.name
             try:
                 if (
                     self.scan_compressed
-                    and ext in self.compressed_extensions
+                    and path_has_compressed_extension(
+                        Path(name), self.compressed_extensions
+                    )
                     and is_supported_archive(
                         Path(temp_path), exts=self.compressed_extensions
                     )

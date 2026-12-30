@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from core.extras_manifest import (
     EMBEDDED_INTERPRETER_NATIVE,
     build_manifest,
@@ -30,6 +32,14 @@ def test_pep440_to_xbps_version() -> None:
     assert pep440_to_xbps_version("1.8.0") == "1.8.0"
     assert pep440_to_xbps_version("1.8.0-beta") == "1.8.0beta1"
     assert pep440_to_xbps_version("1.8.0-rc1") == "1.8.0rc1"
+
+
+def test_pep440_to_xbps_version_keeps_post_release_counter() -> None:
+    """S1 (PR #2652): the .postN branch maps unchanged; other shapes are refused."""
+    assert pep440_to_xbps_version("1.8.1.post1") == "1.8.1.post1"
+    assert pep440_to_xbps_version("1.8.1.post12") == "1.8.1.post12"
+    with pytest.raises(ValueError):
+        pep440_to_xbps_version("1.8.1-beta.post1")
 
 
 def test_subpackage_map_matches_nfpm_1403() -> None:

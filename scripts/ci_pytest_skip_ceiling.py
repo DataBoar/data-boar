@@ -25,15 +25,62 @@ import defusedxml.ElementTree as ET
 # = 50 remainder, JUnit counts 1 xfail as skip) plus +10 slack.
 DEFAULT_MAX_SKIPPED = 60
 
+XFAIL_TYPE = "pytest.xfail"
+
+
+def _typed_skip_info(root: ET.Element) -> tuple[int, list[str]] | None:
+    """Return ``(real_skips, xfail_ids)`` from typed ``<skipped>`` children.
+
+    pytest writes ``type="pytest.xfail"`` / ``type="pytest.skip"`` on the
+    ``<skipped>`` child of each ``<testcase>``. An xfail is a declared pending,
+    not a hidden optional-extra skip, so it must not consume the ceiling.
+
+    Reports without any typed ``<skipped>`` child (the synthetic fixtures in the
+    unit tests) return ``None`` so the legacy attribute-based count is untouched.
+    """
+    typed = [
+        node
+        for node in root.iter()
+        if node.tag.rsplit("}", 1)[-1] == "skipped" and "type" in node.attrib
+    ]
+    if not typed:
+        return None
+
+    parents = {child: parent for parent in root.iter() for child in parent}
+    real_skips = 0
+    xfail_ids: list[str] = []
+    for node in typed:
+        if node.attrib.get("type") == XFAIL_TYPE:
+            case = parents.get(node)
+            if case is not None and case.tag.rsplit("}", 1)[-1] == "testcase":
+                classname = case.attrib.get("classname", "")
+                name = case.attrib.get("name", "")
+                xfail_ids.append(f"{classname}::{name}")
+        else:
+            real_skips += 1
+    return real_skips, xfail_ids
+
+
+def declared_xfail_ids(junit_path: Path) -> list[str]:
+    """Return ``classname::name`` IDs of typed pytest.xfail entries in a report."""
+    info = _typed_skip_info(ET.parse(junit_path).getroot())
+    return info[1] if info is not None else []
+
 
 def skipped_count(junit_path: Path) -> int:
     """Return the skip total from a pytest ``--junitxml`` report.
 
-    Prefers the ``skipped`` attribute on ``testsuite`` / ``testsuites`` nodes.
-    Falls back to counting ``<skipped/>`` children when attributes are absent.
+    Typed ``<skipped type="...">`` children win over the ``skipped`` attribute:
+    only non-``pytest.xfail`` entries count. Without typed children, prefers the
+    ``skipped`` attribute on ``testsuite`` / ``testsuites`` nodes and falls back
+    to counting ``<skipped/>`` children when attributes are absent.
     """
-    tree = ET.parse(junit_path)
-    root = tree.getroot()
+    root = ET.parse(junit_path).getroot()
+
+    typed = _typed_skip_info(root)
+    if typed is not None:
+        return typed[0]
+
     saw_attr = False
     for node in root.iter():
         tag = node.tag.rsplit("}", 1)[-1]
@@ -91,9 +138,15 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     try:
         skipped = skipped_count(path)
+        xfail_ids = declared_xfail_ids(path)
     except (ET.ParseError, ValueError) as exc:
         print(f"ci_pytest_skip_ceiling: cannot parse {path}: {exc}", file=sys.stderr)
         return 2
+    if xfail_ids:
+        print(
+            "ci_pytest_skip_ceiling: declared xfails (pending, not counted as skips): "
+            + ", ".join(xfail_ids)
+        )
     rc = evaluate(skipped, args.max_skipped)
     print(f"ci_pytest_skip_ceiling: skipped={skipped} max={args.max_skipped}")
     if rc != 0:

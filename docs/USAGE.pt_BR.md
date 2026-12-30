@@ -39,7 +39,7 @@ O ponto de entrada é `main.py`.
 | `--validate-config`     | *(flag)*             | Pré-voo: analisa o config, reconhece conectores e chaves obrigatórias por target; **WARN** em `*_from_env` ausentes e em pacotes opcionais de driver SQL ausentes (probe de import offline; ex.: `psycopg2` / `data-boar[postgres]`). Também **WARN**/OK de prontidão do estágio de regex / acelerador Rust (#1411 / #1414); em tiers pagos, **WARN** se `boar_fast_filter` estiver ausente (mesma classe dos drivers SQL opcionais; PyPI usa fallback Python puro). **Cria** diretórios ausentes de `report.output_dir`, do pai de `sqlite_path` e (com `learned_patterns.enabled`) do pai de `learned_patterns.output_file` **somente quando o config é válido**. Em **`[INVALID]`** (conector desconhecido, chave obrigatória ausente, …) esses diretórios, o arquivo SQLite e as tabelas do âncora de integridade **não** são criados. Sem rede nem DB de varredura no caminho inválido. Sai **0** com `[OK]` ou **1** com `[INVALID]`. Incompatível com `--web`, `--reset-data`, `--export-audit-trail`, `--export-dsar`, `--regenerate-report` e `--prefilter-status`. |
 | `--plan`                | *(flag)*             | **Plano de varredura (dry-run):** enumera o **catálogo** SQL/Snowflake (tabelas/colunas — `discover()` / no Snowflake `_list_tables`+`_get_columns`; **sem** `sample()` e sem achados), mede **RTT** TCP até o `host`:`port` de cada alvo (um handshake; não é scan de porta) **somente depois** do mesmo guard SSRF de saída do scan ao vivo (`resolve_and_validate_outbound_url` / `allow_private_networks` — loopback, RFC1918 e link-local são **pulados e reportados**, não sondados, salvo opt-in no target; o TCP usa o **IP pinado pelo guard**, sem segunda resolução DNS), classifica **local** (loopback ou RTT **< 5 ms**) / **lan** (5–20 ms) / **remoto** (RTT **≥ 20 ms**) e imprime um **piso de RTT**. O modelo de custo segue o motor: **1 query de amostra por coluna** + **1 `estimate_table_rows` por tabela** (SQLAlchemy) + catálogo `get_columns` por tabela; Snowflake não tem query de estimativa de linhas. Piso = `round-trips × RTT` + `inter_query_delay_ms` por coluna. **Avisa** (não aborta) quando o piso é **≥ 10 min**, ou o alvo é **remoto** com RTT **≥ 50 ms** e **≥ 200** colunas. O tempo de parede costuma ser maior (execução das queries). Incompatível com `--web`, `--validate-config`, `--reset-data`, exports, `--diff`, `--prefilter-status` e `--resume`. Sai **0**. |
 | `--resume`              | `SESSION`            | Retoma uma sessão SQL/Snowflake **interrompida** (UUID em `scan_sessions`): pula tabelas já **concluídas** nessa sessão e continua o resto (#1330). **Não** usa fingerprint de arquivo (ADR-0051). Sessão **concluída** é **no-op** (não reescaneia). UUID desconhecido → sai **2**. Incompatível com `--plan`, `--web`, `--reset-data`, `--validate-config`, `--diff` e `--prefilter-status`. |
-| `--check-extras`        | *(flag)*             | Lista extras opcionais × estado × origem (site-packages da imagem vs montagem `/extras`) e sai. **Primeiro passo de troubleshooting** quando um conector falha por dependência ausente. Veja [DOCKER_SETUP.pt_BR.md](DOCKER_SETUP.pt_BR.md) (*Extras e licenciamento em pool*). |
+| `--check-extras`        | *(flag)*             | Lista extras opcionais × estado × origem (site-packages da imagem vs montagem `/extras`) e sai. **Primeiro passo de troubleshooting** quando um conector falha por dependência ausente. Qual extra habilita o quê: [catálogo de extras](PACKAGING_EXTRAS.pt_BR.md); contêiner: [DOCKER_SETUP.pt_BR.md](DOCKER_SETUP.pt_BR.md) (*Extras e licenciamento em pool*). |
 | `--prefilter-status`    | *(flag)*             | Imprime JSON de prontidão do acelerador Rust / estágio de regex (`active`, `name`, `backend` rust\|python, `tier`, `reason`, `engine`, `rust_accelerator_installed`) e sai. Só observabilidade — **não** muda achados (#1411 / #1414). Incompatível com `--web`, `--reset-data`, `--export-audit-trail`, `--export-dsar`, `--regenerate-report`, `--diff` e `--validate-config`. |
 | `--diff`                | `SESSION_A SESSION_B` | Compara achados entre dois UUIDs de sessão no SQLite; imprime novos, resolvidos e mudanças de severidade. Sai **0**, salvo `--fail-on-new-high` com novo **HIGH** (sai **1**). Sessão inexistente → sai **2**. Incompatível com `--web`, `--reset-data`, `--export-audit-trail` e `--validate-config`. |
 | `--fail-on-new-high`    | *(flag)*             | Com `--diff`: sai **1** se `SESSION_B` tiver achado **HIGH** novo em relação a `SESSION_A` (gate de regressão em CI). |
@@ -72,6 +72,8 @@ O ponto de entrada é `main.py`.
 | `--scan-compressed`     | *(flag)*             | Sobrescrita pontual: ativa varredura dentro de arquivos compactados como se `file_scan.scan_compressed` estivesse true.                                                                                                                                                                  |
 | `--content-type-check`  | *(flag)*             | Sobrescrita pontual: inferência por magic bytes como se `file_scan.use_content_type` estivesse true (extensão vs formato real — disfarce simples). **Não** despacha arquivos compactados: extensão mentirosa ainda grava `archive_type_mismatch` em vez de expandir. |
 | `--scan-stego`          | *(flag)*             | Sobrescrita pontual: dicas de esteganografia (heurística de entropia de bytes) como se `file_scan.scan_for_stego` estivesse true — não prova dado oculto; pode aumentar leitura em imagens/áudio/vídeo.                                                                                                    |
+| `--scan-stdin`          | *(flag)*             | Opt-in pre-LLM text scan: lê texto de stdin e emite JSON com classes e contagens de achados apenas (nunca valores). Tamanho máximo: 10MB. Retorna objeto JSON vazio se nenhum PII detectado. Incompatível com `--web`. |
+| *Nota*                  |                      | O alvo `datadog` lê logs da API Logs v2 do Datadog ([#2521](https://github.com/DataBoar/data-boar/issues/2521)); **conectores de log Dynatrace NÃO estão implementados.** A flag `--scan-stdin` lê apenas a entrada padrão. |
 | `--jurisdiction-hint`   | *(flag)*             | Opt-in nesta execução: notas heurísticas de jurisdição na planilha **Report info** (ex.: EUA-CA CCPA/CPRA, Colorado, Japão APPI) quando metadados sugerem relevância. Não é conclusão jurídica. Equivale a `report.jurisdiction_hints.enabled: true` neste processo e grava o opt-in na sessão. |
 | `--validate-crypto`     | *(flag)*             | Opt-in nesta execução: ativa o wiring de validação de criptografia forte / controles (`scan.validate_crypto`). Desligado por padrão. A Fase 1 liga a flag e controla a coleta grosseira de sinais crypto; checagens TLS por conector e heurísticas de anonimização vêm depois. A CLI sobrescreve o config quando a flag está presente. Mesmo opt-in via caixa no dashboard ou `"validate_crypto": true` em **`POST /scan`** / **`POST /scan_database`**. |
 <!-- markdownlint-enable MD060 -->
@@ -339,6 +341,7 @@ O Excel é salvo na pasta de downloads do navegador; o mapa de calor PNG é gera
 | ---     | ---                                 | ---                                                                                                     |
 | `POST`  | `/scan` ou `/start`                 | Inicia uma varredura completa em background; retorna `session_id`. **Exige** `Content-Type: application/json` (`{}` vazio basta) — senão **HTTP 415**. `Sec-Fetch-Site: cross-site` → **HTTP 403**. Corpo JSON opcional: `tenant`, `technician`, `scan_compressed`, `content_type_check`, `scan_for_stego`, `jurisdiction_hint` (booleanos pontuais por execução). **HTTP 409** se já houver varredura em execução neste processo. |
 | `POST`  | `/scan_database`                    | Inicia varredura pontual de um único banco (body JSON). Pode incluir `tenant` e `technician`. **HTTP 409** se já houver varredura em execução neste processo. |
+| `POST`  | `/scan-text`                        | Varredura pre-LLM: devolve classes e contagens de achados apenas (nunca valores). Tamanho máximo: 10MB. Objeto vazio se sem PII. **Exige** `Content-Type: application/json`. Campos opcionais `tenant`, `technician` de `POST /scan` são ignorados. |
 | `GET`   | `/status`                           | Retorna `running`, `current_session_id`, `findings_count`, além de **`trust_state`** / **`trust_reasons`** / **`output_confidence`** canônicos, `runtime_trust`, **`detection_prefilter`** (#1411), `dashboard_transport`, `enterprise_surface` e **`maturity_assessment_integrity`** (resumo HMAC das respostas do POC quando configurado). |
 | `GET`   | `/report`                           | Baixa o último relatório Excel gerado (ou gera a partir da sessão mais recente).                        |
 | `GET`   | `/heatmap`                          | Baixa o último heatmap PNG gerado (sessão mais recente).                                                |
@@ -746,14 +749,26 @@ Em sessões de shell não-login (SSH, tmux), essas variáveis podem estar ausent
 
 - A aplicação utiliza um único arquivo de configuração (YAML/JSON) com as chaves principais:
 - `targets` – alvos a escanear (bancos, diretórios, APIs, compartilhamentos). Não há limite rígido de alvos por varredura; listas muito grandes (ex.: centenas de bancos ou APIs) podem aumentar tempo e uso de memória—considere um escopo razoável por varredura.
-- `file_scan` – extensões, recursividade, `scan_sqlite_as_db`, `sample_limit` (estilo linhas/TOPN), `file_sample_max_chars` (orçamento de caracteres para `.txt`/`.md` em FS/shares), opcionalmente `scan_compressed` (varrer dentro de arquivos compactados, ex.: zip, tar, 7z — desligado por padrão), limites de tamanho (`max_inner_size`, faixa válida 1 MB–500 MB; padrão 10 MB), orçamentos agregados anti zip-bomb (`max_members` padrão 1000, `max_total_uncompressed` padrão 1 GiB, `max_expansion_ratio` padrão 200; excedente → `scan_failures` com razão `archive_budget_exceeded`) e `compressed_extensions`, e `file_passwords` (senhas para PDFs e documentos ZIP protegidos por senha; ver [USAGE.md](USAGE.md), seção Global options, para exemplo YAML e limitações). Para suporte a .7z instale o extra opcional: `pip install -e ".[compressed]"`. **Amostragem em banco (SQL via SQLAlchemy + conector Snowflake):** a leitura por coluna usa `WHERE <coluna> IS NOT NULL` antes do teto de linhas, para colunas esparsas ainda gerarem amostra útil quando existir valor não nulo. Valores distintos são unidos com **U+241F** (símbolo de separador de unidade), não espaços, para regex de PAN só-de-forma não casar anos INTEGER ou IDs sequenciais (#1332 — `connectors/sample_value_dedup.py`). A variável de ambiente opcional **`DATA_BOAR_SQL_SAMPLE_LIMIT`** (inteiro entre **1** e **10000**) **substitui** `file_scan.sample_limit` nesses conectores quando definida — útil em produção sem editar o YAML. Opcional: bloco raiz **`sql_sampling.overrides`** com tetos por **`targets[].name`**, por tabela (`schema.tabela` ou só o nome da tabela) e padrões globais com **`fnmatch`** no nome da tabela (ex.: `*_audit`), nessa ordem, antes de cair no `file_scan.sample_limit`. É possível fatiar overrides em **arquivos** YAML à parte e referenciá-los com **`sql_sampling_file`** (um caminho) e/ou **`sql_sampling_files`** (lista; mesclagem em ordem; o YAML principal por cima ganha em chaves iguais; caminhos relativos ou absolutos têm de resolver **dentro** da pasta do config principal — `..` e absoluto fora dessa pasta são rejeitados). Só **`load_config`** / **`normalize_config(..., config_path=...)`** expandem esses arquivos. Ver exemplo em [USAGE.md](USAGE.md) (Global options). Código: `core/sampling.py` / `core/sampling_policy.py` e `connectors/sql_sampling.py` — `SamplingManager` escolhe um **rótulo de estratégia** por dialeto (e metadados opcionais de tabela); `SQLConnector` / Snowflake / SQLite embutido no filesystem registra esse rótulo **uma vez por tabela** em INFO. Ponto legado: `SqlColumnSampleQueryBuilder.build` gera o mesmo SQL.
+- `file_scan` – extensões, recursividade, `scan_sqlite_as_db`, `sample_limit` (estilo linhas/TOPN), `file_sample_max_chars` (orçamento de caracteres para `.txt`/`.md` em FS/shares), opcionalmente `scan_compressed` (varrer dentro de arquivos compactados, ex.: zip, tar, 7z — desligado por padrão), limites de tamanho (`max_inner_size`, faixa válida 1 MB–500 MB; padrão 10 MB), falha de `max_inner_size` também registrada em `scan_failures` (`archive_budget_exceeded`) para membro fora de `extensions`, orçamentos agregados anti zip-bomb (`max_members` padrão 1000, `max_total_uncompressed` padrão 1 GiB, `max_expansion_ratio` padrão 200; excedente → `scan_failures` com razão `archive_budget_exceeded`) e `compressed_extensions`, e `file_passwords` (senhas para PDF, Office Open XML — `.docx`, `.pptx`, `.xlsx`, `.xlsm` —, **Excel 97-2003 binário** — `.xls` via `msoffcrypto` `Xls97File` — e **ODF 1.4 `encrypted-package`** — `.odt`, `.ods`, `.odp` com AES-256-GCM + Argon2id). Para suporte a .7z instale o extra opcional: `pip install -e ".[compressed]"`. **Arquivos OpenDocument protegidos por senha no formato ODF 1.4 `encrypted-package` (LibreOffice 24.8+) são decifrados em memória** quando a senha correta é fornecida em `file_passwords`. Variantes antigas de cifragem ODF (ODF 1.2 por entrada AES-256-CBC / Blowfish CFB) permanecem **não suportadas** e registram `decrypt_error` em `scan_failures`. Um ODF cifrado nunca resulta em limpo: senha faltando ou errada, algoritmo não suportado, parâmetros KDF fora dos limites, entrada excessiva ou arquivo corrompido geram falha de scan. Bytes decifrados nunca tocam disco. Para varrer ODFs antigos cifrados, remova a senha antes do scan. Ver [USAGE.md](USAGE.md), seção Global options, para exemplo YAML e estados de falha. **Amostragem em banco (SQL via SQLAlchemy + conector Snowflake):** a leitura por coluna usa `WHERE <coluna> IS NOT NULL` antes do teto de linhas, para colunas esparsas ainda gerarem amostra útil quando existir valor não nulo. Valores distintos são unidos com **U+241F** (símbolo de separador de unidade), não espaços, para regex de PAN só-de-forma não casar anos INTEGER ou IDs sequenciais (#1332 — `connectors/sample_value_dedup.py`). A variável de ambiente opcional **`DATA_BOAR_SQL_SAMPLE_LIMIT`** (inteiro entre **1** e **10000**) **substitui** `file_scan.sample_limit` nesses conectores quando definida — útil em produção sem editar o YAML. Opcional: bloco raiz **`sql_sampling.overrides`** com tetos por **`targets[].name`**, por tabela (`schema.tabela` ou só o nome da tabela) e padrões globais com **`fnmatch`** no nome da tabela (ex.: `*_audit`), nessa ordem, antes de cair no `file_scan.sample_limit`. É possível fatiar overrides em **arquivos** YAML à parte e referenciá-los com **`sql_sampling_file`** (um caminho) e/ou **`sql_sampling_files`** (lista; mesclagem em ordem; o YAML principal por cima ganha em chaves iguais; caminhos relativos ou absolutos têm de resolver **dentro** da pasta do config principal — `..` e absoluto fora dessa pasta são rejeitados). Só **`load_config`** / **`normalize_config(..., config_path=...)`** expandem esses arquivos. Ver exemplo em [USAGE.md](USAGE.md) (Global options). Código: `core/sampling.py` / `core/sampling_policy.py` e `connectors/sql_sampling.py` — `SamplingManager` escolhe um **rótulo de estratégia** por dialeto (e metadados opcionais de tabela); `SQLConnector` / Snowflake / SQLite embutido no filesystem registra esse rótulo **uma vez por tabela** em INFO. Ponto legado: `SqlColumnSampleQueryBuilder.build` gera o mesmo SQL.
 - **Resiliência na amostragem SQL (alvos `type: database`):** o SQL gerado começa com o comentário de linha **`-- Data Boar Compliance Scan`** para rastreio em visões do motor. No alvo você pode definir **`sample_statement_timeout_ms`** ou **`sample_statement_timeout_seconds`** (**`0`** desliga); se omitido, o conector usa **5000 ms** por padrão. Esse orçamento aciona o hint **`/*+ MAX_EXECUTION_TIME(N) */`** no MySQL e **`SET LOCAL statement_timeout`** no PostgreSQL (transação curta por amostra). **No SQL Server não existe hint equivalente** (T-SQL não aceita `OPTION (MAX_EXECUTION_TIME = …)`); o orçamento fica registrado apenas no log de auditoria — para limitar leituras MSSQL use o **`connect_timeout`** do driver e o resource governor lado DBA. A variável de ambiente **`DATA_BOAR_SAMPLE_STATEMENT_TIMEOUT_MS`** sobrescreve o valor. Opcional: **`inter_query_delay_ms`** (pausa entre colunas). Estimativa de tamanho de tabela para modo “tabela grande” vem só de **estatísticas de dicionário** (`connectors/sql_table_row_estimate.py`), sem **`COUNT(*)`** na tabela de negócio.
-- **Aviso (scan_compressed):** Habilitar `scan_compressed: true` pode **aumentar bastante** o tempo de execução, I/O em disco e uso de espaço temporário. Use só quando precisar inspecionar o interior de arquivos compactados; na primeira vez, prefira um escopo menor (ex.: um diretório ou poucos caminhos). Orçamentos agregados (`max_members`, `max_total_uncompressed`, `max_expansion_ratio`) aplicam-se sempre ao varrer arquivos; ver [USAGE.md](USAGE.md). Se a **extensão** sugere um arquivo suportado mas os **magic bytes** discordam, o arquivo **não** é expandido. Em alvos **filesystem** a execução grava `archive_type_mismatch` em `scan_failures`; SMB/WebDAV/SharePoint não expandem e hoje não emitem essa falha. `--content-type-check` **não** altera isso.
+- **Aviso (scan_compressed):** Habilitar `scan_compressed: true` pode **aumentar bastante** o tempo de execução, I/O em disco e uso de espaço temporário. Use só quando precisar inspecionar o interior de arquivos compactados; na primeira vez, prefira um escopo menor (ex.: um diretório ou poucos caminhos). O parâmetro **`max_depth`** (padrão **3**, intervalo **0–10**) controla a profundidade máxima de recursão para arquivos aninhados (arquivos dentro de arquivos); `max_depth: 0` desliga a varredura de arquivos aninhados completamente; `max_depth: 1` varre os membros do arquivo superior e permite um nível de aninhamento dentro deles, `max_depth: 2` permite dois níveis, etc. Orçamentos agregados anti zip-bomb (`max_members` padrão 1000, `max_total_uncompressed` padrão 1 GiB de tamanhos declarados, `max_expansion_ratio` padrão 200 = total descomprimido acumulado ÷ **tamanho comprimido do arquivo raiz**) aplicam-se sempre ao varrer arquivos; ver [USAGE.md](USAGE.md). Arquivos aninhados dentro de **zip**, **tar** e **7z** são varridos recursivamente até `max_depth`, com as mesmas regras nos três formatos. A detecção de arquivo aninhado roda **antes** do filtro de conteúdo `extensions` e não consulta `extensions` nem `compressed_extensions`: um arquivo aninhado é aberto mesmo quando sua extensão não está em nenhuma das duas listas. Arquivos aninhados são detectados por **magic bytes** (`zip`, `7z`, `gz`, `bz2`, `xz`); um membro `gz`/`bz2`/`xz` cujo nome termina num sufixo da família tar (`.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tar.xz`, `.txz`) é aberto como tar comprimido, e um membro com nome `*.tar` é aberto como tar (tar não tem magic bytes). Membros com leitor de documento dedicado (`.docx`, `.xlsx`, `.pptx`, `.odt`, `.pdf`, …) só são entregues, com os dados, ao leitor de documento quando a extensão está em `extensions`, em qualquer profundidade, inclusive no limite. Um membro de **zip** que falha ao descomprimir registra **`archive_read_error`** em `scan_failures`, e a varredura segue para o próximo membro. Os membros de zip são descomprimidos em blocos pequenos, contando os bytes reais, porque o tamanho declarado nos cabeçalhos do zip não é confiável: um membro cujo fluxo tem mais bytes que o declarado ou que `max_inner_size`, cifrado ou não, registra **`archive_budget_exceeded`** com o nome do membro, e a varredura segue para o próximo; um fluxo menor que o declarado ou com CRC errado registra `archive_read_error` (`wrong_password` num membro cifrado lido com senha). Um membro `.gz`, `.bz2` ou `.xz` dentro de **zip**, **tar** ou **7z** (por exemplo `data.csv.gz`) é descomprimido como um arquivo só, com o nome sem o sufixo de compressão, e aparece como `outer.zip|data.csv.gz|data.csv`; ele só é lido se a extensão desse nome interno estiver em `extensions`, até `max_inner_size` (um fluxo maior registra `archive_budget_exceeded`), e os orçamentos agregados o contam como qualquer outro membro. O nome interno só define o escopo quando o nome do membro termina de fato em `.gz`, `.bz2` ou `.xz`; um membro reconhecido como comprimido pelos bytes mágicos com outro nome (por exemplo `report.csv`) tem o escopo e o nome no relatório dados por esse nome. Um membro comprimido cujo nome fica fora de `extensions`, inclusive outro arquivo compactado como `x.zip.gz`, não é lido e registra `archive_read_error` com o nome do membro. Um membro ZIP-LZMA com o cabeçalho de propriedades malformado registra `archive_read_error`, e a varredura segue para o próximo membro. Um tar comprimido (`.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tar.xz`, `.txz`), no topo ou aninhado, é descomprimido até o fim antes da leitura dos membros; um fluxo truncado ou corrompido registra **`archive_read_error`**, um fluxo que infla além do que resta de `max_total_uncompressed` ou de tamanho raiz × `max_expansion_ratio` registra **`archive_budget_exceeded`**, e nos dois casos nenhum membro dele é lido. Membros que são arquivos aninhados no limite de profundidade não são reabertos — registra-se `scan_failures` com razão `archive_budget_exceeded` (`max_depth exceeded`) e o membro é devolvido como arquivo opaco. Se a **extensão** sugere um arquivo suportado mas os **magic bytes** discordam, o arquivo **não** é expandido. Em alvos **filesystem** a execução grava `archive_type_mismatch` em `scan_failures`; SMB/WebDAV/SharePoint não expandem e hoje não emitem essa falha. `--content-type-check` **não** altera isso.
 - **`use_content_type` (opt-in):** Quando `true`, o scanner usa um helper de **magic bytes** para que **disfarce simples** (extensão no nome diferente do formato real) não vença só pela extensão: o **nome** pode sugerir um tipo (ex.: `.txt` ou extensão que não é de texto, como `.mp3`) e os **primeiros bytes** revelam outro (ex.: `%PDF-...`). Quem só segue a extensão se engana; com o flag, filesystem e compartilhamentos aplicam o **recorte PDF** (tratar como PDF quando o cabeçalho é PDF) e o **remapeamento de mídia rica** onde existir — ver [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md). Aumenta I/O e CPU por **arquivo**; o padrão é só por extensão. **CLI:** `--content-type-check` força isso numa execução one-shot. **API/dashboard:** `content_type_check: true` no corpo de **`POST /scan`** ou a caixa no dashboard aplica só àquela varredura; o `config.yaml` gravado não é alterado. **Arquivos compactados:** esta flag **não** escolhe o formato do arquivo pelo magic. Com `scan_compressed` ligado, um arquivo cuja **extensão** parece arquivo suportado mas o **magic** discorda (ex.: bytes gzip com nome `.tar.bz2`) **não** é expandido. Alvos **filesystem** gravam `scan_failures` com razão `archive_type_mismatch`; SMB/WebDAV/SharePoint não expandem e hoje não emitem essa falha. Detalhes e exemplos YAML: [USAGE.md](USAGE.md) (seção Global options / file_scan).
 - **Rich media (opt-in, Pro com licensing enforced):** `file_scan.scan_rich_media_metadata: true` lê amostras limitadas de metadados: EXIF de imagens (Pillow), tags de áudio (**mutagen** — `uv pip install -e ".[richmedia]"`) e tags de vídeo com **ffprobe** (binário no `PATH`). `file_scan.scan_image_ocr: true` aciona **Tesseract** numa miniatura limitada (`pytesseract` + pacote do sistema `tesseract-ocr`). Ambas as flags exigem **`rich_media_metadata`** / **`ocr_images`** no `FEATURE_TIER_MAP` (**Pro ou superior**). Lab `licensing.mode: open` continua liberando. **Privacidade:** OCR lê **pixels visíveis**; habilite só onde houver base legal e política clara. Padrão **false** para ambos. `ocr_lang` (padrão `eng`) e `ocr_max_dimension` (padrão 2000, entre 256 e 8000) ajustam o OCR.
 - **Legendas (padrão):** `.srt`, `.vtt`, `.ass`, `.ssa` entram na lista padrão de extensões e são lidas como texto UTF-8 (normalização de tempos), sem flag extra.
 - **Formatos adicionais (Tier 1 “data soup”):** **`.epub`** (ZIP/XHTML, stdlib) permanece Community. **`.parquet`**, **`.feather`**, **`.orc`**, **`.avro`**, **`.dbf`** (`uv pip install -e ".[dataformats]"`) exigem a feature **`data_soup_formats`** (**Pro ou superior** com licensing enforced; OPEN no lab libera). Sem extras ou sem esse degrau, a extração fica vazia nesses binários (análise por caminho/nome continua). Inclua essas extensões em `file_scan.extensions` se usar lista explícita.
-- **Extensão `.doc` (extra opcional `legacy-doc`):** amostra de corpo usa **`mammoth`** quando você instala **`pip install -e ".[legacy-doc]"`** ou `uv sync --extra legacy-doc`. O mammoth mira **OOXML em ZIP** (mesma família que `.docx`); `.doc` **binário Word 97-2003** em geral ainda gera amostra de conteúdo **vazia** — só caminho/nome entram na análise. Veja [TROUBLESHOOTING.pt_BR.md](TROUBLESHOOTING.pt_BR.md) (*Arquivos `.doc` legados*).
+- **Extensão `.doc` (extra opcional `legacy-doc`):** amostra de corpo usa **`mammoth`** quando você instala **`pip install -e ".[legacy-doc]"`** ou `uv sync --extra legacy-doc`. O mammoth mira **OOXML em ZIP** (mesma família que `.docx`); `.doc` **binário Word 97-2003** gera amostra de conteúdo **vazia** e, como não pode ser lido, fica registrado em `scan_failures`. O mesmo vale para outros documentos e formatos de dados: conteúdo ilegível grava `archive_read_error`, e um formato sem leitor instalado grava `missing_optional_dependency`. Veja [TROUBLESHOOTING.pt_BR.md](TROUBLESHOOTING.pt_BR.md) (*Arquivos `.doc` legados*).
+
+**Checagens de limite de arquivo para documentos Office e PDF:** Antes de abrir arquivos Office Open XML (`.docx`, `.xlsx`, `.xlsm`, `.pptx`) ou ODF (`.odt`, `.ods`, `.odp`) com seus respectivos leitores de documento, o conector aplica limites de nível de arquivo ao ZIP subjacente. Primeiro confere os tamanhos declarados; depois descomprime em blocos pequenos cada membro que não é cifrado no zip, contando os bytes reais, e um membro cujo fluxo tem mais bytes que o declarado registra `archive_budget_exceeded` antes de o leitor do documento abrir o arquivo. Qualquer outro erro ao descomprimir um membro (fluxo corrompido, CRC errado, método não suportado) registra esse membro em `scan_failures` (`archive_read_error`), e a checagem segue para o próximo membro: um membro ilegível nunca desliga a checagem dos outros. Só um arquivo que nem abre como ZIP (por exemplo um `.xls` antigo) fica para o leitor do documento. O caminho alternativo de senha de zip do `.pptx` e o leitor de `.epub` leem os membros do mesmo jeito, com o mesmo limite por parte. Para documentos Office, o limite padrão por parte é **200 MiB** (total acumulado também **200 MiB**); um `max_inner_size` configurado explicitamente sobrepõe esse padrão. Para arquivos PDF, apenas **`max_inner_size`** se aplica (via limites de configuração de stream do `pypdf`); os demais limites de arquivo (`max_members`, `max_total_uncompressed`, `max_expansion_ratio`) **não** se aplicam à estrutura do PDF. Os Form XObjects alcançáveis das 5 primeiras páginas são conferidos uma vez cada, também quando `/Resources` ou `/XObject` são objetos indiretos: um form acima de `max_inner_size` em qualquer nível de aninhamento, mais de **32** níveis de aninhamento ou mais de **1000** forms distintos registram `archive_budget_exceeded`. Se qualquer limite é excedido, uma entrada `scan_failures` com razão **`archive_budget_exceeded`** é registrada e o arquivo não é processado adiante. Isso impede que bombas ZIP/PDF contornem limites via o caminho do leitor de documento. Os mesmos limites se aplicam a arquivos aninhados varridos via `scan_compressed`.
+
+**Pré-checagens depois da decifragem e para `.doc` em ZIP:** um arquivo protegido por senha passa pelas mesmas checagens de um arquivo em claro, sobre os bytes decifrados e antes de qualquer biblioteca de documento abri-los. Isso vale para `.docx`, `.xlsx`, `.xlsm`, `.pptx` e para o pacote interno de um ODF 1.4 `encrypted-package`. Um `.doc` que na verdade é um ZIP passa pela mesma checagem antes de o `mammoth` lê-lo.
+
+- Um membro que descompacta além do tamanho declarado ou do limite por parte registra **`archive_budget_exceeded`**. Um membro corrompido registra **`archive_read_error`** e a checagem continua.
+- Um membro ZIP-LZMA cujo `dict_size` passa do teto, o maior entre o limite por parte e 64 MiB (200 MiB por padrão), registra **`archive_read_error`** e o arquivo inteiro é recusado.
+- Um `.xls` decifrado maior que o limite por parte (200 MiB por padrão, ou `max_inner_size`) registra **`archive_budget_exceeded`**.
+- Um `.pptx` ZipCrypto com a senha certa não registra **`encrypted_no_password`**. Sem senha, registra esse motivo uma vez por arquivo. Com senha errada, cada slide que não pôde ser lido registra **`wrong_password`**.
+
+**Extensão `.xls` (binário legado, não OOXML):** A extensão `.xls` **não** é Office Open XML — é o formato binário clássico Word 97-2003 / Excel 97-2003 (OLE2). A checagem de limite de arquivo tenta abri-lo como ZIP (OOXML) e, em caso de `BadZipFile`, pula a checagem de limite e deixa o leitor de documento tentar a amostragem. Arquivos `.xls` binários tipicamente geram conteúdo vazio; só análise por caminho/nome se aplica. Arquivos `.xls` cifrados (Excel 97-2003) **são** decifrados via `msoffcrypto` quando uma senha é fornecida em `file_passwords` (chave `".xls"` ou `"default"`); senha ausente registra `encrypted_no_password` e senha errada registra `wrong_password` em `scan_failures`. Uma planilha (`.xls`, `.xlsb`, ou `.xlsx`/`.xlsm` que não seja um pacote ZIP) maior em disco que `max_inner_size` (200 MiB por padrão) não é aberta: registra `archive_budget_exceeded`.
+
 - **Dicas de esteganografia (opt-in):** `file_scan.scan_for_stego: true`, **`--scan-stego`**, caixa no dashboard ou `scan_for_stego: true` em **`POST /scan`** acrescenta uma linha de **entropia de bytes** em imagens/áudio/vídeo (heurística fraca; não é extração de stego). Mesmo padrão de restauração após a execução que `scan_compressed` / `use_content_type`.
 - `report` – `output_dir` para relatórios/heatmaps; `formats` (padrão `[xlsx]`; inclua `ods` para planilha OpenDocument, que abre no LibreOffice Calc e no SoftMaker PlanMaker); opcionalmente `recommendation_overrides` (lista de mapeamentos por `norm_tag` para Base legal, Risco, Recomendação, Prioridade, Relevante para). Exemplo completo em [USAGE.md](USAGE.md) (seção 4, Global options); exemplo para categorias sensíveis (saúde, religião, política, PEP, raça, sindicato, genético, biométrico, vida sexual) em [USAGE.md#recommendation_overrides](USAGE.md) e abaixo em pt-BR (ver também [SENSITIVITY_DETECTION.pt_BR.md](SENSITIVITY_DETECTION.pt_BR.md)).
 - **`jurisdiction_hints` (opt-in):** notas heurísticas na planilha **Report info** para DPO/advogado quando **metadados dos achados** (nomes de coluna/arquivo/caminho, tags) sugerem possível relevância a **EUA-CA (CCPA/CPRA)**, **Colorado** ou **Japão (APPI)**. Não é conclusão jurídica; taxa alta de falso positivo/negativo. Ative com `report.jurisdiction_hints.enabled: true`, **`--jurisdiction-hint`** na CLI, caixa no dashboard ou `"jurisdiction_hint": true` em **`POST /scan`**. Sub-chaves: `us_ca`, `us_co`, `jp` e limiares `min_score_*`. Não altera níveis de sensibilidade. Detalhes: [USAGE.md](USAGE.md) (Global options / file_scan — mesmo tema em inglês no parágrafo sobre **jurisdiction hints**).
@@ -847,13 +862,14 @@ Para evitar DoS acidental ou abuso (muitas varreduras em sequência ou sessões 
 
 ```yaml
 rate_limit:
-  enabled: true               # quando presente, o padrão é true
-  max_concurrent_scans: 1     # máximo de varreduras em execução ao mesmo tempo (API)
-  min_interval_seconds: 0     # intervalo mínimo em segundos entre inícios de varredura
-  grace_for_running_status: 0 # opcional; tolerância extra quando o status ainda mostra running
+  enabled: true                     # quando presente, o padrão é true
+  max_concurrent_scans: 1           # máximo de varreduras em execução ao mesmo tempo (API)
+  min_interval_seconds: 0           # intervalo mínimo em segundos entre inícios de varredura
+  grace_for_running_status: 0       # opcional; tolerância extra quando o status ainda mostra running
+  scan_text_per_minute: 30          # máximo de requisições POST /scan-text por minuto (padrão 30)
 ```
 
-- Quando `rate_limit.enabled` for true, os endpoints de início de varredura (`POST /scan`, `POST /start`, `POST /scan_database`) podem responder **HTTP 429** com JSON:
+- Quando `rate_limit.enabled` for true, os endpoints de início de varredura (`POST /scan`, `POST /start`, `POST /scan_database`) **e** o endpoint de varredura de texto pré-LLM (`POST /scan-text`) podem responder **HTTP 429** com JSON:
 
   ```json
   {
@@ -867,8 +883,21 @@ rate_limit:
   }
   ```
 
+  O 429 de `POST /scan-text` tem este corpo (`rate_limit.scan_text_per_minute` define o limite; a janela é global ao processo, não por chave de API):
+
+  ```json
+  {
+    "detail": {
+      "error": "rate_limited",
+      "reason": "Too many /scan-text requests. Wait before sending more.",
+      "retry_after_seconds": 12,
+      "source": "scan_text"
+    }
+  }
+  ```
+
 - A CLI usa a mesma lógica apenas para imprimir **avisos** (não muda o código de saída), de forma a manter scripts existentes funcionando enquanto você enxerga quando sua política bloquearia chamadas via API/dashboard.
-- É possível sobrescrever os valores via variáveis de ambiente: `RATE_LIMIT_ENABLED`, `RATE_LIMIT_MAX_CONCURRENT_SCANS`, `RATE_LIMIT_MIN_INTERVAL_SECONDS`, `RATE_LIMIT_GRACE_FOR_RUNNING_STATUS`.
+- É possível sobrescrever os valores via variáveis de ambiente: `RATE_LIMIT_ENABLED`, `RATE_LIMIT_MAX_CONCURRENT_SCANS`, `RATE_LIMIT_MIN_INTERVAL_SECONDS`, `RATE_LIMIT_GRACE_FOR_RUNNING_STATUS`, `RATE_LIMIT_SCAN_TEXT_PER_MINUTE`.
 - **Produção:** O rate limiting é a primeira linha de defesa contra abuso e sobrecarga de varreduras. Desabilitar ou relaxar os limites (ex.: `max_concurrent_scans` alto ou `min_interval_seconds` zero) aumenta o risco de abuso e esgotamento de recursos; mantenha os limites ativos com valores conservadores em produção.
 
 ### Timeouts para conexões com fontes de dados
@@ -940,6 +969,13 @@ scan:
   adaptive_rate_limit: true   # padrão false — opt-in
   # validate_crypto: false    # opcional: wiring de criptografia forte / controles (off por padrão)
   target_latency_ms: 200
+```
+
+**Config (em `api:`):**
+
+```yaml
+api:
+  scan_text: false   # opt-in: habilita POST /scan-text (varredura pre-LLM)
 ```
 
 **Interações:**
@@ -1024,7 +1060,7 @@ detection:
 
 ### Alvos: bancos de dados
 
-Cada alvo é um objeto em `targets` com pelo menos `name` e `type`. Para SQL use `type: database` e o `driver` adequado. O driver precisa bater com o extra opcional: MSSQL padrão é `mssql` ou `mssql+pymssql` com `data-boar[mssql]` (alias `data-boar[mssql-pymssql]`); use `mssql+pyodbc` com `data-boar[mssql-pyodbc]` quando ODBC for necessário. **Carga da varredura:** não há limite rígido de alvos por sessão; listas muito grandes (centenas de bancos ou APIs) aumentam tempo e memória. Prefira um escopo razoável por varredura.
+Cada alvo é um objeto em `targets` com pelo menos `name` e `type`. Para SQL use `type: database` e o `driver` adequado. O driver precisa bater com o extra opcional: MSSQL padrão é `mssql` ou `mssql+pymssql` com `data-boar[mssql]` (alias `data-boar[mssql-pymssql]`); use `mssql+pyodbc` com `data-boar[mssql-pyodbc]` quando ODBC for necessário. Cada `driver` com o seu extra e a dependência do sistema: [catálogo de extras](PACKAGING_EXTRAS.pt_BR.md). **Carga da varredura:** não há limite rígido de alvos por sessão; listas muito grandes (centenas de bancos ou APIs) aumentam tempo e memória. Prefira um escopo razoável por varredura.
 
 ```yaml
 targets:
@@ -1207,6 +1243,26 @@ Defina a variável (ex.: `API_OAUTH_SECRET`) no ambiente em que o processo sobe.
 
 Se você omitir `auth` mas definir `user`/`username` e `pass`/`password` no alvo, aplica-se **basic** auth.
 
+### Alvos: Datadog Logs (somente leitura)
+
+O conector `datadog` lê eventos de log da API Logs v2 do Datadog com até 5 requisições `GET` ao endpoint de listagem de eventos (paginado). Um `query` obrigatório e a janela `now-1h`/`now` (`time_from` / `time_to`) delimitam a leitura. O conector aceita apenas hosts oficiais da API do Datadog, em `https`, pelo mesmo guarda de fixação de host dos outros conectores de saída. Ele envia os cabeçalhos `DD-API-KEY` e `DD-APPLICATION-KEY` com valores que lê de variáveis de ambiente nomeadas no config (`auth.api_key_from_env`, `auth.app_key_from_env`; padrões `DATADOG_API_KEY`, `DATADOG_APP_KEY`); o loader recusa chaves inline. A chave de aplicação exige a permissão somente leitura `logs_read_data`, e o conector não usa escopo de escrita.
+
+```yaml
+targets:
+  - name: datadog-logs
+    type: datadog
+    query: "service:synthetic-audit"
+    auth:
+      api_key_from_env: DATADOG_API_KEY
+      app_key_from_env: DATADOG_APP_KEY
+```
+
+**O que o conector varre:** apenas `data[].attributes.message`, até 500 caracteres por evento, até `file_scan.sample_limit` mensagens (padrão 5, teto duro 100) e no máximo 5 páginas. Quando um teto interrompe a paginação, o motor registra `limit_reached` em `scan_failures`, e o relatório mostra cobertura parcial em vez de um silencioso "sem achados". Os achados entram em **Application findings** com `path=logs/events` e `file_name=message` e contêm só metadados: o conector não grava valores brutos de log em achados, falhas ou relatórios.
+
+**O que o conector não lê:** índices de log, dashboards, monitors, APM/RUM/traces, métricas, anexos, `tags`, `host`, `service` e os demais atributos do evento; corpos de resposta de erro; eventos além do teto de amostra, fora da janela ou fora do `query`. O conector não escreve, cria, exclui nem reconfigura nada no Datadog.
+
+**Não testado contra o serviço Datadog real:** a suíte de testes exercita apenas uma API simulada.
+
 ### Alvos: Power BI e Power Apps (Dataverse)
 
 **Power BI** e **Dataverse (Power Apps)** usam OAuth2 client credentials do Azure AD. Não precisa de pacote extra (`httpx` já é dependência).
@@ -1384,6 +1440,58 @@ Use `driver: s3_compatible` e `endpoint_url` (muitas vezes `addressing_style: pa
 
 **Não testado contra MinIO real ou outros appliances** sem a sua própria prova. A evidência local do operador usou **SeaweedFS 4.54** (API compatível com S3), não MinIO.
 
+### Exemplo — Endpoint S3-compatível auto-hospedado (HTTPS, ex.: SeaweedFS com TLS)
+
+O operador validou o conector S3 contra AWS S3, **SeaweedFS 4.54** e JuiceFS. O arquivo de evidência guardado neste repositório cobre o SeaweedFS por HTTPS com certificado autoassinado (2026-11-20): [object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md](ops/evidence/object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md). MinIO e Cloudflare R2 **não foram testados contra o serviço real**.
+
+```yaml
+- name: "seaweedfs-https"
+  type: object_storage
+  driver: s3_compatible
+  bucket: databoar-sintetico
+  region: us-east-1
+  endpoint_url: https://127.0.0.1:19443
+  addressing_style: path
+  auth:
+    access_key_id_from_env: DATA_BOAR_S3_ACCESS_KEY_ID
+    secret_access_key_from_env: DATA_BOAR_S3_SECRET_ACCESS_KEY
+  allow_private_networks: true      # obrigatório para endpoints RFC1918 / loopback
+  connect_timeout_seconds: 10
+  read_timeout_seconds: 60
+  max_objects: 10000
+  max_download_bytes: 1073741824
+  max_object_bytes: 104857600
+```
+
+- **TLS:** O exemplo usa certificado auto-assinado com `SSL_CERT_FILE` apontando para a CA local (sem `verify_ssl: false` no config). O driver nunca desabilita a verificação TLS.
+- **`allow_private_networks: true`** é obrigatório porque o endpoint resolve para endereço de loopback (`127.0.0.1`).
+- **`addressing_style: path`** é o padrão e funciona com SeaweedFS; `virtual` também é aceito.
+
+### Exemplo — Endpoint S3-compatível interno (HTTP sem TLS)
+
+Somente no `s3_compatible`, defina **ambos** `allow_private_networks: true` e `allow_insecure_http: true` para usar um endpoint `http://` em texto simples contra um endereço privado (RFC1918/ULA). O resolvedor deve devolver um endereço privado; IPs públicos são recusados. Endereços link-local (`169.254.0.0/16`) e de metadados de nuvem são recusados mesmo com as duas flags. A varredura emite um aviso e o inventário registra `transport_security: none`.
+
+```yaml
+- name: "internal-s3-http"
+  type: object_storage
+  driver: s3_compatible
+  bucket: audit-bucket
+  region: us-east-1
+  endpoint_url: http://s3.internal.example:9000
+  allow_insecure_http: true
+  allow_private_networks: true
+  auth:
+    access_key_id_from_env: DATA_BOAR_S3_ACCESS_KEY_ID
+    secret_access_key_from_env: DATA_BOAR_S3_SECRET_ACCESS_KEY
+```
+
+**Continua recusado:**
+- `http://` sem as duas flags
+- Por HTTP, qualquer host que resolva para endereço não privado (inclusive público)
+- Endereços link-local (`169.254.0.0/16`) e de metadados de nuvem, mesmo com as duas flags
+- Redirecionamentos (nunca seguidos)
+- `allow_insecure_http` em `driver: s3`
+
 ### Exemplo — Cloudflare R2 (não testado contra o serviço R2 real)
 
 ```yaml
@@ -1404,13 +1512,13 @@ Use `driver: s3_compatible` e `endpoint_url` (muitas vezes `addressing_style: pa
 Substitua `<ACCOUNT_ID>` pelo id da conta Cloudflare. **Não testado contra o Cloudflare R2 real** na evidência publicada.
 
 - **Credenciais:** valores só no ambiente, via nomes `auth.*_from_env` (sem chaves inline, sem cadeia de credenciais da AWS, sem arquivo de perfil compartilhado, sem metadados de instância, sem acesso anônimo). Os nomes das variáveis seguem as regras de prefixo do projeto ([#1977](https://github.com/DataBoar/data-boar/issues/1977)). `session_token_from_env` opcional para chaves temporárias no estilo STS.
-- **Transporte:** só `https`; verificação de certificado TLS sempre ativa. `allow_private_networks: true` vale **somente** com `endpoint_url` de laboratório em `s3_compatible` (RFC1918, loopback ou outros destinos privados permitidos pela sua política).
+- **Transporte:** `https` por padrão; verificação de certificado TLS sempre ativa. Somente em **`s3_compatible`**, use **`allow_insecure_http: true`** (mesma chave e semântica de opt-in do dashboard `api.allow_insecure_http`) junto com **`allow_private_networks: true`** para `http://` em endpoint **privado** (o resolvedor precisa devolver endereço RFC1918/ULA; IP público é recusado). A varredura emite **aviso** e o inventário registra **`transport_security: none`**. `allow_private_networks: true` sozinho continua valendo para `endpoint_url` de laboratório em `s3_compatible` via HTTPS.
 - **Limites (padrões são sugestões):** `max_objects`, `max_download_bytes` e `max_object_bytes` podem ser inteiro positivo ou `unlimited`. Ao atingir um teto, a listagem ou o download para, a varredura registra **cobertura parcial** (contagens e bytes não varridos) e a planilha **Target coverage** no Excel explica o motivo. Subir limites aumenta tráfego de listagem, disco temporário e tempo de execução. Ajuste pontual de limite por varredura **não** entra nesta entrega ([#2313](https://github.com/DataBoar/data-boar/issues/2313)). Definir `unlimited` não desativa o teto interno de páginas de listagem (o conector ainda para de listar no seu máximo interno de páginas e registra `limit_reached`).
 - **Chaves de objeto:** segmentos com `.` ou `..` são ignorados e reportados como `unsafe_key`. Versões de objeto e buckets anônimos **não** são suportados.
 - **Cobertura parcial vs “sem achados”:** **Target coverage** pode mostrar `PARTIAL` com a planilha de achados vazia — isso **não** é atestado de higiene. Por padrão, **nomes de objetos não varridos** aparecem só como **contagens**; use `report_object_names: true` no alvo se precisar dos nomes na cobertura (achados sempre carregam o caminho do objeto quando há hit).
 - **LGPD / GDPR:** varrer um bucket do cliente processa **dados pessoais dele**. Base legal, finalidade, retenção e DPA continuam com o **cliente**; o Data Boar faz leitura e classificação técnicas.
 - **Postura de evidência:** os relatórios descrevem o que foi lido sob a sua config — **evidência para triagem, não conclusão jurídica** e sem proteção contra multa regulatória.
-- **Evidência:** o CI usa um S3 simulado. Prova do operador contra **SeaweedFS 4.54** (Podman, TLS) em **2026-11-20** com corpus sintético em [object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md](ops/evidence/object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md). Amazon S3: prova do operador contra o serviço real em **2026-11-25** (sessão `882f4d7642da_20261125_172825`, ver [#2312](https://github.com/DataBoar/data-boar/issues/2312#issuecomment-7177171006)) com usuário IAM somente leitura. Cloudflare R2 e MinIO: **não testados contra o serviço real**.
+- **Evidência:** o CI usa um S3 simulado. Prova do operador contra **SeaweedFS 4.54** (Podman, TLS) em **2026-11-20** com corpus sintético em [object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md](ops/evidence/object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md). Amazon S3: prova do operador contra o serviço real em **2026-11-25** (sessão `882f4d7642da_20261125_172825`, ver [#2312](https://github.com/DataBoar/data-boar/issues/2312#issuecomment-7177171006)) com usuário IAM somente leitura. Cloudflare R2 e MinIO: **não testados contra o serviço real**. Um gateway S3 do JuiceFS ce-v1.4.2 (Podman, HTTP sem TLS em loopback) também foi lido em **2026-12-12** com um CSV sintético, e as duas recusas sem as flags de liberação foram confirmadas ([#2519](https://github.com/DataBoar/data-boar/issues/2519)).
 
 ### IAM — menor privilégio (AWS)
 
@@ -1449,9 +1557,11 @@ Os achados usam a planilha **Filesystem findings**; motivos de varredura parcial
 
 Todos os tipos de *share* usam as mesmas chaves de `file_scan` (extensões, recursividade, `scan_sqlite_as_db`, `sample_limit`, `file_sample_max_chars`, `file_passwords`). Os achados entram na planilha **Filesystem findings**.
 
-### Microsoft Graph em modo delegado (`type: sharepoint_online`)
+### Microsoft Graph (`type: sharepoint_online`)
 
-Leitor somente leitura de **uma pasta do OneDrive do usuário que entrou**, pelo Microsoft Graph. Tier **Enterprise**. Precisa só da instalação base (`httpx`), não do extra `shares`. **Evidência:** o CI usa um Graph **simulado**; prova do operador em OneDrive **pessoal** em modo **delegado** pelo conector está registrada em [m365_graph_onedrive_delegated_2260_2026-11-18.pt_BR.md](ops/evidence/m365_graph_onedrive_delegated_2260_2026-11-18.pt_BR.md) ([#2260](https://github.com/DataBoar/data-boar/issues/2260)). Bibliotecas **SharePoint Online** e tenants de **trabalho ou escola** seguem **sem validação**.
+Leitor somente leitura do Microsoft 365 via Graph. Tier **Enterprise**. Instalação base (`httpx`), sem o extra `shares`. **Dois modos:** `auth.mode: delegated` com `drive: me` (entrada humana por device code) e `auth.mode: app_only` com `drive: users` (certificado, sem pessoa — **implementado, não validado em tenant de trabalho**, [#2262](https://github.com/DataBoar/data-boar/issues/2262)). O CI usa Graph **simulado** nos dois modos. Prova delegada em OneDrive **pessoal**: [m365_graph_onedrive_delegated_2260_2026-11-18.pt_BR.md](ops/evidence/m365_graph_onedrive_delegated_2260_2026-11-18.pt_BR.md) ([#2260](https://github.com/DataBoar/data-boar/issues/2262)). Bibliotecas SharePoint Online e tenants de cliente seguem **sem validação**.
+
+#### Modo delegado (`drive: me`)
 
 ```yaml
 
@@ -1459,7 +1569,7 @@ Leitor somente leitura de **uma pasta do OneDrive do usuário que entrou**, pelo
 
     type: sharepoint_online
     auth:
-      mode: delegated                       # único valor aceito agora; app_only é a #2262
+      mode: delegated
       tenant: consumers                     # GUID ou apelido do tenant: <TENANT_ID>, consumers, organizations, common
       client_id: <APP_CLIENT_ID>            # ID do aplicativo (cliente), um GUID; não é segredo
       login_host: login.microsoftonline.com # host de autoridade do Microsoft Entra da sua nuvem
@@ -1488,12 +1598,55 @@ Leitor somente leitura de **uma pasta do OneDrive do usuário que entrou**, pelo
 - **Cache opcional do token:** `auth.token_cache_path` é a única chave opcional. Ausente, nada é gravado em lugar nenhum e o refresh token fica só na memória (um device code por execução). Presente, o refresh token fica nesse arquivo e a execução seguinte renova **sem** device code nem novo MFA, inclusive numa execução sem terminal. Recusada no Windows (sem permissões POSIX). Regras e risco: [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md#cache-opcional-do-refresh-token).
 - **Quem aprova os hosts:** os hosts de login e de Graph vêm do YAML, mas o YAML não os aprova. Quem aprova é o operador, fora do YAML, pelo gate de host de credencial que já existe: com `DATA_BOAR_CREDENTIAL_STRICT=1`, os dois hosts precisam estar em `DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS` (na nuvem global, `DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS=login.microsoftonline.com,graph.microsoft.com`), na carga e de novo quando a varredura começa; um `allowed_hosts` no YAML só consegue estreitar essa lista. **Sem o modo estrito, o gate não roda** (a mesma semântica da #2103 de todos os outros conectores): o leitor confere então só o formato do host, por isso produção deve usar o modo estrito.
 - **Escopos só de leitura:** `auth.scopes` aceita só permissões de leitura, `<Recurso>.Read`, `.Read.All` ou `.Read.Selected` (simples ou no host do `graph.base_url`), mais `offline_access`. Qualquer coisa com `Write`, `Manage` ou `FullControl`, ou fora desse formato, falha com `config_error` citando `auth.scopes`.
-- **Precisa de uma pessoa num terminal.** Só a varredura única da CLI (`python main.py --config ...`, ou `docker run -it`) pode fazer a entrada. O dashboard web, a API e os agendadores nunca fazem: um alvo disparado por eles falha com `auth_required`. Varredura sem pessoa precisa do modo app-only ([#2262](https://github.com/DataBoar/data-boar/issues/2262), ainda não disponível).
+- **Precisa de uma pessoa num terminal** no modo delegado. Só a varredura única da CLI (`python main.py --config ...`, ou `docker run -it`) pode fazer a entrada. O dashboard web, a API e os agendadores nunca fazem: alvo delegado disparado por eles falha com `auth_required`. Varredura sem pessoa usa o [modo app-only](#modo-app-only-drive-users) abaixo.
 - **Escopo:** `Files.Read` dá ao token leitura do **drive inteiro**. Quem restringe a varredura é o leitor, não o token: ele resolve o `root_folder` uma vez e só anda pelos ids dos itens abaixo dele. Atalhos para outros drives, pacotes, itens marcados como malware ou apagados e itens de outro drive são ignorados e informados numa única falha `skipped`, só com contagens.
 - **Tokens** ficam na memória durante a varredura e nunca vão para disco, log, relatório ou achado.
 - **Sem segredo:** o modo delegado não tem nenhum. O client ID não é segredo e fica no YAML; guarde a configuração do cliente (com o tenant e o client ID) fora de qualquer repositório, e use placeholders como `<APP_CLIENT_ID>` e `<TENANT_ID>` em documentos e chamados.
 - **Achados** vão para a planilha **Filesystem findings** com caminhos como `onedrive:/DataBoar-Sintetico/sub/a.txt` (sem id de item, nome de conta nem URL).
-- Passos do operador (registro do aplicativo, consentimento, revogação, evidência): [M365_GRAPH_DELEGATED_RUNBOOK.pt_BR.md](ops/M365_GRAPH_DELEGATED_RUNBOOK.pt_BR.md). Piloto do administrador do cliente: [M365_GRAPH_CUSTOMER_PILOT.pt_BR.md](ops/M365_GRAPH_CUSTOMER_PILOT.pt_BR.md). Registro no Entra, consentimento e o limite do publicador não verificado: [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md#microsoft-365-via-graph).
+- Passos do operador (registro do aplicativo, consentimento, revogação, evidência): [M365_GRAPH_DELEGATED_RUNBOOK.pt_BR.md](ops/M365_GRAPH_DELEGATED_RUNBOOK.pt_BR.md). Piloto do administrador do cliente: [M365_GRAPH_CUSTOMER_PILOT.pt_BR.md](ops/M365_GRAPH_CUSTOMER_PILOT.pt_BR.md). Registro no Entra, consentimento e o limite do publicador não verificado: [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md#microsoft-365-via-graph). Governança (responsabilidade do cliente, avaliação de impacto, modelos opcionais de aviso): [M365_GRAPH_GOVERNANCE.pt_BR.md](ops/M365_GRAPH_GOVERNANCE.pt_BR.md).
+
+#### Modo app-only (`drive: users`) {#modo-app-only-drive-users}
+
+Varredura sem pessoa em contas OneDrive num **tenant do cliente**, com **certificado** (sem client secret, sem refresh token, sem `auth.token_cache_path`). **Não validado** em tenant de trabalho real — só testes simulados ([#2262](https://github.com/DataBoar/data-boar/issues/2262), desenho T8.4).
+
+```yaml
+targets:
+  - name: m365-onedrive-rh
+    type: sharepoint_online
+    auth:
+      mode: app_only
+      tenant: <TENANT_ID>
+      client_id: <APP_CLIENT_ID>
+      login_host: login.microsoftonline.com
+      scopes: https://graph.microsoft.com/.default
+      credential:
+        type: certificate
+        certificate_path: /etc/databoar/m365/app-cert.pem
+        private_key_path: /etc/databoar/m365/app-key.pem
+        private_key_passphrase_from_env: null
+        certificate_sha256: <64_HEX_SHA256_OF_CERT_DER>
+        assertion_lifetime_seconds: 300
+    graph:
+      base_url: https://graph.microsoft.com/v1.0
+    download_host_suffixes: [".sharepoint.com"]
+    drive: users
+    users:
+      source: group
+      group_id: <GROUP_OBJECT_GUID>
+      include_disabled: false
+      max_users: 500
+      root_folder: /
+      exclude_folders: []
+    include_names: []
+    max_depth: 32
+    max_file_bytes: 104857600
+    page_size: 200
+    max_pages_per_folder: 10000
+    http_timeout_seconds: 30
+    throttle_max_wait_seconds: 120
+```
+
+**Toda chave é obrigatória; não há default.** `root_folder` / `root_folder_id` de topo e `auth.token_cache_path` são **rejeitados** no app-only (use `users.root_folder`). Com `users.source: list`, use `users.user_ids` no lugar de `users.group_id`. A chave privada deve estar em arquivo `0600` fora de qualquer árvore Git. Runbook: [M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md](ops/M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md). Governança: [M365_GRAPH_GOVERNANCE.pt_BR.md](ops/M365_GRAPH_GOVERNANCE.pt_BR.md).
 
 ---
 
@@ -1581,7 +1734,7 @@ notifications:
   findings_push:
     enabled: true
     url: "https://splunk.example.test:8088/services/collector/event"   # ou ${API_SIEM_URL}
-    adapter: splunk_hec          # webhook (padrão) | splunk_hec
+    adapter: splunk_hec          # webhook (padrão) | splunk_hec | slack
     format: json                 # json (padrão) | sarif
     auth_env: API_SIEM_TOKEN     # NOME de uma variável de ambiente; o token nunca fica no arquivo
     findings_scope: new          # new (padrão; na primeira varredura envia tudo) | all
@@ -1594,9 +1747,82 @@ notifications:
 - **Tamanho:** `max_findings` (padrão 5000) e `max_payload_bytes` (padrão 5 MiB) limitam o evento. Os achados mais sensíveis são mantidos e o evento traz `findings_truncated: true`.
 - **Campos de delta:** na primeira varredura (sem sessão anterior concluída e comparável) `previous_session_id`, `new_findings_count` e `resolved_count` são `null` e `delta_available` é `false`; assim, uma regra como `new_findings_count > 0` não dispara na linha de base. `scan_failures` em `summary` avisa quando uma varredura parcial pode superestimar `resolved_count`.
 - **Envelopes:** `json` é o evento próprio do Data Boar (`schema: data-boar.findings-push`). `sarif` é um log SARIF 2.1.0 cujo run leva o mesmo delta em `properties`. Ambos são **somente metadados** (local, rótulo do detector, sensibilidade, norm tag) — nunca amostras.
+- **JSON do consumidor (`payload_template`, opcional):** quando definido, o corpo do POST é um objeto sob medida em vez do envelope padrão. `session` mapeia nomes de campos de topo para contadores de sessão permitidos (`new_findings_count`, `resolved_count`, `previous_session_id`, `findings_scope`, totais do resumo, etc.). `finding` mapeia nomes por linha para metadados permitidos (`fingerprint`, `source_type`, `target`, `location`, `patterns`, `sensitivity`, `norm_tag`, `is_new`). O array fica sempre em `findings`. Exige `format: json`; omita `payload_template` para manter o envelope padrão. Exemplo:
+
+```yaml
+    payload_template:
+      session:
+        novos: new_findings_count
+        sessao_anterior: previous_session_id
+      finding:
+        id_estavel: fingerprint
+        local: location
+        novo: is_new
+```
+
+  Exemplo de corpo POST (só metadados; um achado novo no escopo `new`):
+
+```json
+{
+  "novos": 1,
+  "sessao_anterior": "govsess-old-0001",
+  "findings": [
+    {
+      "id_estavel": "a1b2c3d4e5f6789012345678abcdef01",
+      "local": "public.users.cpf",
+      "novo": true
+    }
+  ]
+}
+```
+
 - **Logs:** logs e a tabela de auditoria guardam só `esquema://host:porta` e classes de erro fixas — nunca o caminho ou a query da URL, o token ou o texto bruto de exceções.
 - **CLI de varredura única:** o processo espera (até 120 s) a thread de notificação antes de encerrar.
 - Fora de escopo aqui: endpoint Prometheus `/metrics`, canal Signal e saída syslog (RFC 5424).
+
+#### 5.2.1 Webhook de entrada do Slack (push de achados)
+
+Com `adapter: slack`, o POST usa JSON **Block Kit** no webhook de entrada do Slack. A URL completa fica **somente** na variável de ambiente indicada por `webhook_env` (mesmas regras de prefixo das outras credenciais). Não use `url`, `auth_env`, `format` nem `payload_template` neste adaptador.
+
+Ao terminar a varredura (mesmo hook dos demais pushes de achados), o app envia:
+
+1. Uma mensagem de varredura concluída — id da sessão, contagens, delta (`new` / `resolved`) e quantas linhas entraram no escopo do push.
+2. Uma mensagem por achado **novo** no escopo atual com sensibilidade **HIGH** — local, padrões, sensibilidade e norm tag (sem texto correspondente).
+
+```yaml
+notifications:
+  enabled: true
+  findings_push:
+    enabled: true
+    adapter: slack
+    webhook_env: API_SLACK_FINDINGS_WEBHOOK_URL
+    findings_scope: new
+    # allow_private_networks: true   # só para mocks loopback de laboratório
+```
+
+Defina `API_SLACK_FINDINGS_WEBHOOK_URL` no host do operador com a URL HTTPS que o Slack emitiu. O transporte reutiliza o mesmo pin SSRF, política de retry, gate Pro+ (`findings_siem_push`) e redação de logs da §5.2. O padrão continua **desligado** até os dois `enabled` estarem verdadeiros.
+
+#### 5.2.2 Sincronização com ITSM (Jira / ServiceNow, Pro+)
+
+`notifications.itsm` cria ou atualiza **incidentes só com metadados dos achados** (sem amostras). O produto não substitui fluxo de workflow: um ticket por impressão digital estável do achado; repetições geram **comentário** (ou **ignoram**) em vez de abrir duplicata. Gate de recurso: `findings_siem_push` (Pro+), igual à §5.2. Padrão **desligado** até `notifications.enabled` e `notifications.itsm.enabled` estarem verdadeiros.
+
+```yaml
+notifications:
+  enabled: true
+  itsm:
+    enabled: true
+    provider: jira              # jira | servicenow
+    base_url: "https://jira.example.test"   # ou http://127.0.0.1 em mocks de lab
+    auth_env: API_JIRA_TOKEN
+    user_env: API_JIRA_USER       # Basic auth (comum no Jira Cloud)
+    project_key: SEC
+    issue_type: Task
+    findings_scope: new           # new | all
+    on_duplicate: comment         # comment | skip
+    # allow_private_networks: true   # só loopback de laboratório
+```
+
+Exemplo ServiceNow: `provider: servicenow`, `base_url` da instância, `auth_env` / `user_env` para Basic auth, POST `/api/now/table/incident` e notas de trabalho no PATCH em duplicatas. Transporte: HTTPS obrigatório (`http` só em loopback), guarda SSRF + IP fixado, sem redirects, retries limitados. Links de dedupe ficam em SQLite auxiliar ao lado de `sqlite_path`, salvo `dedupe_db_path`. **Integração:** após cada varredura concluída, `notify_scan_complete_sync` dispara o ITSM via `utils/notify._maybe_sync_itsm` (mesmo caminho pós-scan que `findings_push`; fail-soft; desligado por padrão).
 
 ### 5.3 Export de evidências do RoPA (Pro+) {#export-de-evidências-do-ropa-pro}
 
@@ -1655,6 +1881,65 @@ Documentação do módulo: `deploy/opentofu/README.md` — decisão de desenho: 
 
 > OpenTofu >= 1.6 e Terraform >= 1.5 são compatíveis com este módulo (HCL idêntico).
 > Em hosts Docker remotos, defina `DOCKER_HOST` ou um túnel SSH antes de `tofu apply`.
+
+## T1 PostgreSQL features (posture, storage inventory, RAG detector)
+
+Essas funcionalidades enviadas no **épico #2410** e descritas no desenho **`docs/desenho/T1.6.md`** e no plano **`docs/plans/PLAN_POSTGRES_FAMILY_COMPAT.md`**.
+
+**Configuração hoje:** as lentes rodam **automaticamente no caminho principal de varredura SQL** em alvos `postgresql` / `postgres` quando o licenciamento permite — use `licensing.mode: open` (padrão em lab) ou `licensing.effective_tier: enterprise` (ou equivalente OPEN). **Não** há bloco YAML `scan.postgres_*` dedicado ainda. Detalhes: [TECH_GUIDE.pt_BR.md — T1 PostgreSQL features](TECH_GUIDE.pt_BR.md#t1-postgresql-features-posture-storage-inventory-rag-detector) ([EN](TECH_GUIDE.md#t1-postgresql-features-posture-storage-inventory-rag-detector)).
+
+**Variantes PostgreSQL (T1.7):** em um alvo `postgresql` você pode definir `variant: redshift` ou `variant: citus` para que a amostragem use os ramos T1.2 (Redshift: só LIMIT; Citus: probes compatíveis com PostgreSQL). O driver SQLAlchemy continua `postgresql`; `SET LOCAL statement_timeout` segue valendo na conexão pooled.
+
+### T1.3 — Postura / lente de exposição (Enterprise)
+
+A **lente de postura** (`core/postgres_posture.py`) roda após um scan SQL e enriquece `data_source_inventory.raw_details` com três sub-cargas: **exposição** (tabelas com RLS sinalizadas `public_readable`), **RAG** (tabelas com `vector` + `text` colunas) e **Fase A de Storage** (metadados de buckets Supabase). É **apenas-leitura no catalog do PostgreSQL**: consulta `pg_class`, `pg_policies`, `pg_proc` e `information_schema.table_privileges` usando o mesmo driver de leitura já usado pelo `SQLConnector` — sem amplificação de credenciais, sem mudança de schema, sem migração.
+
+- **Tier Enterprise:** a chave `postgres_exposure_lens` está definida como `Tier.ENTERPRISE` em `core/licensing/tier_features.py`; a funcionalidade está ativada por padrão no modo `open` e condicionada pelo tier efetivo em tiers restritos.
+- **Marcador `public_readable`:** quando uma tabela tem `relrowsecurity = false` (RLS desligado, o padrão do Postgres) e um achado de **sensibilidade HIGH**, a lente sinaliza `access_exposure_flag = public_readable`. Uma tabela com RLS e uma política permissiva (`USING (true)`) recebe `policy_risk = permissive_no_tenant`. Uma função `SECURITY DEFINER` cujo papel de grantee é ampla recebe `security_definer_exposed`. Um `PUBLIC` grant em `table_privileges` produz o mesmo flag `public_readable` (reutilizando o primitivo da issue #1083).
+- **Contrato fail-soft:** cada query da lente fica em seu próprio `try/except Exception`; uma falha transforma o status em `unavailable` com `error` definido pelo nome da exceção (nunca a mensagem da célula, no padrão #2370). As outras duas lentes continuam inalteradas.
+- **Somente catalogos:** a lente nunca lê dados de usuários — lê apenas metadados de catalog (`pg_class.relrowsecurity`, `pg_policies.qual`, `information_schema.table_privileges.grantee = 'PUBLIC'`). O flag `public_readable` significa "RLS está desligado ou o papel `PUBLIC` detém um grant: qualquer papel com acesso lê todas as linhas. É exposição na internet apenas onde uma camada de API (por exemplo Supabase PostgREST) serve a tabela. Este relatório é evidência, não conclusão jurídica." (nota fixa na planilha da aba).
+
+**Perguntas em aberto (para o PM; suposição adotada entre parênteses):**
+
+- **Q1** (cliente/produto) O marcador `public_readable` deve continuar com esse nome em Postgres não‑Supabase, ou o relatório deve mostrar o fato ("RLS off", "PUBLIC grant") em vez do rótulo? (Adotada: rótulo do T1.3 como está + nota fixa na aba. Se a resposta for "fato", muda o módulo T1.3 e as colunas da aba: R2.)
+- **Q2** (produto) Com a licença permitindo, a postura roda sempre ou só com opt‑in no config? (Adotada: sempre que o tier permite, como pede o aceite da #2432. Se for opt‑in, acrescenta‑se uma chave de config lida em `postgres_posture_allowed` e um DT.)
+- **Q3** (técnica) Na retomada, cobrir as tabelas concluídas antes lendo os achados HIGH da sessão no banco? (Adotada: não; `partial_resume` declarado.)
+
+### T1.4 — Inventário de Storage Supabase (Enterprise)
+
+Fase A do inventário de Storage Supabase (`core/postgres_storage_inventory.py`) lê as colunas de metadado de `storage.buckets` e uma amostra de `storage.objects` metadado — **nunca** corpos de objetos. É **fail-soft por design**: um `storage` schema ausente, erro de catalog ou falha HTTP significa "nenhuma linha / página vazia", nunca um scan quebrado. Fase B (content via a Storage API) fica fora do escopo deste suite de aceitação.
+
+- **Tier Enterprise:** a funcionalidade fica atrás da chave `postgres_exposure_lens` Enterprise; a query SQL e a fallback REST exigem ambos o allowlist de host `*.supabase.co` (review #2415).
+- **Consulta de buckets:** `_BUCKETS_QUERY` seleciona `id`, `name`, `public`, `file_size_limit` e `allowed_mime_types` em `storage.buckets` (schema Supabase atual; fixtures de aceitação alinhados nesta branch). A fase B (corpo de objetos via Storage API) continua fora da fase A de postura.
+- **Contrato fail-soft:** `_fetch_all` captura qualquer exceção e retorna `[]`; `_require_supabase_host` levanta `ValueError` se o host não for `*.supabase.co`; os caminhos REST fazem *stream-read* com caps de byte (review #2415) e abortam antes de bufferizar além do cap.
+
+### T1.5 — Detetor RAG / pgvector (Enterprise)
+
+O detetor RAG (`core/rag_table_detector.py`) sinaliza tabelas que têm tanto uma coluna `vector` (`udt_name = 'vector'`) quanto um coluna text/varchar/bytea irmã na mesma tabela (o padrão "embedding + content"). Reutiliza `core/postgres_exposure_lens.py` da T1.3 para o sinal RLS / política permissiva. O detetor é **call‑scoped**: toda chamada sem o parâmetro `exposure_lens` sempre usa o módulo canonical default, nunca a lente que uma chamada anterior deixou para trás (review #2416).
+
+- **Tier Enterprise:** a funcionalidade fica atrás da chave `postgres_exposure_lens` Enterprise; no modo `open` roda por padrão; em tiers restritos fica condicionada pelo `effective_tier`.
+- **Caso positivo:** uma tabela com colunas `embedding vector(1536)` e `content text` é sinalizada como tabela RAG; o detetor também identifica a coluna text (a que vai para `scan_column`), nunca a coluna vector.
+- **Casos negativos:** uma tabela apenas de vector (sem irmã text) não é sinalizada; uma tabela apenas de text (sem coluna vector) não é sinalizada.
+- **Injeção de dependência call‑scope:** o detetor aceita um parâmetro `exposure_lens` (ou um constructor / setter de nível de módulo) para que o teste QA possa injetar um stub; uma chamada sem o parâmetro sempre usa o módulo canonical default, nunca a lente deixada para trás por uma chamada anterior.
+
+### T1.5b — Sonda de exposição em vetores (opt‑in, issue #2488)
+
+Bloco raiz `vector_probe:` no YAML fica **desligado por padrão** (`enabled: false`). Com `enabled: true`, o passo de postura Postgres (depois que os achados de coluna do mesmo target foram gravados) enriquece cada linha **RAG** em `postgres_posture.rag.tables` e a aba Excel **PostgreSQL exposure**:
+
+| Sinal | Significado |
+| ----- | ----------- |
+| **Derived from PII** (V1) | Existia achado de banco MEDIUM/HIGH na coluna **texto** irmã dessa tabela neste target de scan. |
+| **V2 score / row ids** | Embeddings canário (somente leitura) comparados a uma amostra limitada do vetor (`max_sample_rows`, `time_budget_seconds`). Saída: apenas scores numéricos e identificadores de linha — nunca literais de vetor nem valores da coluna texto. |
+
+Use `embedding_url: stub://8` em lab/demo sem HTTP. Endpoints HTTPS de embedding são do operador; o produto não embute credenciais de fornecedor.
+
+**Evidência, não conclusão:** score alto não prova dado sensível no embedding; score baixo **não** certifica coluna vetorial “limpa”. Ver disclaimer em `core/vector_exposure_probe.py`. Demo: `scripts/demo_vector_probe.py` com `DATABASE_URL` após aplicar `tests/fixtures/pgvector_synthetic/schema.sql`.
+
+**Perguntas em aberto (para o PM; suposição adotada entre parênteses):**
+
+- **Q1** (cliente/produto) O marcador `public_readable` deve continuar com esse nome em Postgres não‑Supabase, ou o relatório deve mostrar o fato ("RLS off", "PUBLIC grant") em vez do rótulo? (Adotada: rótulo do T1.3 como está + nota fixa na aba. Se a resposta for "fato", muda o módulo T1.3 e as colunas da aba: R2.)
+- **Q2** (produto) Com a licença permitindo, a postura roda sempre ou só com opt‑in no config? (Adotada: sempre que o tier permite, como pede o aceite da #2432. Se for opt‑in, acrescenta‑se uma chave de config lida em `postgres_posture_allowed` e um DT.)
+- **Q3** (técnica) Na retomada, cobrir as tabelas concluídas antes lendo os achados HIGH da sessão no banco? (Adotada: não; `partial_resume` declarado.)
 
 ## 7. Referência rápida
 

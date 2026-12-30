@@ -72,10 +72,19 @@ def load_yaml_config(path: Path | None) -> dict[str, Any]:
 
 
 def environ_with_gil_gate(environ: Mapping[str, str], tier: Tier) -> dict[str, str]:
-    """Copy ``environ`` and force ``PYTHON_GIL=1`` when not Enterprise."""
+    """Copy ``environ`` and force ``PYTHON_GIL=1`` when not Enterprise.
+
+    Enterprise always drops an inherited ``PYTHON_GIL`` instead of merely
+    leaving it unset: a parent process (CI, an orchestrator) may already
+    export ``PYTHON_GIL=1`` — e.g. the CI job of #2587 sets it for cp314t —
+    and without the explicit pop that value would leak into the Enterprise
+    child, silently defeating the no-GIL guarantee of ADR-0091.
+    """
     out = dict(environ)
     if should_force_gil(tier):
         out["PYTHON_GIL"] = "1"
+    else:
+        out.pop("PYTHON_GIL", None)
     return out
 
 
@@ -83,6 +92,23 @@ def strip_interpreter_prefix(argv: list[str]) -> list[str]:
     """Drop a leading python binary if the operator replaced CMD with one."""
     if argv and Path(argv[0]).name in _INTERPRETER_NAMES:
         return list(argv[1:])
+    return list(argv)
+
+
+def normalize_container_command(argv: list[str]) -> list[str]:
+    """Translate image CLI verbs into the CMD-shaped argv (#2544 / #1429).
+
+    ``docker run … :latest demo`` (README) and ``… data-boar --demo`` (#1429)
+    replace CMD. Without this, the verb is handed to CPython as a script path
+    (``can't open file '/app/demo'``); ``main.py`` only knows ``--demo``.
+    """
+    if not argv:
+        return list(argv)
+    verb, *tail = argv
+    if verb == "demo":
+        return ["main.py", "--demo", *tail]
+    if verb == "data-boar":
+        return ["main.py", *tail]
     return list(argv)
 
 
@@ -186,7 +212,9 @@ def resolve_tier(cfg: dict[str, Any]) -> Tier:
 
 
 def main(argv: list[str] | None = None) -> None:
-    rest = strip_interpreter_prefix(list(sys.argv[1:] if argv is None else argv))
+    rest = normalize_container_command(
+        strip_interpreter_prefix(list(sys.argv[1:] if argv is None else argv))
+    )
     environ = dict(os.environ)
     cfg_path = config_path_from_argv(rest, environ)
     cfg = load_yaml_config(cfg_path)

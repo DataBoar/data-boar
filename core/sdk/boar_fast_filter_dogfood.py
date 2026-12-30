@@ -5,7 +5,9 @@ Ed25519 attestation before any batch crosses the boundary. Tinted host → guest
 Safe-Hold (no filter). Guest crypto violation → host Safe-Hold (scan continues).
 
 Rust ``guest_accepts_host_trust`` is consulted when the extension is installed;
-absence of the wheel falls back to the pure-Python trust gate (still fail-closed).
+absence of the wheel falls back to the pure-Python ``trust_is_acceptable_for_guest``.
+Both gates are fail-closed allowlists with the same accepted levels (``"trusted"``,
+``"degraded"``), so the decision does not depend on the wheel (parity test #2474).
 """
 
 from __future__ import annotations

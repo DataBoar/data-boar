@@ -25,7 +25,7 @@ A aplicação mapeia **reasons** de falha para um **Suggested next step** no rel
 | **auth_failed** / **authentication_failed** | Credenciais (usuário/senha, token, OAuth client_id/secret). Confira `*_from_env` ausentes (`--validate-config` WARN). Evite enviar a mesma credencial no header e no body. | [Credenciais e autenticação](TROUBLESHOOTING_CREDENTIALS_AND_AUTH.pt_BR.md)                                           |
 | **permission_denied**                       | O scanner precisa de acesso de leitura ao recurso (share, DB, API). Execute como usuário/conta de serviço com permissão ou ajuste permissões.                                                   | [Conectividade](TROUBLESHOOTING_CONNECTIVITY.pt_BR.md)                                                                |
 | **timeout**                                 | Alvo lento ou inacessível; valor de timeout muito baixo. Aumente o timeout no config (por alvo ou global); tente em horário de menor uso.                                                       | [Conectividade](TROUBLESHOOTING_CONNECTIVITY.pt_BR.md)                                                                |
-| **error** (genérico)                        | Veja **Details** no relatório. Frequentemente config (host, port, URL ausentes) ou dependência opcional ausente (ex.: `.[shares]` para SMB).                                                    | [Conectividade](TROUBLESHOOTING_CONNECTIVITY.pt_BR.md) · [Credenciais](TROUBLESHOOTING_CREDENTIALS_AND_AUTH.pt_BR.md) |
+| **error** (genérico)                        | Veja **Details** no relatório. Frequentemente config (host, port, URL ausentes) ou dependência opcional ausente (ex.: `.[shares]` para SMB; qual extra: [catálogo de extras](PACKAGING_EXTRAS.pt_BR.md)).                                                    | [Conectividade](TROUBLESHOOTING_CONNECTIVITY.pt_BR.md) · [Credenciais](TROUBLESHOOTING_CREDENTIALS_AND_AUTH.pt_BR.md) |
 | **error** com **`#1977`** em Details        | Allow-list de host REST: segredo de ambiente (`token_from_env`, `${VAR}` **ou** `pass_from_env` em REST) precisa de `auth.allowed_hosts`; nomes `*_from_env` **REST** precisam do prefixo `API_` / `REST_API_` / `DATA_BOAR_` (SQL/share não). O hostname precisa bater com `base_url` / `auth.token_url` (sem wildcard). Não é 401 remoto. | [USAGE.pt_BR.md](USAGE.pt_BR.md) (*Alvos: APIs*) · [Credenciais](TROUBLESHOOTING_CREDENTIALS_AND_AUTH.pt_BR.md) |
 | **error** com **`#2007`** em Details        | URL de token Power BI / Dataverse não é `https://login.microsoftonline.com` (ou traz userinfo). O conector recusa o POST do client secret. Não é 401 remoto. | [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md) (*Power BI*) · [Credenciais](TROUBLESHOOTING_CREDENTIALS_AND_AUTH.pt_BR.md) |
 | **missing_optional_dependency**              | Extra opcional ausente no venv (`nosql` para Mongo/Redis, `shares` para SMB/WebDAV). **Não** é queda de TCP. Instale com `uv pip install -e ".[<extra>]"` (ou `uv sync --extra <extra>`). O sentinel RC trata isso como falha, não SKIP. | [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md) (*Bancos*) · [LAB_COMPLETAO_RUNBOOK.pt_BR.md](ops/LAB_COMPLETAO_RUNBOOK.pt_BR.md) |
@@ -39,7 +39,7 @@ Varreduras em filesystem **sempre** usam **caminho e nome do arquivo**. O **text
 
 **O que você ganha:** O mammoth lê **Office Open XML empacotado em ZIP** (a mesma família de contêiner que `.docx`). Isso cobre alguns `.doc` reais que são OOXML de fato, ou que foram renomeados.
 
-**Limitação:** O `.doc` **binário Word 97-2003** (arquivo composto OLE) **não** é ZIP; o mammoth em geral **não** abre, então a **amostra de conteúdo fica vazia** e só o nome/caminho entra nos achados.
+**Limitação:** O `.doc` **binário Word 97-2003** (arquivo composto OLE) **não** é ZIP; o mammoth em geral **não** abre, então a **amostra de conteúdo fica vazia**, só o nome/caminho entra nos achados, e o arquivo fica registrado em `scan_failures` (`archive_read_error`, ou `missing_optional_dependency` sem o `mammoth`).
 
 ### Extração nativa de corpo em `.doc` OLE/CFBF — decisão won't-fix
 
@@ -223,6 +223,20 @@ Não assuma caminho PyPI sem atrito. Use a [instalação wheelhouse x86-64-v1](#
 ### RHEL 7 / CentOS 7 (EOL)
 
 Trate instalação nativa via `pipx` como fora de escopo para os builds atuais (repositórios EOL e piso de Python inalcançável). Use Docker.
+
+---
+
+## Gate local de publicação (`check-all`): build da extensão Rust
+
+Quem contribui no **Linux/macOS** roda **`./scripts/check-all.sh`** antes do push (ADR-0080). Depois de `cargo fmt` / `check` / `test`, o script compila **`boar_fast_filter`** no venv **`uv`** com **`maturin develop --release`** ([#2186](https://github.com/DataBoar/data-boar/issues/2186)). Ordem e scripts: [SCRIPTS_CROSS_PLATFORM_PAIRING.pt_BR.md](ops/SCRIPTS_CROSS_PLATFORM_PAIRING.pt_BR.md).
+
+| Sintoma | O que costuma ser | O que tentar |
+| -------- | ----------------- | ------------ |
+| **`Rust Build... Failed`** logo após **`Running Rust build (maturin develop...)`** com Cargo **offline** / crate ausente (ex.: **`portable-atomic`**) | Cache do Cargo vazio ou velho; **`#2417`** exige **`cargo fetch --locked`** imediatamente antes de **`CARGO_NET_OFFLINE=true`** dentro do subshell de build em **`check-all.sh`**. | Confirme **`rustup`** e **`cargo`** no `PATH` (`source ~/.cargo/env` se precisar). Com rede, rode uma vez: `cargo fetch --locked --manifest-path rust/boar_fast_filter/Cargo.toml`. Tente de novo **`./scripts/check-all.sh`**. Se você alterou **`check-all.sh`**, confira se a linha de *fetch* está **dentro** do subshell do *maturin* (guardado por **`tests/test_scripts.py`**). |
+| **`Rust Guard... Failed (cargo not on PATH`** | Shell não interativo sem perfil de login ([#1003](https://github.com/DataBoar/data-boar/issues/1003)). | `source ~/.cargo/env`; coloque **`~/.local/bin`** (*uv*) no `PATH`. O **`check-all.sh`** antecede esses caminhos quando existem. |
+| Falhas no *pytest* com **`BOAR_REQUIRE_RUST`** ou **`boar_fast_filter`** ausente | O passo *maturin* não rodou ou não instalou no **mesmo** venv que **`uv run pytest`** usa. | Na raiz do repo, após linha verde de Rust build: `uv run python -c "import boar_fast_filter"`. Correção manual: `uv run maturin develop --release --manifest-path rust/boar_fast_filter/Cargo.toml` (ver [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md) *Módulo de aceleração Rust*). |
+
+**Windows:** o **`.\scripts\check-all.ps1`** hoje roda só o **guard** Rust (sem subshell *maturin* no **`main`**). Compile a extensão com **`.\scripts\build-rust-prefilter.ps1`** ou **`uv run maturin develop --release`** quando os testes de paridade precisarem do wheel.
 
 ---
 

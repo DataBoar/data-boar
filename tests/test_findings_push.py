@@ -232,6 +232,132 @@ def test_token_with_control_characters_is_refused(db, monkeypatch):
     assert "illegal characters" in res.detail
 
 
+# --- payload_template (consumer JSON, #2487) ---------------------------------
+
+
+_CONSUMER_TEMPLATE = {
+    "session": {
+        "new_items": "new_findings_count",
+        "resolved_items": "resolved_count",
+        "prior_session": "previous_session_id",
+    },
+    "finding": {
+        "stable_id": "fingerprint",
+        "where": "location",
+        "detectors": "patterns",
+        "risk": "sensitivity",
+        "fresh": "is_new",
+    },
+}
+
+
+def test_payload_template_posts_consumer_json_not_default_envelope(db):
+    with RecordingServer() as srv:
+        cfg = push_config(srv.url, payload_template=_CONSUMER_TEMPLATE)
+        res = push_findings_for_session(cfg, db, SESSION_NEW, sleep=no_sleep())
+        assert res.ok, res.detail
+        body = srv.json_bodies()[0]
+    assert "schema" not in body
+    assert body["new_items"] == 1
+    assert body["resolved_items"] == 1
+    assert body["prior_session"] == SESSION_OLD
+    assert len(body["findings"]) == 1
+    row = body["findings"][0]
+    assert row["where"] == "public.users.cpf"
+    assert row["fresh"] is True
+    assert row["detectors"] == ["LGPD_CPF"]
+    assert len(row["stable_id"]) == 32
+
+
+def test_payload_template_splunk_hec_wraps_consumer_event(db):
+    with RecordingServer() as srv:
+        cfg = push_config(
+            srv.url,
+            adapter="splunk_hec",
+            payload_template=_CONSUMER_TEMPLATE,
+        )
+        assert push_findings_for_session(cfg, db, SESSION_NEW, sleep=no_sleep()).ok
+        evt = srv.json_bodies()[0]
+    assert evt["event"]["new_items"] == 1
+    assert evt["event"]["findings"][0]["where"] == "public.users.cpf"
+
+
+def test_payload_template_normalize_rejects_disallowed_source():
+    with pytest.raises(ValueError, match="allowlisted"):
+        normalize_config(
+            {
+                "targets": [],
+                "notifications": {
+                    "findings_push": {
+                        "enabled": True,
+                        "url": "https://siem.example.test/x",
+                        "payload_template": {
+                            "finding": {"sample": "matched_text"},
+                        },
+                    }
+                },
+            }
+        )
+
+
+def test_payload_template_requires_json_format():
+    base = {
+        "enabled": True,
+        "url": "https://siem.example.test/x",
+        "format": "sarif",
+        "payload_template": {
+            "finding": {"id": "fingerprint"},
+        },
+    }
+    with pytest.raises(ValueError, match="requires format json"):
+        normalize_config({"targets": [], "notifications": {"findings_push": base}})
+
+
+def test_payload_template_metadata_only_no_sample_keys_in_body(db):
+    with RecordingServer() as srv:
+        cfg = push_config(srv.url, payload_template=_CONSUMER_TEMPLATE)
+        assert push_findings_for_session(cfg, db, SESSION_NEW, sleep=no_sleep()).ok
+        raw = srv.requests[0]["body"].decode("utf-8")
+    forbidden = (
+        "matched_text",
+        "sample",
+        "matched_value",
+        "ana@example",
+        "beto@example",
+    )
+    for needle in forbidden:
+        assert needle not in raw
+
+
+def test_payload_template_logs_redact_destination_not_path(db, caplog):
+    caplog.set_level(logging.INFO, logger="LGPDAudit")
+    with RecordingServer() as srv:
+        cfg = push_config(
+            srv.url,
+            payload_template=_CONSUMER_TEMPLATE,
+            max_attempts=1,
+        )
+        assert push_findings_for_session(cfg, db, SESSION_NEW, sleep=no_sleep()).ok
+    text = caplog.text
+    assert TOKEN not in text
+    assert "/services/collector/event" not in text
+    assert f"127.0.0.1:{srv.port}" in text or "127.0.0.1" in text
+
+
+@pytest.mark.parametrize("tier", ["community", "std", "pro"])
+def test_payload_template_blocked_below_pro_plus(db, tier):
+    reset_license_guard_for_tests()
+    with RecordingServer() as srv:
+        res = push_findings_for_session(
+            push_config(srv.url, tier=tier, payload_template=_CONSUMER_TEMPLATE),
+            db,
+            SESSION_NEW,
+            sleep=no_sleep(),
+        )
+        assert srv.requests == []
+    assert res.status == "skipped" and res.detail == "feature tier blocked"
+
+
 # --- secrets never leak -------------------------------------------------------
 
 
@@ -588,6 +714,7 @@ def test_sarif_payload_respects_size_limit(tmp_path):
                 max_payload_bytes=4096,
             )
         )
+        assert settings is not None
         body, _inc, _trunc = build_push_body(settings, mgr, SESSION_NEW)
     finally:
         mgr.dispose()

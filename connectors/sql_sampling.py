@@ -122,6 +122,8 @@ PREFIX_PROBE_DIALECTS: frozenset[str] = frozenset(
         "sqlite",
         "postgresql",
         "postgres",
+        "redshift",
+        "citus",
         "mysql",
         "mariadb",
         "mssql",
@@ -633,7 +635,9 @@ def _sqlalchemy_sampling_dialect(dialect: str):
     d = (dialect or "").lower()
     if d == "sqlite":
         return sa_sqlite.dialect()
-    if d in ("postgresql", "postgres"):
+    if d in ("postgresql", "postgres", "redshift", "citus"):
+        # Postgres-family variants all speak the SQLAlchemy postgresql wire
+        # (plan T1.2): only the sampling strategy differs, never the dialect.
         return sa_postgresql.dialect()
     if d in ("mysql", "mariadb"):
         return sa_mysql.dialect()
@@ -646,7 +650,7 @@ def _sqlalchemy_sampling_dialect(dialect: str):
 
 def _dbapi_sampling_dialect(dialect: str):
     d = (dialect or "").lower()
-    if d in ("postgresql", "postgres"):
+    if d in ("postgresql", "postgres", "redshift", "citus"):
         from sqlalchemy.dialects.postgresql import psycopg2 as pg
 
         return pg.dialect()
@@ -1024,6 +1028,34 @@ class SamplingManager:
                 flavor="cockroachdb",
                 human_strategy="LIMIT (CockroachDB)",
             )
+        if d == "redshift":
+            # Redshift has no TABLESAMPLE (AWS docs, #2403): LIMIT-only is the
+            # safe strategy — compat matrix row, plan T1.2.
+            return _plan_postgres_like_column_sample(
+                safe_col,
+                safe_schema,
+                safe_table,
+                schema,
+                lim,
+                large,
+                audit_notes,
+                flavor="redshift",
+                human_strategy="LIMIT (Redshift)",
+            )
+        if d == "citus":
+            # Citus: LIMIT-only until a smoke confirms TABLESAMPLE on real
+            # images (plan T1.2 premissa a confirmar).
+            return _plan_postgres_like_column_sample(
+                safe_col,
+                safe_schema,
+                safe_table,
+                schema,
+                lim,
+                large,
+                audit_notes,
+                flavor="citus",
+                human_strategy="LIMIT (Citus)",
+            )
         return _plan_default_column_sample(
             d, safe_col, safe_schema, safe_table, schema, lim, large, audit_notes
         )
@@ -1074,7 +1106,7 @@ class SamplingManager:
             return _plan_prefix_mssql(
                 safe_col, safe_schema, safe_table, schema, lim, prefix_bytes
             )
-        if d in ("postgresql", "postgres"):
+        if d in ("postgresql", "postgres", "redshift", "citus"):
             return _plan_prefix_postgresql(
                 safe_col, safe_schema, safe_table, schema, lim, prefix_bytes
             )

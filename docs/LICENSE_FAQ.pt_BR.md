@@ -4,7 +4,7 @@
 
 Este FAQ explica o modelo de **licenciamento open-core** do Data Boar em linguagem simples. Ele complementa — e nunca substitui — o arquivo [`LICENSE`](../LICENSE), os [Termos de Uso](../TERMS_OF_USE.pt_BR.md) e os documentos comerciais ([SUBSCRIPTION_TIERS.pt_BR.md](SUBSCRIPTION_TIERS.pt_BR.md), [LICENSING_SPEC.md](LICENSING_SPEC.md), [LICENSING_OPEN_CORE_AND_COMMERCIAL.pt_BR.md](LICENSING_OPEN_CORE_AND_COMMERCIAL.pt_BR.md)).
 
-> **Status do modelo (2026-06):** Hoje o repositório inteiro segue a licença do arquivo `LICENSE` (BSD 3-Clause). A divisão em **módulos comerciais source-available** descrita abaixo é o **modelo-alvo ratificado**; a divisão física (`databoar_license/`) e o texto da "Data Boar Commercial License" aguardam um passo deliberado do mantenedor com revisão jurídica. Este FAQ documenta o modelo para que compradores e contribuidores nunca sejam surpreendidos.
+> **Status do modelo (2026-12):** A árvore **open-core** segue o `LICENSE` da raiz (BSD 3-Clause). O diretório **`pro/`** é **proprietário** (veja [`pro/LICENSE`](../pro/LICENSE) e [LICENSING.md](../LICENSING.md)). **Ativos de marca** (nome, logotipos, mascote) estão **reservados** — veja [TRADEMARK.pt_BR.md](../TRADEMARK.pt_BR.md). Os metadados PyPI descrevem a licença open-core; wheels empacotados podem ainda **incluir** `pro/` e arquivos de marca sob esses avisos separados. O modelo comercial source-available mais amplo abaixo continua sendo o alvo ratificado para módulos futuros além do split atual em `pro/`.
 
 ## 1. Qual licença o Data Boar usa?
 

@@ -30,6 +30,9 @@ usrmerge_dest() {
     esac
 }
 
+COPIED_LIBS_FILE="$(mktemp)"
+trap 'rm -f "${COPIED_LIBS_FILE}"' EXIT
+
 copy_lib_path() {
     local src="$1"
     [[ -f "${src}" || -L "${src}" ]] || return 0
@@ -38,6 +41,7 @@ copy_lib_path() {
     local dest="${EXPORT}${dest_path}"
     mkdir -p "$(dirname "${dest}")"
     cp -a "${src}" "${dest}"
+    echo "${src}" >> "${COPIED_LIBS_FILE}"
     # ldd often reports the SONAME symlink; ship the real object too or the link is dangling in distroless.
     if [[ -L "${src}" ]]; then
         local real
@@ -48,6 +52,7 @@ copy_lib_path() {
             real_dest="${EXPORT}${real_dest_path}"
             mkdir -p "$(dirname "${real_dest}")"
             cp -a "${real}" "${real_dest}"
+            echo "${real}" >> "${COPIED_LIBS_FILE}"
         fi
     fi
 }
@@ -148,6 +153,24 @@ while read -r lib; do
     copy_lib_path "${lib}"
 done < <(sort -u "${DEPS_FILE}")
 
+# Record dpkg package metadata for every copied lib (grype's dpkg cataloger reads
+# /var/lib/dpkg/status.d/<pkg>; without it, grype falls back to its binary/ELF
+# classifier, which reports a generic version instead of the real, possibly
+# security-backported, Debian package version — e.g. krb5).
+if command -v dpkg >/dev/null 2>&1 && [[ -s "${COPIED_LIBS_FILE}" ]]; then
+    mkdir -p "${EXPORT}/var/lib/dpkg/status.d"
+    PKGS_FILE="$(mktemp)"
+    trap 'rm -f "${COPIED_LIBS_FILE}" "${PKGS_FILE}"' EXIT
+    while IFS= read -r lib; do
+        [[ -n "${lib}" && -e "${lib}" ]] || continue
+        dpkg -S "${lib}" 2>/dev/null | sed 's/:.*//' | tr ',' '\n' || true
+    done < <(sort -u "${COPIED_LIBS_FILE}") | sed 's/^ *//; s/ *$//' | sort -u > "${PKGS_FILE}"
+    while IFS= read -r pkg; do
+        [[ -n "${pkg}" ]] || continue
+        dpkg -s "${pkg}" > "${EXPORT}/var/lib/dpkg/status.d/${pkg}" 2>/dev/null || rm -f "${EXPORT}/var/lib/dpkg/status.d/${pkg}"
+    done < "${PKGS_FILE}"
+fi
+
 # Writable data mount point (nonroot uid 65532 = distroless :nonroot).
 mkdir -p "${EXPORT}/data"
 chown 65532:65532 "${EXPORT}/data"
@@ -172,8 +195,19 @@ for candidate in \
     fi
 done
 if [[ -z "${sqlite_link}" ]]; then
-    if "${PY_BIN}" -c 'import sys, sqlite3; assert "_sqlite3" in sys.builtin_module_names; sqlite3.connect(":memory:").execute("select 1")'; then
-        echo "collect-runtime-rootfs: OK sqlite3 via builtin/static (no shared libsqlite3.so.0)"
+    # 3.14.10's python-build-standalone free-threaded build compiled _sqlite3 into
+    # the interpreter core (builtin_module_names). 3.14.11's build instead ships it
+    # as a loadable extension (lib-dynload/_sqlite3*.so) that statically embeds
+    # sqlite3's code — ldd on it lists no libsqlite3 dependency at all. Either shape
+    # counts as "in-process": accept a loadable _sqlite3 with zero libsqlite3.so* in
+    # its own ldd output, not just a builtin one.
+    sqlite_ext="$(find "${PY_LIB}/lib-dynload" -maxdepth 1 -name '_sqlite3*.so' -print -quit 2>/dev/null || true)"
+    if [[ -n "${sqlite_ext}" ]] && ldd "${sqlite_ext}" 2>/dev/null | grep -q 'libsqlite3\.so'; then
+        echo "collect-runtime-rootfs: FATAL _sqlite3 extension needs libsqlite3.so.0 but none was collected (${sqlite_ext})" >&2
+        exit 1
+    fi
+    if "${PY_BIN}" -c 'import sys, sqlite3; sqlite3.connect(":memory:").execute("select 1")'; then
+        echo "collect-runtime-rootfs: OK sqlite3 via builtin/in-process extension (no shared libsqlite3.so.0)"
     else
         echo "collect-runtime-rootfs: FATAL missing libsqlite3.so.0 (ldd lib-dynload/_sqlite3*.so)" >&2
         exit 1

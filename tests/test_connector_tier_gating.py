@@ -184,6 +184,16 @@ def test_pro_allowed_on_corporate_connectors():
         require_connector_allowed(_cfg("pro"), {"type": ttype})
 
 
+def test_pro_refused_on_datadog_connector():
+    """Pro license refuses a datadog target (Enterprise-only connector)."""
+    reset_license_guard_for_tests()
+    with pytest.raises(FeatureTierBlockedError) as exc_info:
+        require_connector_allowed(_cfg("pro"), {"type": "datadog"})
+    msg = str(exc_info.value)
+    assert "connector 'datadog'" in msg
+    assert "enterprise" in msg.lower()
+
+
 def test_open_tier_free_for_everything():
     """Tier.OPEN (enforcement off, no simulation) never gates connectors."""
     require_connector_allowed(_cfg(None), {"type": "powerbi"})

@@ -25,6 +25,8 @@ Full contract: `.cursor/rules/agent-roles-executor-vs-auditor.mdc`.
 - **Cursor** = executor — writes, commits, pushes, opens PRs under full governance hooks.
 - **Claude Code** = auditor — reads, reasons, audits. **Does not write to the repo directly.**
   Deliver findings via `gh issue create` / comments, or as prompts handed to Cursor for execution.
+- **Exception (operator order):** projectAgents flow roles under docs/operacao.md may write
+  under every guardrail; merge only as that file allows. Details in the rule above.
 
 ## Language
 

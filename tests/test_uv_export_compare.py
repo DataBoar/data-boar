@@ -218,11 +218,12 @@ def test_via_comment_change_is_detected() -> None:
 
 
 def test_committed_requirements_survive_the_measured_uv_013_rewrite() -> None:
-    """Real file: the uv 0.13 form of the msoffcrypto marker is accepted, a real change is not."""
+    """Real file: requirements.txt is in the uv 0.13 form; the rewrite to the measured
+    uv 0.11 form is accepted as equivalent, a real version bump is not."""
     committed = (REPO_ROOT / "requirements.txt").read_text(encoding="utf-8")
-    if MSOFFCRYPTO_0112 not in committed:
+    if MSOFFCRYPTO_0137 not in committed:
         pytest.skip("msoffcrypto-tool marker no longer present in requirements.txt")
-    rewritten = committed.replace(MSOFFCRYPTO_0112, MSOFFCRYPTO_0137)
+    rewritten = committed.replace(MSOFFCRYPTO_0137, MSOFFCRYPTO_0112)
     assert rewritten != committed
     assert diff_requirements(committed, rewritten) == []
     assert diff_requirements(

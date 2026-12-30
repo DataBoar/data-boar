@@ -12,11 +12,11 @@ from typing import Any
 from sqlalchemy import (
     BigInteger,
     Boolean,
-    Column,
     DateTime,
     Integer,
     LargeBinary,
     String,
+    Table,
     Text,
     UniqueConstraint,
     create_engine,
@@ -24,15 +24,30 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.engine import CursorResult
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from sqlalchemy.pool import NullPool
 
-Base = declarative_base()
+from core.connector_origin import ConnectorOrigin
+
+
+class Base(DeclarativeBase):
+    """Declarative base of the audit database models (typed, SQLAlchemy 2)."""
 
 
 def _utc_now() -> datetime:
     """Timezone-aware UTC now for SQLAlchemy column defaults."""
     return datetime.now(UTC)
+
+
+def _as_sql_bytes(value: bytes | bytearray | memoryview | None) -> bytes:
+    """A BLOB read back from the database. A NULL in a NOT NULL column (a corrupt
+    row) fails loudly with ``TypeError``, like ``bytes(None)``; it never becomes
+    ``b""``."""
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value)
+    raise TypeError("expected a BLOB value, got NULL")
 
 
 class ScanSession(Base):
@@ -42,29 +57,31 @@ class ScanSession(Base):
     """
 
     __tablename__ = "scan_sessions"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    session_id = Column(String(64), unique=True, nullable=False, index=True)
-    started_at = Column(DateTime, default=_utc_now)
-    finished_at = Column(DateTime, nullable=True)
-    status = Column(
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(
+        String(64), unique=True, nullable=False, index=True
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, default=_utc_now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    status: Mapped[str | None] = mapped_column(
         String(20), default="running"
     )  # running, completed, failed, interrupted
 
-    tenant_name = Column(
+    tenant_name: Mapped[str | None] = mapped_column(
         String(255), nullable=True
     )  # optional customer/tenant for this scan
-    technician_name = Column(
+    technician_name: Mapped[str | None] = mapped_column(
         String(255), nullable=True
     )  # optional technician/operator for this scan
-    config_scope_hash = Column(
+    config_scope_hash: Mapped[str | None] = mapped_column(
         String(64), nullable=True
     )  # optional SHA-256 of scan scope (targets, types, extensions) for audit evidence
-    jurisdiction_hint = Column(
+    jurisdiction_hint: Mapped[int | None] = mapped_column(
         Integer, default=0
     )  # 1 = operator opted in to heuristic jurisdiction Report info rows for this session
     # Process liveness for orphan reaper (#1251). NULL = legacy / unknown → reapable.
-    pid = Column(Integer, nullable=True)
-    owner_hostname = Column(String(255), nullable=True)
+    pid: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    owner_hostname: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
 
 class ScanTableCheckpoint(Base):
@@ -76,13 +93,15 @@ class ScanTableCheckpoint(Base):
     """
 
     __tablename__ = "scan_table_checkpoints"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    session_id = Column(String(64), nullable=False, index=True)
-    target_name = Column(String(100), nullable=False)
-    schema_name = Column(String(100), nullable=False, default="")
-    table_name = Column(String(100), nullable=False)
-    status = Column(String(20), nullable=False, default="in_progress")
-    updated_at = Column(DateTime, default=_utc_now)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    target_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    schema_name: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    table_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="in_progress"
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, default=_utc_now)
     __table_args__ = (
         UniqueConstraint(
             "session_id",
@@ -103,13 +122,13 @@ class ScanFileCheckpoint(Base):
     """
 
     __tablename__ = "scan_file_checkpoints"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    session_id = Column(String(64), nullable=False, index=True)
-    target_name = Column(String(100), nullable=False)
-    abs_path = Column(Text, nullable=False)
-    mtime_ns = Column(BigInteger, nullable=True)
-    size = Column(BigInteger, nullable=True)
-    updated_at = Column(DateTime, default=_utc_now)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    target_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    abs_path: Mapped[str] = mapped_column(Text, nullable=False)
+    mtime_ns: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    size: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, default=_utc_now)
     __table_args__ = (
         UniqueConstraint(
             "session_id",
@@ -124,46 +143,48 @@ class DatabaseFinding(Base):
     """A single finding from a database target (metadata only, no raw content)."""
 
     __tablename__ = "database_findings"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    session_id = Column(String(64), nullable=False, index=True)
-    target_name = Column(String(100))
-    server_ip = Column(String(50))
-    engine_details = Column(String(100))
-    schema_name = Column(String(100))
-    table_name = Column(String(100))
-    column_name = Column(String(100))
-    data_type = Column(String(50))
-    sensitivity_level = Column(String(20))
-    pattern_detected = Column(String(500))
-    norm_tag = Column(String(500))  # e.g. LGPD Art. 5, GDPR Art. 4(1)
-    ml_confidence = Column(Integer)
-    created_at = Column(DateTime, default=_utc_now)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    target_name: Mapped[str | None] = mapped_column(String(100))
+    server_ip: Mapped[str | None] = mapped_column(String(50))
+    engine_details: Mapped[str | None] = mapped_column(String(100))
+    schema_name: Mapped[str | None] = mapped_column(String(100))
+    table_name: Mapped[str | None] = mapped_column(String(100))
+    column_name: Mapped[str | None] = mapped_column(String(100))
+    data_type: Mapped[str | None] = mapped_column(String(50))
+    sensitivity_level: Mapped[str | None] = mapped_column(String(20))
+    pattern_detected: Mapped[str | None] = mapped_column(String(500))
+    norm_tag: Mapped[str | None] = mapped_column(
+        String(500)
+    )  # e.g. LGPD Art. 5, GDPR Art. 4(1)
+    ml_confidence: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, default=_utc_now)
 
 
 class FilesystemFinding(Base):
     """A single finding from a filesystem target."""
 
     __tablename__ = "filesystem_findings"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    session_id = Column(String(64), nullable=False, index=True)
-    target_name = Column(String(100))
-    path = Column(String(512))
-    file_name = Column(String(255))
-    data_type = Column(String(50))  # extension / format
-    sensitivity_level = Column(String(20))
-    pattern_detected = Column(String(500))
-    norm_tag = Column(String(500))
-    ml_confidence = Column(Integer)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    target_name: Mapped[str | None] = mapped_column(String(100))
+    path: Mapped[str | None] = mapped_column(String(512))
+    file_name: Mapped[str | None] = mapped_column(String(255))
+    data_type: Mapped[str | None] = mapped_column(String(50))  # extension / format
+    sensitivity_level: Mapped[str | None] = mapped_column(String(20))
+    pattern_detected: Mapped[str | None] = mapped_column(String(500))
+    norm_tag: Mapped[str | None] = mapped_column(String(500))
+    ml_confidence: Mapped[int | None] = mapped_column(Integer)
     # File-identity fields for incremental scan (Phase 1 — additive, nullable).
     # NULL means the scan predates Phase 1 or stat/fingerprint collection failed.
-    source_mtime_ns = Column(BigInteger, nullable=True)
+    source_mtime_ns: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # st_mtime_ns at scan time (nanoseconds since epoch).
-    source_size = Column(BigInteger, nullable=True)
+    source_size: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # st_size at scan time (bytes).
-    content_fingerprint = Column(String(16), nullable=True)
+    content_fingerprint: Mapped[str | None] = mapped_column(String(16), nullable=True)
     # blake2s(sampled_bytes, digest_size=8).hexdigest() — change detection, not
     # cryptographic evidence. See ADR-0051.
-    created_at = Column(DateTime, default=_utc_now)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, default=_utc_now)
 
 
 class ApplicationFinding(Base):
@@ -175,17 +196,21 @@ class ApplicationFinding(Base):
     """
 
     __tablename__ = "application_findings"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    session_id = Column(String(64), nullable=False, index=True)
-    target_name = Column(String(100))
-    path = Column(String(512))  # e.g. CRM object type or API path prefix
-    file_name = Column(String(255))  # e.g. property / field name
-    data_type = Column(String(50))
-    sensitivity_level = Column(String(20))
-    pattern_detected = Column(String(500))
-    norm_tag = Column(String(500))
-    ml_confidence = Column(Integer)
-    created_at = Column(DateTime, default=_utc_now)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    target_name: Mapped[str | None] = mapped_column(String(100))
+    path: Mapped[str | None] = mapped_column(
+        String(512)
+    )  # e.g. CRM object type or API path prefix
+    file_name: Mapped[str | None] = mapped_column(
+        String(255)
+    )  # e.g. property / field name
+    data_type: Mapped[str | None] = mapped_column(String(50))
+    sensitivity_level: Mapped[str | None] = mapped_column(String(20))
+    pattern_detected: Mapped[str | None] = mapped_column(String(500))
+    norm_tag: Mapped[str | None] = mapped_column(String(500))
+    ml_confidence: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, default=_utc_now)
 
 
 # save_finding aliases → ApplicationFinding (#1613)
@@ -199,28 +224,34 @@ class NotificationSendLog(Base):
     """
 
     __tablename__ = "notification_send_log"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    session_id = Column(String(64), nullable=True, index=True)
-    trigger = Column(String(32), nullable=False)  # scan_complete, manual
-    recipient = Column(String(16), nullable=False)  # operator, tenant
-    channel = Column(String(32), nullable=True)
-    success = Column(Boolean, nullable=False, default=False)
-    error_summary = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, index=True
+    )
+    trigger: Mapped[str] = mapped_column(
+        String(32), nullable=False
+    )  # scan_complete, manual
+    recipient: Mapped[str] = mapped_column(
+        String(16), nullable=False
+    )  # operator, tenant
+    channel: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    success: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    error_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, default=_utc_now)
 
 
 class ScanFailure(Base):
     """Record of a target that could not be scanned (unreachable, auth, permission)."""
 
     __tablename__ = "scan_failures"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    session_id = Column(String(64), nullable=False, index=True)
-    target_name = Column(String(100))
-    reason = Column(
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    target_name: Mapped[str | None] = mapped_column(String(100))
+    reason: Mapped[str | None] = mapped_column(
         String(50)
     )  # unreachable, auth_failed, permission_denied, timeout, sampling_error, error
-    details = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=_utc_now)
+    details: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, default=_utc_now)
 
 
 # #2306 (design 2306, R6-1): reasons with a hint of their own. "error" (unexpected) stays
@@ -350,9 +381,9 @@ class DataWipeLog(Base):
     """
 
     __tablename__ = "data_wipe_log"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    wiped_at = Column(DateTime, default=_utc_now)
-    reason = Column(Text, nullable=False)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    wiped_at: Mapped[datetime | None] = mapped_column(DateTime, default=_utc_now)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
 
 
 class AggregatedIdentificationRisk(Base):
@@ -363,16 +394,22 @@ class AggregatedIdentificationRisk(Base):
     """
 
     __tablename__ = "aggregated_identification_risk"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    session_id = Column(String(64), nullable=False, index=True)
-    target_name = Column(String(100))
-    source_type = Column(String(20))  # database | filesystem
-    table_or_file = Column(String(512))  # schema.table or file name
-    columns_involved = Column(Text)  # comma-separated column/file names
-    categories = Column(Text)  # comma-separated category names
-    explanation = Column(Text)
-    sensitivity_level = Column(String(20))
-    created_at = Column(DateTime, default=_utc_now)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    target_name: Mapped[str | None] = mapped_column(String(100))
+    source_type: Mapped[str | None] = mapped_column(String(20))  # database | filesystem
+    table_or_file: Mapped[str | None] = mapped_column(
+        String(512)
+    )  # schema.table or file name
+    columns_involved: Mapped[str | None] = mapped_column(
+        Text
+    )  # comma-separated column/file names
+    categories: Mapped[str | None] = mapped_column(
+        Text
+    )  # comma-separated category names
+    explanation: Mapped[str | None] = mapped_column(Text)
+    sensitivity_level: Mapped[str | None] = mapped_column(String(20))
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, default=_utc_now)
 
 
 class DataSourceInventory(Base):
@@ -384,16 +421,22 @@ class DataSourceInventory(Base):
     """
 
     __tablename__ = "data_source_inventory"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    session_id = Column(String(64), nullable=False, index=True)
-    target_name = Column(String(100), nullable=False)
-    source_type = Column(String(40), nullable=False)  # database, api, bi, share, etc.
-    product = Column(String(120), nullable=True)
-    product_version = Column(String(120), nullable=True)
-    protocol_or_api_version = Column(String(120), nullable=True)
-    transport_security = Column(String(120), nullable=True)
-    raw_details = Column(Text, nullable=True)  # JSON/text payload from connector probe
-    created_at = Column(DateTime, default=_utc_now)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    target_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    source_type: Mapped[str] = mapped_column(
+        String(40), nullable=False
+    )  # database, api, bi, share, etc.
+    product: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    product_version: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    protocol_or_api_version: Mapped[str | None] = mapped_column(
+        String(120), nullable=True
+    )
+    transport_security: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    raw_details: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )  # JSON/text payload from connector probe
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, default=_utc_now)
 
 
 class CryptoControlsAudit(Base):
@@ -405,16 +448,22 @@ class CryptoControlsAudit(Base):
     """
 
     __tablename__ = "crypto_controls_audit"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    session_id = Column(String(64), nullable=False, index=True)
-    target_name = Column(String(100), nullable=False)
-    connection_type = Column(String(40), nullable=False)  # database, api, share, …
-    strong_crypto_result = Column(String(32), nullable=False)  # ok|warning|fail|…
-    strong_crypto_details = Column(String(512), nullable=True)
-    inferred_controls_summary = Column(
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    target_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    connection_type: Mapped[str] = mapped_column(
+        String(40), nullable=False
+    )  # database, api, share, …
+    strong_crypto_result: Mapped[str] = mapped_column(
+        String(32), nullable=False
+    )  # ok|warning|fail|…
+    strong_crypto_details: Mapped[str | None] = mapped_column(
+        String(512), nullable=True
+    )
+    inferred_controls_summary: Mapped[str | None] = mapped_column(
         Text, nullable=True
     )  # Phase 3: count-by-category heuristics only
-    created_at = Column(DateTime, default=_utc_now)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, default=_utc_now)
 
 
 class ScanObjectState(Base):
@@ -429,16 +478,18 @@ class ScanObjectState(Base):
     """
 
     __tablename__ = "scan_object_state"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    target_name = Column(String(100), nullable=False, index=True)
-    abs_path = Column(String(512), nullable=False, index=True)
-    last_session_id = Column(String(64), nullable=False)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    target_name: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    abs_path: Mapped[str] = mapped_column(String(512), nullable=False, index=True)
+    last_session_id: Mapped[str] = mapped_column(String(64), nullable=False)
     # File identity collected at the last scan (mirrors FilesystemFinding Phase 1 fields).
-    mtime_ns = Column(BigInteger, nullable=True)
-    size = Column(BigInteger, nullable=True)
-    content_fingerprint = Column(String(16), nullable=True)
-    last_sensitivity = Column(String(20), nullable=True)
-    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now)
+    mtime_ns: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    size: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    content_fingerprint: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    last_sensitivity: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime, default=_utc_now, onupdate=_utc_now
+    )
 
     __table_args__ = (
         UniqueConstraint("target_name", "abs_path", name="uq_scan_object_path"),
@@ -452,15 +503,44 @@ class WebAuthnCredential(Base):
     """
 
     __tablename__ = "webauthn_credentials"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    user_id = Column(LargeBinary(64), nullable=False, index=True)
-    credential_id = Column(LargeBinary(512), nullable=False, unique=True)
-    public_key = Column(LargeBinary(2048), nullable=False)
-    sign_count = Column(Integer, nullable=False, default=0)
-    created_at = Column(DateTime, default=_utc_now)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[bytes] = mapped_column(LargeBinary(64), nullable=False, index=True)
+    credential_id: Mapped[bytes] = mapped_column(
+        LargeBinary(512), nullable=False, unique=True
+    )
+    public_key: Mapped[bytes] = mapped_column(LargeBinary(2048), nullable=False)
+    sign_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, default=_utc_now)
     # JSON array of role names, e.g. ["reports_reader","dashboard"]. NULL = use config api.rbac.default_roles.
-    roles_json = Column(String(512), nullable=True)
-    session_epoch = Column(Integer, nullable=False, default=0)
+    roles_json: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    session_epoch: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class ScanTargetOrigin(Base):
+    """
+    Connector origin per target per session (T8.2, #2272).
+
+    One row per (session_id, target_name, connector_type). The unique constraint
+    prevents duplicates. The table is additive: old DBs without it are compatible
+    because Base.metadata.create_all creates missing tables on open (F5).
+    """
+
+    __tablename__ = "scan_target_origins"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    target_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    connector_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, default=_utc_now, nullable=True
+    )
+    __table_args__ = (
+        UniqueConstraint(
+            "session_id",
+            "target_name",
+            "connector_type",
+            name="uq_scan_target_origins_peer",
+        ),
+    )
 
 
 class MaturityAssessmentAnswer(Base):
@@ -472,14 +552,14 @@ class MaturityAssessmentAnswer(Base):
     """
 
     __tablename__ = "maturity_assessment_answers"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    batch_id = Column(String(64), nullable=False, index=True)
-    created_at = Column(DateTime, default=_utc_now)
-    locale_slug = Column(String(32), nullable=False)
-    pack_version = Column(Integer, nullable=False, default=1)
-    question_id = Column(String(128), nullable=False)
-    answer_text = Column(Text, nullable=False)
-    row_hmac = Column(String(64), nullable=False, default="")
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    batch_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, default=_utc_now)
+    locale_slug: Mapped[str] = mapped_column(String(32), nullable=False)
+    pack_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    question_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    answer_text: Mapped[str] = mapped_column(Text, nullable=False)
+    row_hmac: Mapped[str] = mapped_column(String(64), nullable=False, default="")
 
 
 class LocalDBManager:
@@ -597,37 +677,44 @@ class LocalDBManager:
                 )
             conn.commit()
 
+    def _create_table_if_missing(self, model: type[Base]) -> None:
+        """Create the model's table when missing (additive migration)."""
+        table = model.__table__
+        if not isinstance(table, Table):
+            raise TypeError(f"{model.__name__} is not mapped to a table")
+        table.create(self.engine, checkfirst=True)
+
     def _ensure_scan_file_checkpoints_table(self) -> None:
         """Create scan_file_checkpoints when missing (#1820 epic 2)."""
-        ScanFileCheckpoint.__table__.create(self.engine, checkfirst=True)
+        self._create_table_if_missing(ScanFileCheckpoint)
 
     def _ensure_scan_table_checkpoints_table(self) -> None:
         """Create scan_table_checkpoints when missing (#1330)."""
-        ScanTableCheckpoint.__table__.create(self.engine, checkfirst=True)
+        self._create_table_if_missing(ScanTableCheckpoint)
 
     def _ensure_aggregated_table(self) -> None:
         """Create aggregated_identification_risk table if it does not exist."""
-        AggregatedIdentificationRisk.__table__.create(self.engine, checkfirst=True)
+        self._create_table_if_missing(AggregatedIdentificationRisk)
 
     def _ensure_application_findings_table(self) -> None:
         """Create application_findings when missing (API/CRM bucket — #1613)."""
-        ApplicationFinding.__table__.create(self.engine, checkfirst=True)
+        self._create_table_if_missing(ApplicationFinding)
 
     def _ensure_data_source_inventory_table(self) -> None:
         """Create data_source_inventory table if it does not exist."""
-        DataSourceInventory.__table__.create(self.engine, checkfirst=True)
+        self._create_table_if_missing(DataSourceInventory)
 
     def _ensure_crypto_controls_audit_table(self) -> None:
         """Create crypto_controls_audit table if it does not exist."""
-        CryptoControlsAudit.__table__.create(self.engine, checkfirst=True)
+        self._create_table_if_missing(CryptoControlsAudit)
 
     def _ensure_notification_send_log_table(self) -> None:
         """Create notification_send_log table if it does not exist (additive migration)."""
-        NotificationSendLog.__table__.create(self.engine, checkfirst=True)
+        self._create_table_if_missing(NotificationSendLog)
 
     def _ensure_maturity_assessment_answers_table(self) -> None:
         """Create maturity_assessment_answers table if it does not exist (additive migration)."""
-        MaturityAssessmentAnswer.__table__.create(self.engine, checkfirst=True)
+        self._create_table_if_missing(MaturityAssessmentAnswer)
 
     def _ensure_maturity_row_hmac_column(self) -> None:
         """Add row_hmac column for tamper-evident MAC (additive migration)."""
@@ -649,7 +736,7 @@ class LocalDBManager:
 
     def _ensure_webauthn_credentials_table(self) -> None:
         """Create webauthn_credentials table if missing (additive migration)."""
-        WebAuthnCredential.__table__.create(self.engine, checkfirst=True)
+        self._create_table_if_missing(WebAuthnCredential)
 
     def _ensure_webauthn_roles_json_column(self) -> None:
         """Add roles_json column for RBAC (#86 Phase 2) when missing."""
@@ -756,10 +843,10 @@ class LocalDBManager:
             for r in rows:
                 out.append(
                     {
-                        "credential_id": bytes(r.credential_id),
-                        "public_key": bytes(r.public_key),
+                        "credential_id": _as_sql_bytes(r.credential_id),
+                        "public_key": _as_sql_bytes(r.public_key),
                         "sign_count": int(r.sign_count),
-                        "user_id": bytes(r.user_id),
+                        "user_id": _as_sql_bytes(r.user_id),
                     }
                 )
             return out
@@ -2054,29 +2141,30 @@ class LocalDBManager:
             )
             out = []
             for s in sessions:
+                sid_val = s.session_id
                 db_count = (
                     session.query(DatabaseFinding)
-                    .filter(DatabaseFinding.session_id == s.session_id)
+                    .filter(DatabaseFinding.session_id == sid_val)
                     .count()
                 )
                 fs_count = (
                     session.query(FilesystemFinding)
-                    .filter(FilesystemFinding.session_id == s.session_id)
+                    .filter(FilesystemFinding.session_id == sid_val)
                     .count()
                 )
                 app_count = (
                     session.query(ApplicationFinding)
-                    .filter(ApplicationFinding.session_id == s.session_id)
+                    .filter(ApplicationFinding.session_id == sid_val)
                     .count()
                 )
                 fail_count = (
                     session.query(ScanFailure)
-                    .filter(ScanFailure.session_id == s.session_id)
+                    .filter(ScanFailure.session_id == sid_val)
                     .count()
                 )
                 out.append(
                     {
-                        "session_id": s.session_id,
+                        "session_id": sid_val,
                         "started_at": s.started_at.isoformat()
                         if s.started_at
                         else None,
@@ -2145,6 +2233,99 @@ class LocalDBManager:
         except Exception:
             session.rollback()
             raise
+        finally:
+            session.close()
+
+    def record_target_origin(self, target_name: str, connector_type: str) -> None:
+        """Record the connector type for a target in the current session.
+
+        No-op if there is no current session. Duplicate (session_id, target_name,
+        connector_type) is ignored thanks to the unique constraint; every other
+        error propagates so the caller (the engine) can warn and keep scanning
+        (T8.2 design, engine section).
+        """
+        from core.connector_origin import origin_for_type
+
+        origin = origin_for_type(connector_type)
+        if origin is None:
+            return
+        sid = self._current_session_id
+        if not sid:
+            return
+        session = self._session_factory()
+        try:
+            session.add(
+                ScanTargetOrigin(
+                    session_id=sid,
+                    target_name=target_name,
+                    connector_type=origin.connector_type,
+                )
+            )
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            # Duplicate (session_id, target_name, connector_type): the unique
+            # constraint already covers it; ignore.
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def get_target_origins(self, session_id: str) -> dict[str, ConnectorOrigin | None]:
+        """Return a dict target_name -> ConnectorOrigin for the session.
+
+        If the same target_name has more than one connector_type in the session,
+        the value is None (origin not registered, never a guess).
+        """
+        from core.connector_origin import origin_for_type
+
+        session = self._session_factory()
+        try:
+            rows = (
+                session.query(ScanTargetOrigin)
+                .filter(ScanTargetOrigin.session_id == session_id)
+                .all()
+            )
+            # Group by target_name
+            by_target: dict[str, list[str]] = {}
+            for r in rows:
+                by_target.setdefault(r.target_name, []).append(r.connector_type)
+            result: dict[str, ConnectorOrigin | None] = {}
+            for target_name, types in by_target.items():
+                if len(types) == 1:
+                    result[target_name] = origin_for_type(types[0])
+                else:
+                    # Same target name, multiple types: origin is unknown (None)
+                    result[target_name] = None
+            return result
+        finally:
+            session.close()
+
+    def get_session_origin_labels(self, session_ids: list[str]) -> dict[str, list[str]]:
+        """Return distinct origin labels per session, sorted alphabetically.
+
+        Session with no records -> empty list. Labels are product/protocol names
+        and are not translated.
+        """
+        from core.connector_origin import origin_for_type
+
+        session = self._session_factory()
+        try:
+            result: dict[str, list[str]] = {}
+            for sid in session_ids:
+                rows = (
+                    session.query(ScanTargetOrigin)
+                    .filter(ScanTargetOrigin.session_id == sid)
+                    .all()
+                )
+                labels: set[str] = set()
+                for r in rows:
+                    origin = origin_for_type(r.connector_type)
+                    if origin is not None:
+                        labels.add(origin.connector_label)
+                result[sid] = sorted(labels)
+            return result
         finally:
             session.close()
 
@@ -2260,10 +2441,10 @@ class LocalDBManager:
             )
             now = datetime.now(UTC)
             for rec in rows:
-                host = getattr(rec, "owner_hostname", None)
+                host = rec.owner_hostname
                 if host and local_host and host != local_host:
                     continue
-                pid = getattr(rec, "pid", None)
+                pid = rec.pid
                 if self.pid_is_alive(pid):
                     continue
                 # Atomic terminal write: skip if status already left running.
@@ -2280,6 +2461,8 @@ class LocalDBManager:
                         "sid": rec.session_id,
                     },
                 )
+                if not isinstance(result, CursorResult):
+                    raise TypeError("UPDATE did not return a cursor result")
                 if result.rowcount:
                     reaped += 1
             if reaped:
@@ -2392,6 +2575,13 @@ class LocalDBManager:
             session.query(ScanSession).delete(synchronize_session=False)
             session.query(MaturityAssessmentAnswer).delete(synchronize_session=False)
             session.query(WebAuthnCredential).delete(synchronize_session=False)
+            # Clear scan progress/state metadata (checkpoints, identity index)
+            # so a wiped session cannot resume from stale rows. notification_send_log
+            # is append-only (ADR-0037) and is never deleted here.
+            session.query(ScanFileCheckpoint).delete(synchronize_session=False)
+            session.query(ScanTableCheckpoint).delete(synchronize_session=False)
+            session.query(ScanObjectState).delete(synchronize_session=False)
+            session.query(ScanTargetOrigin).delete(synchronize_session=False)
             # Record the wipe event itself
             session.add(DataWipeLog(reason=reason))
             session.commit()

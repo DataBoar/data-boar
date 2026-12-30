@@ -33,6 +33,7 @@ IT Governance ([#631](https://github.com/DataBoar/data-boar/issues/631)) and CDO
 | Security posture (public) | [SECURITY.md](../SECURITY.md) |
 | Use-case storyboards | [use-cases/USE_CASES_HUB.md](../use-cases/USE_CASES_HUB.md) |
 | Concern-first navigation | [MAP.md](../MAP.md) |
+| Microsoft 365 governance (controller's responsibility, impact assessment, optional templates) | [M365_GRAPH_GOVERNANCE.md](../ops/M365_GRAPH_GOVERNANCE.md) |
 
 ## Language
 

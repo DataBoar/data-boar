@@ -1,0 +1,21 @@
+# Swarm stack override: nosql (pymongo + redis) via /extras pack (#2518).
+# The published image stays lean; no image rebuild and no pip inside the container.
+#
+# On every swarm node that can run the service, build the pack for cp314t:
+#   python3 scripts/build_extras_pack.py --extra nosql --out /srv/data-boar/extras-pack
+#
+# Deploy the base stack plus this override (docker stack deploy with -c twice):
+#   docker stack deploy \
+#     -c deploy/docker-compose.yml \
+#     -c deploy/docker-compose.extras-nosql.example.yml \
+#     data-boar-audit
+#
+# The bind path must exist on the node (or come from shared storage); Swarm does
+# not create host bind directories. With config.yaml pointing at Redis/MongoDB
+# targets, the mounted pack makes both connectors available to the scan.
+version: "3.8"
+
+services:
+  data-boar:
+    volumes:
+      - /srv/data-boar/extras-pack:/extras:ro

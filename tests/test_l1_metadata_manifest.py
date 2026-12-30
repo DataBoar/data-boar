@@ -75,7 +75,7 @@ def test_pin_offline_matches_schema_id() -> None:
     pin = load_pin_metadata()
     schema = load_l1_schema()
     assert pin["id"] == schema["$id"]
-    assert pin["contract_version"] == "1.0.0"
+    assert pin["contract_version"] == "1.1.0"
     assert pin["canonical_repo"] == "DataBoar/data-boar-sdk"
     assert "not a second contract" in str(pin["$comment"]).lower()
 
@@ -149,7 +149,7 @@ def test_empty_session_emits_empty_findings(tmp_path: Path) -> None:
 
 def test_fail_closed_on_raw_value_field() -> None:
     bad = {
-        "contract_version": "1.0.0",
+        "contract_version": "1.1.0",
         "kind": "metadata_manifest",
         "plane": "L1",
         "findings": [

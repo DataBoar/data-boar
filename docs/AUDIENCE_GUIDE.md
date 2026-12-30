@@ -20,7 +20,7 @@ Navigation map for **thirteen** reader types. Full doc index: [README.md](README
 | | |
 | - | - |
 | **Entry** | [pitch/PITCH_DPO.md](pitch/PITCH_DPO.md) |
-| **Trail** | [COMPLIANCE_AND_LEGAL.md](COMPLIANCE_AND_LEGAL.md) → [pitch/PITCH_DPO_AND_LEGAL.md](pitch/PITCH_DPO_AND_LEGAL.md) → [COMPLIANCE_FRAMEWORKS.md](COMPLIANCE_FRAMEWORKS.md) → [MINOR_DETECTION.md](MINOR_DETECTION.md) → [JURISDICTION_COLLISION_HANDLING.md](JURISDICTION_COLLISION_HANDLING.md) |
+| **Trail** | [COMPLIANCE_AND_LEGAL.md](COMPLIANCE_AND_LEGAL.md) → [pitch/PITCH_DPO_AND_LEGAL.md](pitch/PITCH_DPO_AND_LEGAL.md) → [COMPLIANCE_FRAMEWORKS.md](COMPLIANCE_FRAMEWORKS.md) → [MINOR_DETECTION.md](MINOR_DETECTION.md) → [JURISDICTION_COLLISION_HANDLING.md](JURISDICTION_COLLISION_HANDLING.md) → [ops/M365_GRAPH_GOVERNANCE.md](ops/M365_GRAPH_GOVERNANCE.md) (Microsoft 365 responsibilities and impact assessment) |
 | **Skip** | [TECH_GUIDE.md](TECH_GUIDE.md) unless integrating; engineering ADRs |
 | **Overlap** | CISO ([SECURITY.md](SECURITY.md)); compliance engineer (framework samples) |
 
@@ -29,7 +29,7 @@ Navigation map for **thirteen** reader types. Full doc index: [README.md](README
 | | |
 | - | - |
 | **Entry** | [pitch/PITCH_CISO.md](pitch/PITCH_CISO.md) |
-| **Trail** | [SECURITY.md](SECURITY.md) → [COMPLIANCE_TECHNICAL_REFERENCE.md](COMPLIANCE_TECHNICAL_REFERENCE.md) → [GRC_EXECUTIVE_REPORT_SCHEMA.md](GRC_EXECUTIVE_REPORT_SCHEMA.md) → [adr/ADR-0039-retention-evidence-posture-bonded-customs-adjacent-contexts.md](adr/ADR-0039-retention-evidence-posture-bonded-customs-adjacent-contexts.md) |
+| **Trail** | [SECURITY.md](SECURITY.md) → [COMPLIANCE_TECHNICAL_REFERENCE.md](COMPLIANCE_TECHNICAL_REFERENCE.md) → [GRC_EXECUTIVE_REPORT_SCHEMA.md](GRC_EXECUTIVE_REPORT_SCHEMA.md) → [adr/ADR-0039-retention-evidence-posture-bonded-customs-adjacent-contexts.md](adr/ADR-0039-retention-evidence-posture-bonded-customs-adjacent-contexts.md) → [pitch/PITCH_CISO.md](pitch/PITCH_CISO.md#microsoft-365-discovery-without-an-agent) → [ops/M365_GRAPH_GOVERNANCE.md](ops/M365_GRAPH_GOVERNANCE.md) |
 | **Skip** | Academic primers; stakeholder-only pitch tone |
 | **Overlap** | DPO (legal framing); developer (deploy hardening) |
 

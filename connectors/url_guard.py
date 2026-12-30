@@ -68,7 +68,8 @@ from __future__ import annotations
 
 import ipaddress
 import socket
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 from urllib.parse import urlparse, urlunparse
 
 _ALLOWED_SCHEMES = frozenset(("http", "https"))
@@ -77,6 +78,26 @@ _ALLOWED_SCHEMES = frozenset(("http", "https"))
 OPT_IN_KEY = "allow_private_networks"
 
 IpAddr = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+OutboundUrlRejectionKind = Literal[
+    "invalid_url",  # scheme refused or no host
+    "dns_failed",  # OSError while resolving
+    "no_addresses",  # resolved to an empty list
+    "non_global",  # private/loopback/link-local/… without opt-in
+]
+
+
+@dataclass(frozen=True)
+class OutboundUrlRejection:
+    """Structured rejection of an outbound URL guard (#2593).
+
+    ``kind`` lets callers branch on *why* the URL was refused instead of
+    parsing ``message`` text; ``message`` is exactly the string the legacy
+    ``resolve_and_validate_outbound_url`` returned.
+    """
+
+    kind: OutboundUrlRejectionKind
+    message: str
 
 
 def _classify(ip: IpAddr) -> str | None:
@@ -146,16 +167,17 @@ def _parse_url_host(url: str) -> tuple[Any, str | None, str | None]:
     return parsed, parsed.hostname, None
 
 
-def resolve_and_validate_outbound_url(
+def classify_outbound_url(
     url: str,
     *,
     allow_private: bool = False,
     label: str = "url",
-) -> tuple[str | None, list[IpAddr]]:
-    """Validate *url* and return ``(error, resolved_ips)``.
+) -> tuple[OutboundUrlRejection | None, list[IpAddr]]:
+    """Validate *url* and return ``(rejection, resolved_ips)`` (#2593).
 
-    On success ``error`` is ``None`` and ``resolved_ips`` is non-empty
-    (except for empty *url*, which returns ``(None, [])``).
+    On success ``rejection`` is ``None`` and ``resolved_ips`` is non-empty
+    (except for empty *url*, which returns ``(None, [])``). On refusal the
+    rejection carries a structured ``kind`` and the exact legacy message.
 
     DNS failure or empty resolution → fail-closed error (#1552).
     Non-global addresses without opt-in → rejection (#832).
@@ -164,21 +186,34 @@ def resolve_and_validate_outbound_url(
         return None, []
     parsed, host, scheme_err = _parse_url_host(url)
     if scheme_err:
-        return f"{label} rejected: {scheme_err}", []
+        return OutboundUrlRejection(
+            "invalid_url", f"{label} rejected: {scheme_err}"
+        ), []
     if not host:
-        return f"{label} rejected: no host found in {url!r}. (#832)", []
+        return (
+            OutboundUrlRejection(
+                "invalid_url", f"{label} rejected: no host found in {url!r}. (#832)"
+            ),
+            [],
+        )
     try:
         ips = _resolve_host_ips(host)
     except OSError as exc:
         return (
-            f"{label} rejected: DNS resolution failed for host '{host}' "
-            f"({exc}). Fail-closed — refusing outbound connect. (#1552)",
+            OutboundUrlRejection(
+                "dns_failed",
+                f"{label} rejected: DNS resolution failed for host '{host}' "
+                f"({exc}). Fail-closed — refusing outbound connect. (#1552)",
+            ),
             [],
         )
     if not ips:
         return (
-            f"{label} rejected: host '{host}' resolved to no addresses. "
-            f"Fail-closed — refusing outbound connect. (#1552)",
+            OutboundUrlRejection(
+                "no_addresses",
+                f"{label} rejected: host '{host}' resolved to no addresses. "
+                f"Fail-closed — refusing outbound connect. (#1552)",
+            ),
             [],
         )
     if not allow_private:
@@ -186,12 +221,32 @@ def resolve_and_validate_outbound_url(
             category = _classify(ip)
             if category:
                 return (
-                    f"{label} rejected: host '{host}' resolves to {ip} "
-                    f"[{category}]. Scanning internal/private networks requires "
-                    f"explicit opt-in — add '{OPT_IN_KEY}: true' to this target. (#832)",
+                    OutboundUrlRejection(
+                        "non_global",
+                        f"{label} rejected: host '{host}' resolves to {ip} "
+                        f"[{category}]. Scanning internal/private networks "
+                        f"requires explicit opt-in — add '{OPT_IN_KEY}: true' "
+                        f"to this target. (#832)",
+                    ),
                     [],
                 )
     return None, _prefer_pin_order(ips)
+
+
+def resolve_and_validate_outbound_url(
+    url: str,
+    *,
+    allow_private: bool = False,
+    label: str = "url",
+) -> tuple[str | None, list[IpAddr]]:
+    """Validate *url* and return ``(error, resolved_ips)``.
+
+    Adapter kept for the 25 callers that read the legacy message: identical
+    signature, texts and behavior — the logic lives in
+    :func:`classify_outbound_url` (#2593).
+    """
+    rej, ips = classify_outbound_url(url, allow_private=allow_private, label=label)
+    return rej.message if rej else None, ips
 
 
 def validate_outbound_url(

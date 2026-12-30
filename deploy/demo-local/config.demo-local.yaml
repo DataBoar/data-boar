@@ -84,9 +84,8 @@ file_scan:
   scan_sqlite_as_db: false
   sample_limit: 5000
   scan_compressed: true
-  # The SMB connector matches only the LAST suffix (Path.suffix), so a double
-  # suffix like .tar.bz2 needs its last part (.bz2) listed too.
-  compressed_extensions: [".zip", ".tgz", ".bz2", ".tar.bz2", ".7z"]
+  # Any listed form matches, compound or simple: .tar.bz2, .bz2 or both.
+  compressed_extensions: [".zip", ".tgz", ".tar.bz2", ".7z"]
   file_passwords:
     # Fictitious demo password (core/demo/synthetic_corpus.py), not a credential.
     ".7z": "demo-boar-7z-ficticia"

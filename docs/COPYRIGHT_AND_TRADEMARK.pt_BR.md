@@ -22,12 +22,13 @@ Ou seja: **a documentação no repositório é suficiente para proteger a *obra*
 
 **Sim.** O projeto documenta direitos autorais em vários lugares:
 
-- **LICENSE** (raiz): “Copyright (c) 2025, FabioLeitao” e os termos da BSD 3-Clause.
-- **NOTICE** (raiz): Lugar único que declara o titular dos direitos, que a obra (código, docs, mascote) está sob BSD 3-Clause e aponta para LICENSE e para [docs/MASCOT.md](MASCOT.md) no caso do mascote.
+- **LICENSE** (raiz): “Copyright (c) 2025-2026, FabioLeitao” e os termos da BSD 3-Clause para **software** open-core.
+- **NOTICE** (raiz): Titular, escopo BSD no código/docs open-core e **exceções** (`pro/`, ativos de marca, `rust/boar_fast_filter/`).
+- **[TRADEMARK.pt_BR.md](../TRADEMARK.pt_BR.md)**: Nome **Data Boar**, logotipos e mascote reservados; regras de redistribuição para cópias íntegras vs modificadas.
 - **core/about.py**: A aplicação expõe “Copyright (c) 2025-2026, Fabio Leitao” na API, na página About e nos relatórios.
-- **[docs/MASCOT.md](MASCOT.md)**: Afirma que os assets do mascote são arte original do projeto e cobertos pela licença BSD 3-Clause do repositório.
+- **[docs/MASCOT.md](MASCOT.md)**: Inventário dos arquivos do mascote e relação dos ativos de marca com a licença open-core.
 
-Isso é suficiente para **afirmar** direitos autorais e para **conformidade com a licença** (ex.: redistribuidores mantendo o aviso). Por si só não “registra” direitos autorais nem cria uma marca.
+Isso é suficiente para **afirmar** direitos autorais e **conformidade** no código (ex.: redistribuidores mantendo avisos BSD). **Ativos de marca** seguem [TRADEMARK.pt_BR.md](../TRADEMARK.pt_BR.md), não reuso sob BSD 3-Clause. Por si só nada disso “registra” direitos autorais nem cria marca registrada.
 
 ---
 

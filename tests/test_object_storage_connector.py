@@ -38,6 +38,7 @@ from tests.object_storage_dev_harness import (
     MIB,
     MINIO_ENDPOINT,
     MINIO_HOST,
+    MINIO_HTTP_ENDPOINT,
     PLAIN_TXT,
     REGION,
     TARGET_NAME,
@@ -62,6 +63,7 @@ from tests.s3_fake import (
     METADATA_IP,
     PRIVATE_IP,
     _token_for,
+    assert_plaintext_http_requests,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -344,6 +346,70 @@ def test_D2306_31_modo_aws_ignora_allow_private_networks(h: Harness) -> None:
     assert out.db.reasons() == ["scope_violation"]
     assert fake.requests == []
     h.control_scan()
+
+
+def _http_minio_target(**overrides: Any) -> dict[str, Any]:
+    base = {
+        "endpoint_url": MINIO_HTTP_ENDPOINT,
+        "allow_insecure_http": True,
+        "allow_private_networks": True,
+    }
+    base.update(overrides)
+    return compat_target(**base)
+
+
+def test_D2489_http_sem_opt_in_e_config_error(h: Harness) -> None:
+    fake = h.minio(ip=PRIVATE_IP)
+    out = h.run(
+        fake.transport,
+        compat_target(endpoint_url=MINIO_HTTP_ENDPOINT, allow_private_networks=True),
+    )
+    assert out.db.reasons() == ["config_error"]
+    assert fake.requests == []
+
+
+def test_D2489_allow_insecure_http_exige_allow_private_networks(h: Harness) -> None:
+    fake = h.minio(ip=PRIVATE_IP)
+    out = h.run(
+        fake.transport,
+        compat_target(
+            endpoint_url=MINIO_HTTP_ENDPOINT,
+            allow_insecure_http=True,
+            allow_private_networks=False,
+        ),
+    )
+    assert out.db.reasons() == ["config_error"]
+    assert fake.requests == []
+
+
+def test_D2489_http_public_ip_scope_violation(h: Harness) -> None:
+    fake = h.minio(ip=GOOD_IP)
+    out = h.run(fake.transport, _http_minio_target())
+    assert out.db.reasons() == ["scope_violation"]
+    assert fake.requests == []
+
+
+def test_D2489_allow_insecure_http_recusado_no_driver_s3(h: Harness) -> None:
+    fake = h.s3(ip=PRIVATE_IP)
+    out = h.run(
+        fake.transport,
+        s3_target(allow_insecure_http=True, allow_private_networks=True),
+    )
+    assert out.db.reasons() == ["config_error"]
+    assert fake.requests == []
+
+
+def test_D2489_minio_http_privado_completa_scan(h: Harness) -> None:
+    fake = h.minio(ip=PRIVATE_IP)
+    with pytest.warns(UserWarning) as warned:
+        out = h.run(fake.transport, _http_minio_target())
+    assert any("allow_insecure_http" in str(w.message).casefold() for w in warned)
+    assert paths(out.db) == EXPECTED_PATHS
+    assert_plaintext_http_requests(fake)
+    assert h.creds.access_key_id not in out.db.as_text()
+    assert h.creds.secret_access_key not in out.db.as_text()
+    row = out.db.inventories[0]
+    assert row["transport_security"] == "none"
 
 
 def test_D2306_32_falha_de_dns_da_unreachable(h: Harness) -> None:

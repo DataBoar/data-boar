@@ -137,7 +137,7 @@ def classify_route_rbac(
     m = method.upper()
     concrete = _concrete_path_for_policy(path)
 
-    if concrete in ("/scan", "/start") and m == "POST":
+    if concrete in ("/scan", "/start", "/scan-text") and m == "POST":
         return RouteRbacClass.PROTECTED, SCAN
     if concrete == "/scan_database" and m == "POST":
         return RouteRbacClass.PROTECTED, SCAN

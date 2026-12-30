@@ -253,6 +253,41 @@ def test_validate_config_warns_when_sql_driver_dep_missing(
     assert "0 warning(s)" not in out
 
 
+def test_d5_12_9_validate_config_warn_names_pipx_inject_and_catalog(
+    tmp_path, monkeypatch, capsys
+):
+    """D5.12-9: the missing-driver WARN line names pipx inject and the catalog URL."""
+    import yaml
+
+    import main as main_module
+    from core.extras_runtime import EXTRAS_CATALOG_URL
+
+    monkeypatch.setattr(
+        "connectors.sql_driver_deps._module_available",
+        lambda _name: False,
+    )
+    cfg_path = _base_config(
+        tmp_path,
+        """  - name: Demo_Postgres
+    type: database
+    driver: postgresql
+    user: demo
+    pass: demo
+    host: 127.0.0.1
+    database: demo""",
+    )
+    config = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    with pytest.raises(SystemExit) as ei:
+        main_module._validate_config_and_exit(config, str(cfg_path))
+    assert ei.value.code == 0
+    warns = [ln for ln in capsys.readouterr().out.splitlines() if "WARN" in ln]
+    assert any(
+        'pipx inject data-boar "data-boar[postgres]"' in ln and EXTRAS_CATALOG_URL in ln
+        for ln in warns
+    ), warns
+    assert not any("'data-boar[" in ln for ln in warns), warns
+
+
 def test_validate_config_ok_when_sql_driver_dep_present(tmp_path, monkeypatch, capsys):
     """Driver module present → no optional-dep WARN (#1246)."""
     import yaml

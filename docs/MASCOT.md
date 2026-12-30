@@ -6,9 +6,11 @@ Branding images (colored and black & white, with white or transparent background
 
 The **boar** stands for stubborn, deep search in messy “data soup.” That same metaphor maps to **child- and minor-related inventory**: the application elevates **possible minor** signals with dedicated detection and report language (not a buried checkbox next to generic PII), so governance teams see those rows **early**—aligned with LGPD Art. 14 / GDPR Art. 8-style urgency, without pretending to verify parental consent in software. Mascot surfaces (README hero, dashboard headers, Excel **Report info**) stay consistent with that positioning; technical limits live in [MINOR_DETECTION.md](MINOR_DETECTION.md) ([pt-BR](MINOR_DETECTION.pt_BR.md)).
 
-## Copyright and license
+## Copyright and brand license
 
-The Data Boar mascot assets in `api/static/mascot/` are **original artwork** created for this project (or commissioned with full rights assigned to the project). They are **copyright-safe** for use as the application logo and branding: no third-party clip art or unlicensed stock art is used. The assets are part of the repository and are covered by the same **BSD 3-Clause License** as the rest of the project (see the root [LICENSE](../LICENSE)). You may use, modify, and redistribute them in accordance with that license when distributing or deriving from this project.
+The Data Boar mascot assets in `api/static/mascot/` (and `api/static/favicon.ico`) are **original artwork** for this project. They are **copyright-safe** for official product branding: no third-party clip art or unlicensed stock art is used.
+
+They are **not** licensed under the BSD 3-Clause grant that applies to open-core **source code** (see root [LICENSE](../LICENSE)). **Fabio Tavares Leitão** reserves the name, logos, and mascot. Unmodified wheels, container images, and verbatim source distributions may **include** these files with all notices; **modified forks** must replace the artwork. Full terms: [TRADEMARK.md](../TRADEMARK.md), [NOTICE](../NOTICE), and [api/static/mascot/LICENSE](../api/static/mascot/LICENSE).
 
 ## Current set (2026-11)
 

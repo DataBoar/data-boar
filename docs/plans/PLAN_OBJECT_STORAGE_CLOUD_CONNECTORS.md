@@ -2,7 +2,7 @@
 
 <!-- plans-hub-summary: Read-only object storage connector: provider-neutral common layer with S3 and S3-compatible drivers first, env-only credentials, pinned host per target, per-target limits with partial-coverage reporting; Azure Blob delivered with container SAS; GCS later as driver; Enterprise tier. -->
 
-**Status:** In progress (Phase 1, S3 and S3-compatible read connector, merged on `main` by PR [#2350](https://github.com/DataBoar/data-boar/pull/2350) on 2026-11-22; Phase 2, Azure Blob driver `azure_blob` with container SAS **delivered** ([#2307](https://github.com/DataBoar/data-boar/issues/2307)); Entra ID ([#2368](https://github.com/DataBoar/data-boar/issues/2368)) and Shared Key ([#2369](https://github.com/DataBoar/data-boar/issues/2369)) pending; GCS not started)
+**Status:** In progress (Phase 1, S3 and S3-compatible read connector, merged on `main` by PR [#2350](https://github.com/DataBoar/data-boar/pull/2350) on 2026-11-22; Phase 2, Azure Blob driver `azure_blob` with container SAS **delivered** ([#2307](https://github.com/DataBoar/data-boar/issues/2307)); Entra ID ([#2368](https://github.com/DataBoar/data-boar/issues/2368)) and Shared Key ([#2369](https://github.com/DataBoar/data-boar/issues/2369)) pending; **#2489** `allow_insecure_http` opt-in for private `s3_compatible` HTTP endpoints on epic branch `epica/2487-2488-saida-e-sonda`; GCS not started)
 **Date:** 2026-03-26
 **Authors:** Fabio Leitao
 **Priority:** H2
@@ -44,6 +44,7 @@ S3-compatible was delivered in Phase 1 (#2306, PR #2350).
 | -   | -----                                                                                                                   | ------    |
 | 2.1 | Validate **MinIO** / custom `endpoint_url` + path-style vs virtual-hosted; document quirks. **Pending: MinIO image repos no longer public, upstream archived (source-only); local proof done with SeaweedFS 4.54 (see ops/evidence/object_storage_seaweedfs_2306_5_2026-11-20.md).** | ⬜ Pending |
 | 2.2 | **Azure Blob:** `driver: azure_blob` with container SAS **delivered** ([#2307](https://github.com/DataBoar/data-boar/issues/2307)); Entra ID ([#2368](https://github.com/DataBoar/data-boar/issues/2368)) and Shared Key ([#2369](https://github.com/DataBoar/data-boar/issues/2369)) pending. | ✅ SAS / ⬜ Entra ID / ⬜ Shared Key |
+| 2.3 | **#2489:** `s3_compatible` opt-in `allow_insecure_http` with `allow_private_networks` for plaintext HTTP against **private** lab endpoints (refused on `driver: s3`; scan warning + `transport_security: none` in inventory). Operator docs: [USAGE.md](../USAGE.md) object storage transport bullet. | ✅ Epic branch `epica/2487-2488-saida-e-sonda` (simulated S3 / SeaweedFS tests; not a claim against every vendor appliance) |
 
 ### Phase 3 — **Google Cloud Storage**
 

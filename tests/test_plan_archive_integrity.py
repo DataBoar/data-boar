@@ -61,15 +61,26 @@ def _open_pending_lines(text: str) -> list[str]:
     return lines
 
 
-@pytest.mark.parametrize("plan_path", _completed_plans(), ids=lambda p: p.name)
+def _plans_with_open_rows() -> list[Path]:
+    """Only plans with an actual open ⬜ row get a case (#2401).
+
+    A plan whose ⬜ rows are all Deferred / N/A / Optional used to produce a
+    case that only called ``pytest.skip`` and asserted nothing, inflating the
+    CI skip count without guarding anything.
+    """
+    plans: list[Path] = []
+    for plan in _completed_plans():
+        if _open_pending_lines(plan.read_text(encoding="utf-8")):
+            plans.append(plan)
+    return plans
+
+
+@pytest.mark.parametrize("plan_path", _plans_with_open_rows(), ids=lambda p: p.name)
 def test_archived_plan_status_matches_open_rows(plan_path: Path) -> None:
     """Unqualified Completed + open ⬜ ⇒ overclaim risk (fail CI)."""
     text = plan_path.read_text(encoding="utf-8")
     status = _parse_status(text)
     open_rows = _open_pending_lines(text)
-
-    if not open_rows:
-        pytest.skip("no open ⬜ rows — bare Completed header is acceptable")
 
     if status is None:
         pytest.fail(f"{plan_path.name}: open ⬜ rows but missing **Status:** line")

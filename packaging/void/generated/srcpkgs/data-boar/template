@@ -6,7 +6,7 @@
 # void-packages submission is out of scope for #1404.
 # Validation: Podman Void — not lab metal. glibc staging is x86_64 only.
 pkgname=data-boar
-version=1.8.1
+version=1.8.1.post1
 revision=1
 archs="x86_64"
 create_wrksrc=yes
@@ -84,7 +84,7 @@ data-boar-mssql_package() {
 data-boar-nosql_package() {
 	depends="${sourcepkg}>=${version}_${revision}"
 	short_desc+=" - nosql connector extra"
-	# EXTRAS_MANIFEST packages: pymongo>=4.0, redis>=8.1.0
+	# EXTRAS_MANIFEST packages: pymongo>=4.0, redis>=8.1.0, dnspython>=2.6.1
 	pkg_install() {
 		if [ ! -d "${DESTDIR}/usr/lib/data-boar/extras/nosql" ]; then
 			msg_error "extras/nosql missing from staging — refuse empty subpackage\n"

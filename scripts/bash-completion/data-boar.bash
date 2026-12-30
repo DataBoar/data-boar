@@ -16,7 +16,7 @@ _data_boar_complete() {
     --export-findings-sink --allow-sample-export --export-l3 --l3-grant --l3-persist
     --l3-column --l3-max-rows --l3-allow-unprotected --session
     --export-remediation-manifest --regenerate-report --governance-report
-    --tenant --technician --scan-compressed --content-type-check --scan-stego
+    --tenant --technician --scan-compressed --content-type-check --scan-stdin --scan-stego
     --jurisdiction-hint --validate-crypto --progress --no-progress --help -h
   "
   COMPREPLY=( $(compgen -W "${flags}" -- "$cur") )

@@ -33,11 +33,12 @@ _MAX_PREFIX_BYTES = 1024
 @dataclass(frozen=True)
 class S3Location:
     host: str  # lower-case hostname, no port
-    port: int | None  # None when absent or 443
+    port: int | None  # None when absent or default for scheme (80/http, 443/https)
     host_header: str  # host, or "host:port" when the port is neither 80 nor 443
     base_path: str  # "" (virtual-hosted style) or "/<bucket>" (path style)
     addressing: Literal["virtual", "path"]
     region: str
+    scheme: Literal["http", "https"] = "https"
 
 
 class S3ConfigError(DriverConfigError):
@@ -69,13 +70,25 @@ def _validate_region(raw: Any, *, aws: bool) -> str:
     return raw
 
 
-def _parse_endpoint(raw: Any) -> tuple[str, int | None]:
-    """(lower-case host, explicit port or None) of an ``https`` endpoint without extras."""
+def _parse_endpoint(
+    raw: Any, *, allow_insecure_http: bool = False
+) -> tuple[str, int | None, Literal["http", "https"]]:
+    """(lower-case host, explicit port or None, scheme) without path/query extras."""
     message = "endpoint_url must be https://host[:port] without userinfo, path, query or fragment"
     if not isinstance(raw, str) or "?" in raw or "#" in raw:
         raise S3ConfigError(message)
     parts = urlsplit(raw)
-    if parts.scheme != "https" or not parts.netloc or "@" in parts.netloc:
+    scheme = parts.scheme
+    if scheme == "https":
+        pass
+    elif scheme == "http" and allow_insecure_http:
+        message = (
+            "endpoint_url must be http:// or https://host[:port] without userinfo, "
+            "path, query or fragment"
+        )
+    else:
+        raise S3ConfigError(message)
+    if not parts.netloc or "@" in parts.netloc:
         raise S3ConfigError(message)
     if parts.path not in ("", "/") or parts.query or parts.fragment:
         raise S3ConfigError(message)
@@ -86,7 +99,7 @@ def _parse_endpoint(raw: Any) -> tuple[str, int | None]:
     host = (parts.hostname or "").lower()
     if not host or (port is not None and not 1 <= port <= 65535):
         raise S3ConfigError(message)
-    return host, port
+    return host, port, scheme  # type: ignore[return-value]
 
 
 def _host_header(host: str, port: int | None) -> str:
@@ -108,7 +121,14 @@ def resolve_location(cfg: dict[str, Any]) -> S3Location:
                 f"{key} is not accepted by driver {driver}; use endpoint_url"
             )
 
+    if "allow_insecure_http" in cfg and not isinstance(
+        cfg.get("allow_insecure_http"), bool
+    ):
+        raise S3ConfigError("allow_insecure_http must be true or false")
+
     if driver == "s3":
+        if cfg.get("allow_insecure_http"):
+            raise S3ConfigError("allow_insecure_http is not accepted by driver s3")
         if "endpoint_url" in cfg:
             raise S3ConfigError(
                 "endpoint_url is not accepted by driver s3; use driver s3_compatible"
@@ -124,20 +144,28 @@ def resolve_location(cfg: dict[str, Any]) -> S3Location:
 
     if cfg.get("endpoint_url") is None:
         raise S3ConfigError("endpoint_url is required by driver s3_compatible")
-    endpoint_host, raw_port = _parse_endpoint(cfg.get("endpoint_url"))
+    allow_insecure = bool(cfg.get("allow_insecure_http", False))
+    if allow_insecure and not bool(cfg.get("allow_private_networks", False)):
+        raise S3ConfigError("allow_insecure_http requires allow_private_networks")
+    endpoint_host, raw_port, scheme = _parse_endpoint(
+        cfg.get("endpoint_url"), allow_insecure_http=allow_insecure
+    )
     style = cfg.get("addressing_style", "path")
     if style not in ("path", "virtual"):
         raise S3ConfigError("addressing_style must be path or virtual")
     bucket = _validate_bucket(cfg.get("bucket"))
     region = _validate_region(cfg.get("region"), aws=False)
-    port = None if raw_port in (None, 443) else raw_port
+    default_port = 80 if scheme == "http" else 443
+    port = None if raw_port in (None, default_port) else raw_port
     if style == "virtual":
         if "." in bucket:
             raise S3ConfigError(
                 "bucket names with dots are not supported with addressing_style virtual"
             )
         host = f"{bucket}.{endpoint_host}"
-        return S3Location(host, port, _host_header(host, port), "", "virtual", region)
+        return S3Location(
+            host, port, _host_header(host, port), "", "virtual", region, scheme
+        )
     return S3Location(
         endpoint_host,
         port,
@@ -145,6 +173,7 @@ def resolve_location(cfg: dict[str, Any]) -> S3Location:
         f"/{bucket}",
         "path",
         region,
+        scheme,
     )
 
 

@@ -70,6 +70,23 @@ python -m pipx ensurepath
 pipx install data-boar
 ```
 
+<!-- extras-quick:begin -->
+
+**Vai varrer um banco, um compartilhamento ou um formato especial? Acrescente o extra** ([catálogo completo](PACKAGING_EXTRAS.pt_BR.md)):
+
+| Você varre | Extra |
+|---|---|
+| PostgreSQL | `postgres` |
+| MySQL | `mysql` |
+| SQL Server | `mssql` |
+| Compartilhamentos de rede (SMB/CIFS, WebDAV) | `shares` |
+| Arquivos `.7z` | `compressed` |
+| Texto em imagens (OCR; instale também o programa `tesseract`) | `richmedia` |
+
+`pipx install "data-boar[postgres,shares]"` · já instalado: `pipx inject data-boar "data-boar[postgres]"`
+
+<!-- extras-quick:end -->
+
 ---
 
 ## Passo 3 — rodar o DEMO (comece sempre por aqui)
@@ -141,7 +158,8 @@ Se o instalador **reclamar de “compilar”** algo (raro — máquina bem antig
 <summary>Alternativa Docker (só se você JÁ usa Docker)</summary>
 
 ```powershell
-docker run --rm -p 8088:8088 fabioleitao/data_boar:latest demo
+# Requer "Enable host networking" nas configurações do Docker Desktop
+docker run --rm --network host fabioleitao/data_boar:latest demo
 ```
 
 Abra `http://127.0.0.1:8088`. O caminho **pipx** acima é o **recomendado** para este público; Docker fica de reserva.

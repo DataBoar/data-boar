@@ -1,0 +1,574 @@
+### dialect sqlite
+CREATE TABLE aggregated_identification_risk (
+	id INTEGER NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	target_name VARCHAR(100), 
+	source_type VARCHAR(20), 
+	table_or_file VARCHAR(512), 
+	columns_involved TEXT, 
+	categories TEXT, 
+	explanation TEXT, 
+	sensitivity_level VARCHAR(20), 
+	created_at DATETIME, 
+	PRIMARY KEY (id)
+)
+CREATE INDEX ix_aggregated_identification_risk_session_id ON aggregated_identification_risk (session_id)
+CREATE TABLE application_findings (
+	id INTEGER NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	target_name VARCHAR(100), 
+	path VARCHAR(512), 
+	file_name VARCHAR(255), 
+	data_type VARCHAR(50), 
+	sensitivity_level VARCHAR(20), 
+	pattern_detected VARCHAR(500), 
+	norm_tag VARCHAR(500), 
+	ml_confidence INTEGER, 
+	created_at DATETIME, 
+	PRIMARY KEY (id)
+)
+CREATE INDEX ix_application_findings_session_id ON application_findings (session_id)
+CREATE TABLE crypto_controls_audit (
+	id INTEGER NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	target_name VARCHAR(100) NOT NULL, 
+	connection_type VARCHAR(40) NOT NULL, 
+	strong_crypto_result VARCHAR(32) NOT NULL, 
+	strong_crypto_details VARCHAR(512), 
+	inferred_controls_summary TEXT, 
+	created_at DATETIME, 
+	PRIMARY KEY (id)
+)
+CREATE INDEX ix_crypto_controls_audit_session_id ON crypto_controls_audit (session_id)
+CREATE TABLE data_source_inventory (
+	id INTEGER NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	target_name VARCHAR(100) NOT NULL, 
+	source_type VARCHAR(40) NOT NULL, 
+	product VARCHAR(120), 
+	product_version VARCHAR(120), 
+	protocol_or_api_version VARCHAR(120), 
+	transport_security VARCHAR(120), 
+	raw_details TEXT, 
+	created_at DATETIME, 
+	PRIMARY KEY (id)
+)
+CREATE INDEX ix_data_source_inventory_session_id ON data_source_inventory (session_id)
+CREATE TABLE data_wipe_log (
+	id INTEGER NOT NULL, 
+	wiped_at DATETIME, 
+	reason TEXT NOT NULL, 
+	PRIMARY KEY (id)
+)
+CREATE TABLE database_findings (
+	id INTEGER NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	target_name VARCHAR(100), 
+	server_ip VARCHAR(50), 
+	engine_details VARCHAR(100), 
+	schema_name VARCHAR(100), 
+	table_name VARCHAR(100), 
+	column_name VARCHAR(100), 
+	data_type VARCHAR(50), 
+	sensitivity_level VARCHAR(20), 
+	pattern_detected VARCHAR(500), 
+	norm_tag VARCHAR(500), 
+	ml_confidence INTEGER, 
+	created_at DATETIME, 
+	PRIMARY KEY (id)
+)
+CREATE INDEX ix_database_findings_session_id ON database_findings (session_id)
+CREATE TABLE filesystem_findings (
+	id INTEGER NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	target_name VARCHAR(100), 
+	path VARCHAR(512), 
+	file_name VARCHAR(255), 
+	data_type VARCHAR(50), 
+	sensitivity_level VARCHAR(20), 
+	pattern_detected VARCHAR(500), 
+	norm_tag VARCHAR(500), 
+	ml_confidence INTEGER, 
+	source_mtime_ns BIGINT, 
+	source_size BIGINT, 
+	content_fingerprint VARCHAR(16), 
+	created_at DATETIME, 
+	PRIMARY KEY (id)
+)
+CREATE INDEX ix_filesystem_findings_session_id ON filesystem_findings (session_id)
+CREATE TABLE maturity_assessment_answers (
+	id INTEGER NOT NULL, 
+	batch_id VARCHAR(64) NOT NULL, 
+	created_at DATETIME, 
+	locale_slug VARCHAR(32) NOT NULL, 
+	pack_version INTEGER NOT NULL, 
+	question_id VARCHAR(128) NOT NULL, 
+	answer_text TEXT NOT NULL, 
+	row_hmac VARCHAR(64) NOT NULL, 
+	PRIMARY KEY (id)
+)
+CREATE INDEX ix_maturity_assessment_answers_batch_id ON maturity_assessment_answers (batch_id)
+CREATE TABLE notification_send_log (
+	id INTEGER NOT NULL, 
+	session_id VARCHAR(64), 
+	"trigger" VARCHAR(32) NOT NULL, 
+	recipient VARCHAR(16) NOT NULL, 
+	channel VARCHAR(32), 
+	success BOOLEAN NOT NULL, 
+	error_summary TEXT, 
+	created_at DATETIME, 
+	PRIMARY KEY (id)
+)
+CREATE INDEX ix_notification_send_log_session_id ON notification_send_log (session_id)
+CREATE TABLE scan_failures (
+	id INTEGER NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	target_name VARCHAR(100), 
+	reason VARCHAR(50), 
+	details TEXT, 
+	created_at DATETIME, 
+	PRIMARY KEY (id)
+)
+CREATE INDEX ix_scan_failures_session_id ON scan_failures (session_id)
+CREATE TABLE scan_file_checkpoints (
+	id INTEGER NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	target_name VARCHAR(100) NOT NULL, 
+	abs_path TEXT NOT NULL, 
+	mtime_ns BIGINT, 
+	size BIGINT, 
+	updated_at DATETIME, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_scan_file_checkpoints_peer UNIQUE (session_id, target_name, abs_path)
+)
+CREATE INDEX ix_scan_file_checkpoints_session_id ON scan_file_checkpoints (session_id)
+CREATE TABLE scan_object_state (
+	id INTEGER NOT NULL, 
+	target_name VARCHAR(100) NOT NULL, 
+	abs_path VARCHAR(512) NOT NULL, 
+	last_session_id VARCHAR(64) NOT NULL, 
+	mtime_ns BIGINT, 
+	size BIGINT, 
+	content_fingerprint VARCHAR(16), 
+	last_sensitivity VARCHAR(20), 
+	updated_at DATETIME, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_scan_object_path UNIQUE (target_name, abs_path)
+)
+CREATE INDEX ix_scan_object_state_abs_path ON scan_object_state (abs_path)
+CREATE INDEX ix_scan_object_state_target_name ON scan_object_state (target_name)
+CREATE TABLE scan_sessions (
+	id INTEGER NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	started_at DATETIME, 
+	finished_at DATETIME, 
+	status VARCHAR(20), 
+	tenant_name VARCHAR(255), 
+	technician_name VARCHAR(255), 
+	config_scope_hash VARCHAR(64), 
+	jurisdiction_hint INTEGER, 
+	pid INTEGER, 
+	owner_hostname VARCHAR(255), 
+	PRIMARY KEY (id)
+)
+CREATE UNIQUE INDEX ix_scan_sessions_session_id ON scan_sessions (session_id)
+CREATE TABLE scan_table_checkpoints (
+	id INTEGER NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	target_name VARCHAR(100) NOT NULL, 
+	schema_name VARCHAR(100) NOT NULL, 
+	table_name VARCHAR(100) NOT NULL, 
+	status VARCHAR(20) NOT NULL, 
+	updated_at DATETIME, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_scan_table_checkpoints_peer UNIQUE (session_id, target_name, schema_name, table_name)
+)
+CREATE INDEX ix_scan_table_checkpoints_session_id ON scan_table_checkpoints (session_id)
+CREATE TABLE scan_target_origins (
+	id INTEGER NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	target_name VARCHAR(100) NOT NULL, 
+	connector_type VARCHAR(40) NOT NULL, 
+	created_at DATETIME, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_scan_target_origins_peer UNIQUE (session_id, target_name, connector_type)
+)
+CREATE INDEX ix_scan_target_origins_session_id ON scan_target_origins (session_id)
+CREATE TABLE webauthn_credentials (
+	id INTEGER NOT NULL, 
+	user_id BLOB NOT NULL, 
+	credential_id BLOB NOT NULL, 
+	public_key BLOB NOT NULL, 
+	sign_count INTEGER NOT NULL, 
+	created_at DATETIME, 
+	roles_json VARCHAR(512), 
+	session_epoch INTEGER NOT NULL, 
+	PRIMARY KEY (id), 
+	UNIQUE (credential_id)
+)
+CREATE INDEX ix_webauthn_credentials_user_id ON webauthn_credentials (user_id)
+### dialect postgresql
+CREATE TABLE aggregated_identification_risk (
+	id SERIAL NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	target_name VARCHAR(100), 
+	source_type VARCHAR(20), 
+	table_or_file VARCHAR(512), 
+	columns_involved TEXT, 
+	categories TEXT, 
+	explanation TEXT, 
+	sensitivity_level VARCHAR(20), 
+	created_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id)
+)
+CREATE INDEX ix_aggregated_identification_risk_session_id ON aggregated_identification_risk (session_id)
+CREATE TABLE application_findings (
+	id SERIAL NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	target_name VARCHAR(100), 
+	path VARCHAR(512), 
+	file_name VARCHAR(255), 
+	data_type VARCHAR(50), 
+	sensitivity_level VARCHAR(20), 
+	pattern_detected VARCHAR(500), 
+	norm_tag VARCHAR(500), 
+	ml_confidence INTEGER, 
+	created_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id)
+)
+CREATE INDEX ix_application_findings_session_id ON application_findings (session_id)
+CREATE TABLE crypto_controls_audit (
+	id SERIAL NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	target_name VARCHAR(100) NOT NULL, 
+	connection_type VARCHAR(40) NOT NULL, 
+	strong_crypto_result VARCHAR(32) NOT NULL, 
+	strong_crypto_details VARCHAR(512), 
+	inferred_controls_summary TEXT, 
+	created_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id)
+)
+CREATE INDEX ix_crypto_controls_audit_session_id ON crypto_controls_audit (session_id)
+CREATE TABLE data_source_inventory (
+	id SERIAL NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	target_name VARCHAR(100) NOT NULL, 
+	source_type VARCHAR(40) NOT NULL, 
+	product VARCHAR(120), 
+	product_version VARCHAR(120), 
+	protocol_or_api_version VARCHAR(120), 
+	transport_security VARCHAR(120), 
+	raw_details TEXT, 
+	created_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id)
+)
+CREATE INDEX ix_data_source_inventory_session_id ON data_source_inventory (session_id)
+CREATE TABLE data_wipe_log (
+	id SERIAL NOT NULL, 
+	wiped_at TIMESTAMP WITHOUT TIME ZONE, 
+	reason TEXT NOT NULL, 
+	PRIMARY KEY (id)
+)
+CREATE TABLE database_findings (
+	id SERIAL NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	target_name VARCHAR(100), 
+	server_ip VARCHAR(50), 
+	engine_details VARCHAR(100), 
+	schema_name VARCHAR(100), 
+	table_name VARCHAR(100), 
+	column_name VARCHAR(100), 
+	data_type VARCHAR(50), 
+	sensitivity_level VARCHAR(20), 
+	pattern_detected VARCHAR(500), 
+	norm_tag VARCHAR(500), 
+	ml_confidence INTEGER, 
+	created_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id)
+)
+CREATE INDEX ix_database_findings_session_id ON database_findings (session_id)
+CREATE TABLE filesystem_findings (
+	id SERIAL NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	target_name VARCHAR(100), 
+	path VARCHAR(512), 
+	file_name VARCHAR(255), 
+	data_type VARCHAR(50), 
+	sensitivity_level VARCHAR(20), 
+	pattern_detected VARCHAR(500), 
+	norm_tag VARCHAR(500), 
+	ml_confidence INTEGER, 
+	source_mtime_ns BIGINT, 
+	source_size BIGINT, 
+	content_fingerprint VARCHAR(16), 
+	created_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id)
+)
+CREATE INDEX ix_filesystem_findings_session_id ON filesystem_findings (session_id)
+CREATE TABLE maturity_assessment_answers (
+	id SERIAL NOT NULL, 
+	batch_id VARCHAR(64) NOT NULL, 
+	created_at TIMESTAMP WITHOUT TIME ZONE, 
+	locale_slug VARCHAR(32) NOT NULL, 
+	pack_version INTEGER NOT NULL, 
+	question_id VARCHAR(128) NOT NULL, 
+	answer_text TEXT NOT NULL, 
+	row_hmac VARCHAR(64) NOT NULL, 
+	PRIMARY KEY (id)
+)
+CREATE INDEX ix_maturity_assessment_answers_batch_id ON maturity_assessment_answers (batch_id)
+CREATE TABLE notification_send_log (
+	id SERIAL NOT NULL, 
+	session_id VARCHAR(64), 
+	trigger VARCHAR(32) NOT NULL, 
+	recipient VARCHAR(16) NOT NULL, 
+	channel VARCHAR(32), 
+	success BOOLEAN NOT NULL, 
+	error_summary TEXT, 
+	created_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id)
+)
+CREATE INDEX ix_notification_send_log_session_id ON notification_send_log (session_id)
+CREATE TABLE scan_failures (
+	id SERIAL NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	target_name VARCHAR(100), 
+	reason VARCHAR(50), 
+	details TEXT, 
+	created_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id)
+)
+CREATE INDEX ix_scan_failures_session_id ON scan_failures (session_id)
+CREATE TABLE scan_file_checkpoints (
+	id SERIAL NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	target_name VARCHAR(100) NOT NULL, 
+	abs_path TEXT NOT NULL, 
+	mtime_ns BIGINT, 
+	size BIGINT, 
+	updated_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_scan_file_checkpoints_peer UNIQUE (session_id, target_name, abs_path)
+)
+CREATE INDEX ix_scan_file_checkpoints_session_id ON scan_file_checkpoints (session_id)
+CREATE TABLE scan_object_state (
+	id SERIAL NOT NULL, 
+	target_name VARCHAR(100) NOT NULL, 
+	abs_path VARCHAR(512) NOT NULL, 
+	last_session_id VARCHAR(64) NOT NULL, 
+	mtime_ns BIGINT, 
+	size BIGINT, 
+	content_fingerprint VARCHAR(16), 
+	last_sensitivity VARCHAR(20), 
+	updated_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_scan_object_path UNIQUE (target_name, abs_path)
+)
+CREATE INDEX ix_scan_object_state_abs_path ON scan_object_state (abs_path)
+CREATE INDEX ix_scan_object_state_target_name ON scan_object_state (target_name)
+CREATE TABLE scan_sessions (
+	id SERIAL NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	started_at TIMESTAMP WITHOUT TIME ZONE, 
+	finished_at TIMESTAMP WITHOUT TIME ZONE, 
+	status VARCHAR(20), 
+	tenant_name VARCHAR(255), 
+	technician_name VARCHAR(255), 
+	config_scope_hash VARCHAR(64), 
+	jurisdiction_hint INTEGER, 
+	pid INTEGER, 
+	owner_hostname VARCHAR(255), 
+	PRIMARY KEY (id)
+)
+CREATE UNIQUE INDEX ix_scan_sessions_session_id ON scan_sessions (session_id)
+CREATE TABLE scan_table_checkpoints (
+	id SERIAL NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	target_name VARCHAR(100) NOT NULL, 
+	schema_name VARCHAR(100) NOT NULL, 
+	table_name VARCHAR(100) NOT NULL, 
+	status VARCHAR(20) NOT NULL, 
+	updated_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_scan_table_checkpoints_peer UNIQUE (session_id, target_name, schema_name, table_name)
+)
+CREATE INDEX ix_scan_table_checkpoints_session_id ON scan_table_checkpoints (session_id)
+CREATE TABLE scan_target_origins (
+	id SERIAL NOT NULL, 
+	session_id VARCHAR(64) NOT NULL, 
+	target_name VARCHAR(100) NOT NULL, 
+	connector_type VARCHAR(40) NOT NULL, 
+	created_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_scan_target_origins_peer UNIQUE (session_id, target_name, connector_type)
+)
+CREATE INDEX ix_scan_target_origins_session_id ON scan_target_origins (session_id)
+CREATE TABLE webauthn_credentials (
+	id SERIAL NOT NULL, 
+	user_id BYTEA NOT NULL, 
+	credential_id BYTEA NOT NULL, 
+	public_key BYTEA NOT NULL, 
+	sign_count INTEGER NOT NULL, 
+	created_at TIMESTAMP WITHOUT TIME ZONE, 
+	roles_json VARCHAR(512), 
+	session_epoch INTEGER NOT NULL, 
+	PRIMARY KEY (id), 
+	UNIQUE (credential_id)
+)
+CREATE INDEX ix_webauthn_credentials_user_id ON webauthn_credentials (user_id)
+### orm column options
+aggregated_identification_risk:
+  id: type=Integer() nullable=False pk=True autoincrement=True unique=None index=None default=- onupdate=- server_default=-
+  session_id: type=String(length=64) nullable=False pk=False autoincrement='auto' unique=None index=True default=- onupdate=- server_default=-
+  target_name: type=String(length=100) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  source_type: type=String(length=20) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  table_or_file: type=String(length=512) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  columns_involved: type=Text() nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  categories: type=Text() nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  explanation: type=Text() nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  sensitivity_level: type=String(length=20) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  created_at: type=DateTime() nullable=True pk=False autoincrement='auto' unique=None index=None default=callable:_utc_now onupdate=- server_default=-
+application_findings:
+  id: type=Integer() nullable=False pk=True autoincrement=True unique=None index=None default=- onupdate=- server_default=-
+  session_id: type=String(length=64) nullable=False pk=False autoincrement='auto' unique=None index=True default=- onupdate=- server_default=-
+  target_name: type=String(length=100) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  path: type=String(length=512) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  file_name: type=String(length=255) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  data_type: type=String(length=50) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  sensitivity_level: type=String(length=20) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  pattern_detected: type=String(length=500) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  norm_tag: type=String(length=500) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  ml_confidence: type=Integer() nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  created_at: type=DateTime() nullable=True pk=False autoincrement='auto' unique=None index=None default=callable:_utc_now onupdate=- server_default=-
+crypto_controls_audit:
+  id: type=Integer() nullable=False pk=True autoincrement=True unique=None index=None default=- onupdate=- server_default=-
+  session_id: type=String(length=64) nullable=False pk=False autoincrement='auto' unique=None index=True default=- onupdate=- server_default=-
+  target_name: type=String(length=100) nullable=False pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  connection_type: type=String(length=40) nullable=False pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  strong_crypto_result: type=String(length=32) nullable=False pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  strong_crypto_details: type=String(length=512) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  inferred_controls_summary: type=Text() nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  created_at: type=DateTime() nullable=True pk=False autoincrement='auto' unique=None index=None default=callable:_utc_now onupdate=- server_default=-
+data_source_inventory:
+  id: type=Integer() nullable=False pk=True autoincrement=True unique=None index=None default=- onupdate=- server_default=-
+  session_id: type=String(length=64) nullable=False pk=False autoincrement='auto' unique=None index=True default=- onupdate=- server_default=-
+  target_name: type=String(length=100) nullable=False pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  source_type: type=String(length=40) nullable=False pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  product: type=String(length=120) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  product_version: type=String(length=120) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  protocol_or_api_version: type=String(length=120) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  transport_security: type=String(length=120) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  raw_details: type=Text() nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  created_at: type=DateTime() nullable=True pk=False autoincrement='auto' unique=None index=None default=callable:_utc_now onupdate=- server_default=-
+data_wipe_log:
+  id: type=Integer() nullable=False pk=True autoincrement=True unique=None index=None default=- onupdate=- server_default=-
+  wiped_at: type=DateTime() nullable=True pk=False autoincrement='auto' unique=None index=None default=callable:_utc_now onupdate=- server_default=-
+  reason: type=Text() nullable=False pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+database_findings:
+  id: type=Integer() nullable=False pk=True autoincrement=True unique=None index=None default=- onupdate=- server_default=-
+  session_id: type=String(length=64) nullable=False pk=False autoincrement='auto' unique=None index=True default=- onupdate=- server_default=-
+  target_name: type=String(length=100) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  server_ip: type=String(length=50) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  engine_details: type=String(length=100) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  schema_name: type=String(length=100) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  table_name: type=String(length=100) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  column_name: type=String(length=100) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  data_type: type=String(length=50) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  sensitivity_level: type=String(length=20) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  pattern_detected: type=String(length=500) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  norm_tag: type=String(length=500) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  ml_confidence: type=Integer() nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  created_at: type=DateTime() nullable=True pk=False autoincrement='auto' unique=None index=None default=callable:_utc_now onupdate=- server_default=-
+filesystem_findings:
+  id: type=Integer() nullable=False pk=True autoincrement=True unique=None index=None default=- onupdate=- server_default=-
+  session_id: type=String(length=64) nullable=False pk=False autoincrement='auto' unique=None index=True default=- onupdate=- server_default=-
+  target_name: type=String(length=100) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  path: type=String(length=512) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  file_name: type=String(length=255) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  data_type: type=String(length=50) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  sensitivity_level: type=String(length=20) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  pattern_detected: type=String(length=500) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  norm_tag: type=String(length=500) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  ml_confidence: type=Integer() nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  source_mtime_ns: type=BigInteger() nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  source_size: type=BigInteger() nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  content_fingerprint: type=String(length=16) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  created_at: type=DateTime() nullable=True pk=False autoincrement='auto' unique=None index=None default=callable:_utc_now onupdate=- server_default=-
+maturity_assessment_answers:
+  id: type=Integer() nullable=False pk=True autoincrement=True unique=None index=None default=- onupdate=- server_default=-
+  batch_id: type=String(length=64) nullable=False pk=False autoincrement='auto' unique=None index=True default=- onupdate=- server_default=-
+  created_at: type=DateTime() nullable=True pk=False autoincrement='auto' unique=None index=None default=callable:_utc_now onupdate=- server_default=-
+  locale_slug: type=String(length=32) nullable=False pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  pack_version: type=Integer() nullable=False pk=False autoincrement='auto' unique=None index=None default=1 onupdate=- server_default=-
+  question_id: type=String(length=128) nullable=False pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  answer_text: type=Text() nullable=False pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  row_hmac: type=String(length=64) nullable=False pk=False autoincrement='auto' unique=None index=None default='' onupdate=- server_default=-
+notification_send_log:
+  id: type=Integer() nullable=False pk=True autoincrement=True unique=None index=None default=- onupdate=- server_default=-
+  session_id: type=String(length=64) nullable=True pk=False autoincrement='auto' unique=None index=True default=- onupdate=- server_default=-
+  trigger: type=String(length=32) nullable=False pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  recipient: type=String(length=16) nullable=False pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  channel: type=String(length=32) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  success: type=Boolean() nullable=False pk=False autoincrement='auto' unique=None index=None default=False onupdate=- server_default=-
+  error_summary: type=Text() nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  created_at: type=DateTime() nullable=True pk=False autoincrement='auto' unique=None index=None default=callable:_utc_now onupdate=- server_default=-
+scan_failures:
+  id: type=Integer() nullable=False pk=True autoincrement=True unique=None index=None default=- onupdate=- server_default=-
+  session_id: type=String(length=64) nullable=False pk=False autoincrement='auto' unique=None index=True default=- onupdate=- server_default=-
+  target_name: type=String(length=100) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  reason: type=String(length=50) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  details: type=Text() nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  created_at: type=DateTime() nullable=True pk=False autoincrement='auto' unique=None index=None default=callable:_utc_now onupdate=- server_default=-
+scan_file_checkpoints:
+  id: type=Integer() nullable=False pk=True autoincrement=True unique=None index=None default=- onupdate=- server_default=-
+  session_id: type=String(length=64) nullable=False pk=False autoincrement='auto' unique=None index=True default=- onupdate=- server_default=-
+  target_name: type=String(length=100) nullable=False pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  abs_path: type=Text() nullable=False pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  mtime_ns: type=BigInteger() nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  size: type=BigInteger() nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  updated_at: type=DateTime() nullable=True pk=False autoincrement='auto' unique=None index=None default=callable:_utc_now onupdate=- server_default=-
+scan_object_state:
+  id: type=Integer() nullable=False pk=True autoincrement=True unique=None index=None default=- onupdate=- server_default=-
+  target_name: type=String(length=100) nullable=False pk=False autoincrement='auto' unique=None index=True default=- onupdate=- server_default=-
+  abs_path: type=String(length=512) nullable=False pk=False autoincrement='auto' unique=None index=True default=- onupdate=- server_default=-
+  last_session_id: type=String(length=64) nullable=False pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  mtime_ns: type=BigInteger() nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  size: type=BigInteger() nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  content_fingerprint: type=String(length=16) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  last_sensitivity: type=String(length=20) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  updated_at: type=DateTime() nullable=True pk=False autoincrement='auto' unique=None index=None default=callable:_utc_now onupdate=callable:_utc_now server_default=-
+scan_sessions:
+  id: type=Integer() nullable=False pk=True autoincrement=True unique=None index=None default=- onupdate=- server_default=-
+  session_id: type=String(length=64) nullable=False pk=False autoincrement='auto' unique=True index=True default=- onupdate=- server_default=-
+  started_at: type=DateTime() nullable=True pk=False autoincrement='auto' unique=None index=None default=callable:_utc_now onupdate=- server_default=-
+  finished_at: type=DateTime() nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  status: type=String(length=20) nullable=True pk=False autoincrement='auto' unique=None index=None default='running' onupdate=- server_default=-
+  tenant_name: type=String(length=255) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  technician_name: type=String(length=255) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  config_scope_hash: type=String(length=64) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  jurisdiction_hint: type=Integer() nullable=True pk=False autoincrement='auto' unique=None index=None default=0 onupdate=- server_default=-
+  pid: type=Integer() nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  owner_hostname: type=String(length=255) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+scan_table_checkpoints:
+  id: type=Integer() nullable=False pk=True autoincrement=True unique=None index=None default=- onupdate=- server_default=-
+  session_id: type=String(length=64) nullable=False pk=False autoincrement='auto' unique=None index=True default=- onupdate=- server_default=-
+  target_name: type=String(length=100) nullable=False pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  schema_name: type=String(length=100) nullable=False pk=False autoincrement='auto' unique=None index=None default='' onupdate=- server_default=-
+  table_name: type=String(length=100) nullable=False pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  status: type=String(length=20) nullable=False pk=False autoincrement='auto' unique=None index=None default='in_progress' onupdate=- server_default=-
+  updated_at: type=DateTime() nullable=True pk=False autoincrement='auto' unique=None index=None default=callable:_utc_now onupdate=- server_default=-
+scan_target_origins:
+  id: type=Integer() nullable=False pk=True autoincrement=True unique=None index=None default=- onupdate=- server_default=-
+  session_id: type=String(length=64) nullable=False pk=False autoincrement='auto' unique=None index=True default=- onupdate=- server_default=-
+  target_name: type=String(length=100) nullable=False pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  connector_type: type=String(length=40) nullable=False pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  created_at: type=DateTime() nullable=True pk=False autoincrement='auto' unique=None index=None default=callable:_utc_now onupdate=- server_default=-
+webauthn_credentials:
+  id: type=Integer() nullable=False pk=True autoincrement=True unique=None index=None default=- onupdate=- server_default=-
+  user_id: type=LargeBinary(length=64) nullable=False pk=False autoincrement='auto' unique=None index=True default=- onupdate=- server_default=-
+  credential_id: type=LargeBinary(length=512) nullable=False pk=False autoincrement='auto' unique=True index=None default=- onupdate=- server_default=-
+  public_key: type=LargeBinary(length=2048) nullable=False pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  sign_count: type=Integer() nullable=False pk=False autoincrement='auto' unique=None index=None default=0 onupdate=- server_default=-
+  created_at: type=DateTime() nullable=True pk=False autoincrement='auto' unique=None index=None default=callable:_utc_now onupdate=- server_default=-
+  roles_json: type=String(length=512) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  session_epoch: type=Integer() nullable=False pk=False autoincrement='auto' unique=None index=None default=0 onupdate=- server_default=-

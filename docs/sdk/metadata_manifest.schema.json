@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://databoar.dev/sdk/1.0.0/metadata_manifest.schema.json",
+  "$id": "https://databoar.dev/sdk/1.1.0/metadata_manifest.schema.json",
   "title": "Boar SDK L1 metadata manifest",
   "description": "METADATA-ONLY input to a MetadataSidecar (Sage). Raw value fields are FORBIDDEN by name (not/required). PII-shaped CONTENT in allowed strings is also refused (sdk#25).",
   "type": "object",
@@ -47,6 +47,12 @@
           "pattern": "\\d{3}\\.?\\d{3}\\.?\\d{3}-\\d{2}"
         },
         {
+          "pattern": "\\d{3}\\.\\d{3}\\.\\d{3}\\.\\d{2}"
+        },
+        {
+          "pattern": "\\d{11}"
+        },
+        {
           "pattern": "[^\\s@]+@[^\\s@]+\\.[^\\s@]+"
         },
         {
@@ -54,6 +60,9 @@
         },
         {
           "pattern": "\\d{3}-\\d{2}-\\d{4}"
+        },
+        {
+          "pattern": "\\d{9}"
         }
       ]
     },
@@ -241,6 +250,13 @@
               "integer",
               "null"
             ]
+          },
+          "co_columns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/columnIdentifier"
+            },
+            "$comment": "Optional locator-only co-occurrence names (column/field locators, never values). piiShapedString applies via columnIdentifier (sdk#25/#41). Producers omit this field when the negotiated contract version predates 1.1.0 — handshake/evolution rules are sdk#9, not a private rule here."
           }
         },
         "not": {

@@ -16,9 +16,11 @@ from core.crypto_audit import (
     resolve_smb_connect_options,
 )
 from core.archives import (
+    archive_temp_suffix,
     default_compressed_extensions,
     is_supported_archive,
     normalize_compressed_extensions,
+    path_has_compressed_extension,
 )
 
 from connectors.filesystem_connector import (
@@ -51,18 +53,6 @@ def _normalize_extensions(extensions: Any) -> set[str]:
     if use_all:
         return set(SUPPORTED_EXTENSIONS)
     return {e if e.startswith(".") else f".{e.lstrip('*')}" for e in exts}
-
-
-def _archive_temp_suffix(filename: str, ext: str, allowed: set[str]) -> str:
-    """Suffix for the temp copy of an archive: keep ``.tar.gz``-style compounds.
-
-    ``Path.suffix`` alone yields ``.gz``/``.bz2`` for ``x.tar.gz``/``x.tar.bz2``, so
-    the archive reader saw a single compressed stream instead of a tar archive.
-    """
-    suffixes = [s.lower() for s in Path(filename).suffixes]
-    if len(suffixes) >= 2 and "".join(suffixes[-2:]) in allowed:
-        return "".join(suffixes[-2:])
-    return ext
 
 
 class SMBConnector:
@@ -281,7 +271,10 @@ class SMBConnector:
             for filename in filenames:
                 ext = Path(filename).suffix.lower()
                 if ext not in self.extensions and not (
-                    self.scan_compressed and ext in self.compressed_extensions
+                    self.scan_compressed
+                    and path_has_compressed_extension(
+                        Path(filename), self.compressed_extensions
+                    )
                 ):
                     continue
                 unc_file = dirpath + "\\" + filename
@@ -318,9 +311,11 @@ class SMBConnector:
                         except Exception:
                             pass
                     continue
-                if self.scan_compressed and ext in self.compressed_extensions:
+                if self.scan_compressed and path_has_compressed_extension(
+                    Path(filename), self.compressed_extensions
+                ):
                     fd, temp_path = tempfile.mkstemp(
-                        suffix=_archive_temp_suffix(
+                        suffix=archive_temp_suffix(
                             filename, ext, self.compressed_extensions
                         )
                     )

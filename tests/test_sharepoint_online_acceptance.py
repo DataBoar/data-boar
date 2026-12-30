@@ -434,17 +434,6 @@ def test_A2206_1_14_segredo_nunca_vaza(make_fake, caplog, capsys):
         assert USER_CODE not in out.db.as_text()
 
 
-def test_A2206_1_17_app_only_ainda_nao_existe(make_fake):
-    """A2206.1-17 (auth.mode app_only: config_error citando #2262)."""
-    fake = make_fake()
-    target = make_target()
-    target["auth"] = {**target["auth"], "mode": "app_only"}
-    out = scan(fake, target)
-    assert "config_error" in out.db.reasons()
-    assert any("#2262" in d for d in failure_details(out.db, "config_error"))
-    assert fake.requests == []
-
-
 def test_REQ_2261_item_de_outro_drive_dentro_da_pasta_e_ignorado(make_fake):
     """Requisito da #2261 sem numero A no desenho (D2206.1-29): item com outro driveId."""
     inside = {"estranho.txt": File(PII_TXT, drive_id=OTHER_DRIVE_ID)}

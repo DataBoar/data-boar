@@ -33,6 +33,7 @@ def test_estimate_matches_column_plus_two_per_table() -> None:
         n_tables=n_tables, n_columns=n_columns, rtt_ms=rtt_ms
     )
     expected = (n_columns + 2 * n_tables) * (rtt_ms / 1000.0)
+    assert got is not None
     assert got == expected
     assert abs(got - 679.98) < 0.02
 
@@ -331,11 +332,11 @@ def test_measure_tcp_rtt_ms_localhost_is_fast() -> None:
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("127.0.0.1", 0))
     srv.listen(1)
+    srv.settimeout(2.0)
     port = srv.getsockname()[1]
     stop = threading.Event()
 
     def _accept() -> None:
-        srv.settimeout(2.0)
         try:
             conn, _addr = srv.accept()
             conn.close()

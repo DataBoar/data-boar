@@ -1,6 +1,6 @@
 # Plan: SQL connector extras + lean core install (#1047)
 
-<!-- plans-hub-summary: SQL extras + lean core (#1047); v1.8.0 #1059 [noavx] wheelhouse (#929) + [nlp]/[ocr]/[dl] profiles; CPU detect + loud FN-first degrade -->
+<!-- plans-hub-summary: SQL extras + lean core (#1047); v1.8.0 #1059 [noavx] wheelhouse (#929) + [nlp]/[ocr]/[dl] profiles; CPU detect + loud FN-first degrade; 1.8.1 PyPI/pipx extras catalog with parity guard (#2464) -->
 <!-- plans-hub-related: PLAN_WHEELHOUSE_DISTRIBUTION.md, PLAN_CI_OPTIONAL_EXTRAS_COVERAGE.md, PLAN_QUICKSTART.md -->
 
 **Português (Brasil):** [PLAN_PACKAGING_EXTRAS.pt_BR.md](PLAN_PACKAGING_EXTRAS.pt_BR.md)
@@ -261,3 +261,12 @@ Per issue comments: `boar_fast_filter` is pre-compiled in the base package. Opti
 
 Fallback Python path exists (demo produces same findings without Rust module), so (b) is technically viable. Decision is operator's (AC 3 in #2185).
 
+## PyPI/pipx extras catalog (#2464)
+
+**Status:** Delivered in the 1.8.1 epic PR for task 5.12 ([#2464](https://github.com/DataBoar/data-boar/issues/2464)).
+
+- **Catalog:** first section of [`docs/PACKAGING_EXTRAS.md`](../PACKAGING_EXTRAS.md) (+ [pt-BR](../PACKAGING_EXTRAS.pt_BR.md)): extra → what it enables → system dependency (measured on Linux x86_64, Python 3.12) → `open-core` / `commercial`, plus ready `pipx install` / `pipx inject` commands with double quotes. The native-package recipe moved below it, unchanged.
+- **Discoverability:** fixed six-extra "which extra?" block in the install step of `QUICKSTART`, `README`, `TECH_GUIDE` (EN + pt-BR) and `QUICKSTART_WINDOWS`; links from `USAGE` and `TROUBLESHOOTING`; image extras in `DOCKER_SETUP` and `deploy/README.md`.
+- **CLI:** one install hint (`core/extras_runtime.py`) naming `pipx inject`, `pip`, clone, `/extras` and the catalog; `--check-extras` reads the installed distribution metadata on a PyPI install (it crashed without `pyproject.toml`); `--prefilter-status` adds `hint` for `rust_extension_missing`.
+- **Guards:** `tests/test_extras_catalog_parity.py` fails when a `pyproject.toml` extra is missing from the table (EN/pt-BR), when the License column drifts from `FEATURE_TIER_MAP`, and when a public extra requires a `*boar*` package other than `data-boar` (dependency-confusion guard).
+- **Open:** Rust accelerator channel (#2185); whether `sql-community` keeps `mariadb` (no Linux wheel); format extras that skip a file without naming the extra.

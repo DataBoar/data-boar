@@ -169,9 +169,13 @@ impl FastFilter {
 ///
 /// ``boar_fast_filter`` refuses a tinted/adulterated host before filter work.
 /// Pure function — no network; complements Ed25519 mutual attestation in Python.
+///
+/// Fail closed: only positively verified levels pass. `"unknown"` (trust not
+/// verified) and any unrecognised string are refused. `"degraded"` stays
+/// accepted on purpose (verified host running in a reduced mode).
 #[pyfunction]
 fn guest_accepts_host_trust(trust_level: &str) -> bool {
-    matches!(trust_level, "trusted" | "degraded" | "unknown")
+    matches!(trust_level, "trusted" | "degraded")
 }
 
 #[pymodule]
@@ -203,6 +207,15 @@ mod tests {
         assert!(guest_accepts_host_trust("degraded"));
         assert!(!guest_accepts_host_trust("adulterated"));
         assert!(!guest_accepts_host_trust("untrusted"));
+    }
+
+    #[test]
+    fn guest_fails_closed_on_unverified_or_unknown_trust() {
+        assert!(!guest_accepts_host_trust("unknown"));
+        assert!(!guest_accepts_host_trust(""));
+        assert!(!guest_accepts_host_trust("Trusted"));
+        assert!(!guest_accepts_host_trust("trusted "));
+        assert!(!guest_accepts_host_trust("tursted"));
     }
 
     // ----- Luhn ---------------------------------------------------------

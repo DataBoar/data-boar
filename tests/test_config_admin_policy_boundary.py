@@ -300,6 +300,7 @@ def _base_api(*, rbac_enabled: bool) -> dict:
         "maturity_assessment_pack_path": "pack",
         "maturity_integrity_secret_from_env": "DATA_BOAR_DEMO_INTEGRITY",
         "maturity_self_assessment_poc_enabled": False,
+        "scan_text": False,
         "webauthn": {"enabled": False},
     }
 

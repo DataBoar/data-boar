@@ -85,3 +85,81 @@ def test_temp_archive_keeps_compound_suffix(filename, content, suffix):
     names = _scan_names(filename, content)
     assert len(names) == 1, names
     assert names[0].endswith(suffix), names
+
+
+# The config style that failed the real demo (design 2238, D2238-4/D2238-5):
+# compound forms listed, the simple ones (.bz2/.gz) deliberately absent.
+COMPOUND_ONLY = [".zip", ".tgz", ".tar.bz2", ".tar.gz", ".7z"]
+
+
+def _scan_names_with_exts(
+    filename: str, content: bytes, compressed_extensions: list[str]
+) -> tuple[list[str], MagicMock, _DB]:
+    """``_scan_names`` with an explicit ``compressed_extensions`` list (#2238)."""
+    seen: list[str] = []
+
+    def _capture(**kwargs):
+        seen.append(kwargs["archive_path"].name)
+
+    db = _DB()
+    mock_smb = MagicMock()
+    mock_smb.walk.return_value = [("\\\\127.0.0.1\\corpus", [], [filename])]
+    mock_smb.open_file.return_value.__enter__.return_value.read.return_value = content
+    target = {
+        "name": "smb-demo",
+        "host": "127.0.0.1",
+        "port": 4450,
+        "share": "corpus",
+        "user": "u",
+        "pass": "unit-test-only",
+        "allow_private_networks": True,
+        "file_scan": {
+            "scan_compressed": True,
+            "compressed_extensions": compressed_extensions,
+        },
+    }
+    with (
+        patch("connectors.smb_connector._SMB_AVAILABLE", True),
+        patch("connectors.smb_connector.smbclient", mock_smb),
+        patch("connectors.smb_connector.scan_archive_at_path", side_effect=_capture),
+    ):
+        SMBConnector(
+            target, scanner=MagicMock(), db_manager=db, extensions=[".txt"]
+        ).run()
+    return seen, mock_smb, db
+
+
+@pytest.mark.parametrize(
+    ("filename", "content", "suffix"),
+    [
+        ("cadastro.tgz", gzip.compress(_tar_bytes()), ".tgz"),
+        ("cadastro.zip", b"PK\x05\x06" + b"\0" * 18, ".zip"),
+    ],
+)
+def test_D2238_4_compound_only_list_keeps_scanning_the_forms_that_work(
+    filename, content, suffix
+):
+    """D2238-4 (guard): compound-only list — .tgz/.zip keep being scanned once each."""
+    seen, mock_smb, db = _scan_names_with_exts(filename, content, COMPOUND_ONLY)
+    assert len(seen) == 1 and seen[0].endswith(suffix), seen
+    mock_smb.open_file.assert_called_once()
+    assert db.failures == [], db.failures
+
+
+def test_D2238_4_compound_only_list_ignores_simple_gz_in_silence():
+    """D2238-4 (guard): .gz outside the list — not downloaded, no finding, no failure."""
+    seen, mock_smb, db = _scan_names_with_exts(
+        "notas.gz", gzip.compress(b"x"), COMPOUND_ONLY
+    )
+    assert seen == []
+    mock_smb.open_file.assert_not_called()
+    assert db.failures == [], db.failures
+
+
+def test_D2238_5_double_form_list_keeps_the_compound_temp_copy():
+    """D2238-5 (guard): .bz2 AND .tar.bz2 listed (demo-local style) — unchanged."""
+    seen, _mock_smb, db = _scan_names_with_exts(
+        "cadastro.tar.bz2", bz2.compress(_tar_bytes()), [".zip", ".bz2", ".tar.bz2"]
+    )
+    assert len(seen) == 1 and seen[0].endswith(".tar.bz2"), seen
+    assert db.failures == [], db.failures

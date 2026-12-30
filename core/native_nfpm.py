@@ -8,6 +8,7 @@ archlinux — not xbps (#1404).
 from __future__ import annotations
 
 import json
+import re
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -112,6 +113,14 @@ def _dump_yaml(doc: dict[str, Any]) -> str:
     )
 
 
+def apk_version(version: str) -> str:
+    """PEP 440 post-release counter to an apk-valid version (``1.8.1.post1`` -> ``1.8.1_p1``).
+
+    apk refuses ``.postN`` (``apk version -c 1.8.1.post1-r1`` exits 1); ``_pN`` is its post suffix.
+    """
+    return re.sub(r"\.post(\d+)$", r"_p\1", version.strip())
+
+
 def build_core_nfpm_doc(*, version: str) -> dict[str, Any]:
     """Core package: embed prefix + layer-1 staging + layer-2 Depends overrides."""
     prefix = EMBEDDED_INTERPRETER_NATIVE["prefix"]
@@ -119,7 +128,9 @@ def build_core_nfpm_doc(*, version: str) -> dict[str, Any]:
         "name": CORE_PACKAGE,
         "arch": "${NFPM_ARCH}",
         "platform": "linux",
-        "version": version,
+        # S6 (PR #2652): nfpm cannot override version per packager; the workflow sets
+        # NFPM_VERSION (PEP 440 for deb/rpm/archlinux, apk_version() for apk).
+        "version": "${NFPM_VERSION}",
         "version_schema": "none",
         "release": "1",
         "section": "utils",
@@ -183,7 +194,7 @@ def build_subpackage_nfpm_doc(
         "name": package_name,
         "arch": "${NFPM_ARCH}",
         "platform": "linux",
-        "version": version,
+        "version": "${NFPM_VERSION}",
         "version_schema": "none",
         "release": "1",
         "section": "utils",
@@ -209,7 +220,7 @@ def build_subpackage_nfpm_doc(
         "overrides": {
             "deb": {"depends": [f"{CORE_PACKAGE} (= {version}-1)"]},
             "rpm": {"depends": [f"{CORE_PACKAGE} = {version}-1"]},
-            "apk": {"depends": [f"{CORE_PACKAGE}={version}-r1"]},
+            "apk": {"depends": [f"{CORE_PACKAGE}={apk_version(version)}-r1"]},
             "archlinux": {"depends": [f"{CORE_PACKAGE}={version}-1"]},
         },
     }

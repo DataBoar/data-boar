@@ -60,18 +60,18 @@ When the project opens a **new semver line** (e.g. **`1.8.0`** after **`1.7.4`**
 | **`X.Y.Z-rc`** (or `-rc.N`) | **127–199** | Restart low in band (e.g. **`127`** or **`128`**) |
 | **`X.Y.Z`** stable (GA) | **200–254** | **`.200`** = GA maturity on that line; **`.201`** = first fix, … |
 
-**`.postN` PyPI counters apply only on a GA release band** (fix-line republication on the **same** public line, e.g. `1.7.4.post2`). They do **not** carry across to **`1.8.0-beta`**.
+**`.postN` PyPI counters apply only on a GA release band** (fix-line republication on the **same** public line, e.g. `1.7.4.post2`). They do **not** carry across to the next public line (e.g. **`1.8.1`**).
 
 Suffixes (`-beta`, `-rc`, `-rc-N`) are required on `main` while a **release gate** issue (e.g. GitHub #406) is **open**. A green **commit gate** (`check-all`) never authorizes removing them — see ADR-0072. Gate **#406** closed with **1.7.4** stable (PR **#1024**).
 
-### Current lines (`1.8.0` published)
+### Current lines (`1.8.1` published, defective; `1.8.1.post1` is the fix)
 
 | Label | Status |
 | --- | --- |
-| **`main` working tree** | **`1.8.1`** in `pyproject.toml` — the presentation version (#2240), git-only, not a release until the release ritual (`maturity_build = 200`; ADR-0073 L36). Last tag **`v1.8.0`** on commit `3b0170641f2ab7a1358058902e12ff3f1fc3f545`. |
-| **Published customer channels** | **`1.8.0`** / **`v1.8.0`** on PyPI + Hub + GitHub Release (**2026-11-01**). Historical: **`1.7.4.post12`**, **`1.7.4`**, **`1.7.3`**. |
+| **`main` working tree** | **`1.8.1.post1`** in `pyproject.toml` — fixes the `1.8.1` PyPI wheel/sdist, shipped without the signed integrity manifest (`maturity_build = 201`; see [docs/releases/1.8.1.post1.md](releases/1.8.1.post1.md)). Last tag **`v1.8.1`**. |
+| **Published customer channels** | **`1.8.1`** / **`v1.8.1`** on PyPI (**2026-12-23**, defective: no signed manifest) + GitHub Release; **`1.8.0`** / **`v1.8.0`** on PyPI + Hub + GitHub Release (**2026-11-01**). Historical: **`1.7.4.post12`**, **`1.7.4`**, **`1.7.3`**. |
 | **#970** | Premature stable bump/tag without release gate — corrected by **ADR-0072** + gate **#406**; **`1.7.4` is not VOID** |
-| **Post-GA public fix numbering** | **Resolved** (#977) — **`1.7.4`** fix-line used **`.postN`** + octet; **`.postN` does not carry** onto **`1.8.0-beta`** |
+| **Post-GA public fix numbering** | **Resolved** (#977) — **`1.7.4`** fix-line used **`.postN`** + octet; **`.postN` does not carry** onto the next public line (e.g. **`1.8.1`**) |
 
 Ladder (historic `1.7.4`): `1.7.4-beta` → `1.7.4-rc` → `1.7.4-rc-2` → **`1.7.4`** (GA, PR **#1024**) → **`.postN`** fix-line. Historic `1.8.0`: **`1.8.0-beta`** → **`1.8.0-rc`** → **`1.8.0`** (GA **2026-11-01**). Now: **`1.8.1`** on `main` (presentation version, #2240).
 
