@@ -319,8 +319,9 @@ class AuditEngine:
         Run audit for all targets (sequential or parallel). Returns session_id (UUID + timestamp).
 
         ``resume_session_id`` (#1330): reuse an existing session, skip SQL/Snowflake
-        tables already marked completed. A **completed** session is a safe no-op
-        (no target run). Unknown ids raise ``ValueError``.
+        tables already marked completed. In a **completed** session only the targets
+        with a table that could not be fully read run again; without one it is a safe
+        no-op (no target run). Unknown ids raise ``ValueError``.
         """
         from core.output_paths import OutputPathError, ensure_config_output_directories
 
@@ -400,11 +401,19 @@ class AuditEngine:
                         "(#1330)."
                     )
                 self.db_manager.set_current_session_id(resume_session_id)
+                pending_targets: set[str] | None = None
                 if status == "completed":
-                    return resume_session_id
+                    pending_targets = (
+                        self.db_manager.list_targets_with_pending_sql_tables()
+                    )
+                    if not pending_targets:
+                        return resume_session_id
                 self.db_manager.reopen_session_for_resume(resume_session_id)
                 slot_owned_here = False
-                self._run_audit_targets()
+                if pending_targets is None:
+                    self._run_audit_targets()
+                else:
+                    self._run_audit_targets(only=pending_targets)
                 return resume_session_id
             session_id = new_session_id()
             self.db_manager.set_current_session_id(session_id)
@@ -503,12 +512,17 @@ class AuditEngine:
                         time.sleep(cool)
         return final_status
 
-    def _run_audit_targets(self) -> None:
-        """Run all targets; caller must set session_id and create_session_record before."""
+    def _run_audit_targets(self, only: set[str] | None = None) -> None:
+        """Run all targets, or just those named in *only*.
+
+        Caller must set session_id and create_session_record before.
+        """
         with self._run_gate:
             self._is_running = True
         session_id = self.db_manager.current_session_id
         targets = self.config.get("targets", [])
+        if only is not None:
+            targets = [t for t in targets if t.get("name") in only]
         self._target_seq = 0
         self._intra_target_workers = _intra_target_worker_budget(
             self._max_workers, len(targets)

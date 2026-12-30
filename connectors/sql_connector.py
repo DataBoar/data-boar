@@ -917,16 +917,20 @@ class SQLConnector:
         *,
         audit_log_name: str | None = None,
         udt_name: str | None = None,
-    ) -> None:
-        """Sample column, run detection, optionally full-scan for minor; save finding and log."""
+    ) -> bool:
+        """Sample column, run detection, optionally full-scan for minor; save finding and log.
+
+        True when a sample of the column failed: its table stays open for ``--resume``.
+        """
         if self.skip_column_for_sampling(cname, ctype, udt_name=udt_name):
-            return
+            return False
         if self._inter_query_delay_s > 0:
             time.sleep(self._inter_query_delay_s)
         try:
             sample = self.sample(schema, table, cname)
         except ColumnSampleError:
-            return
+            return True
+        sample_failed = False
         if self._image_blob.get("enabled"):
             self._probe_image_column(
                 target_name,
@@ -945,7 +949,7 @@ class SQLConnector:
             res["sensitivity_level"] == "LOW"
             and res.get("pattern_detected") != SUGGESTED_REVIEW_PATTERN
         ):
-            return
+            return False
         norm_tag = res.get("norm_tag", "")
         if "DOB_POSSIBLE_MINOR" in (
             res.get("pattern_detected") or ""
@@ -954,7 +958,7 @@ class SQLConnector:
             try:
                 full_sample = self.sample(schema, table, cname, limit=full_scan_limit)
             except ColumnSampleError:
-                pass
+                sample_failed = True
             else:
                 full_res = self.scanner.scan_column(
                     cname, full_sample, connector_data_type=ctype
@@ -997,6 +1001,7 @@ class SQLConnector:
             sink.log_finding(*log_args)
         else:
             _emit_log_finding(*log_args)
+        return sample_failed
 
     def _save_image_presence_finding(
         self,
@@ -1570,14 +1575,18 @@ class SQLConnector:
 
     def _scan_table_recorded(
         self, item: dict[str, Any], ctx: _ScanContext, sink: _TableSink
-    ) -> None:
-        """Pool worker: sample and detect one table; writes go to *sink* only."""
+    ) -> bool:
+        """Pool worker: sample and detect one table; writes go to *sink* only.
+
+        True when a column could not be sampled.
+        """
+        table_failed = False
         self._tls.sink = sink
         try:
             for col in item["columns"]:
                 if self._stop.is_set():
                     raise _PoolStopped
-                self._process_one_finding(
+                if self._process_one_finding(
                     ctx.target_name,
                     ctx.server_ip,
                     ctx.engine_name,
@@ -1587,9 +1596,11 @@ class SQLConnector:
                     col["type"],
                     audit_log_name=ctx.audit_name,
                     udt_name=col.get("udt_name"),
-                )
+                ):
+                    table_failed = True
         finally:
             self._tls.sink = None
+        return table_failed
 
     def _run_table_pool(
         self,
@@ -1607,7 +1618,7 @@ class SQLConnector:
         single writer per target. The in-flight window bounds memory.
         """
         window = workers * _INTRA_TARGET_WINDOW_FACTOR
-        pending: deque[tuple[Future[None], _TableSink, int, dict[str, Any]]] = deque()
+        pending: deque[tuple[Future[bool], _TableSink, int, dict[str, Any]]] = deque()
         self._stop.clear()
         pool = ThreadPoolExecutor(
             max_workers=workers, thread_name_prefix=INTRA_TARGET_THREAD_PREFIX
@@ -1629,7 +1640,7 @@ class SQLConnector:
 
     def _drain_table(
         self,
-        entry: tuple[Future[None], _TableSink, int, dict[str, Any]],
+        entry: tuple[Future[bool], _TableSink, int, dict[str, Any]],
         ctx: _ScanContext,
         identifier_names: list[str],
     ) -> None:
@@ -1642,7 +1653,8 @@ class SQLConnector:
         sink.replay(self.db_manager)
         if exc is not None:
             raise exc
-        self._complete_table(item, ctx)
+        if not fut.result():
+            self._complete_table(item, ctx)
 
     def run(self) -> None:
         """Connect, discover, sample each column, detect, save_finding; on error save_failure."""
@@ -1697,11 +1709,12 @@ class SQLConnector:
             else:
                 for table_index, item in work:
                     self._begin_table(table_index, item, ctx)
+                    table_failed = False
                     for col in item["columns"]:
                         cname = col["name"]
                         if cname:
                             identifier_names.append(str(cname))
-                        self._process_one_finding(
+                        if self._process_one_finding(
                             target_name,
                             server_ip,
                             engine_name,
@@ -1711,8 +1724,11 @@ class SQLConnector:
                             col["type"],
                             audit_log_name=audit_name,
                             udt_name=col.get("udt_name"),
-                        )
-                    self._complete_table(item, ctx)
+                        ):
+                            table_failed = True
+                    # A failed table stays in_progress, so resume retries it.
+                    if not table_failed:
+                        self._complete_table(item, ctx)
             self._save_postgres_posture(
                 target_name,
                 engine_name,

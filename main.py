@@ -953,7 +953,8 @@ def main() -> None:
         help=(
             "Resume an interrupted SQL/Snowflake scan session (UUID): skip tables "
             "already completed in that session, continue the rest (#1330). "
-            "A completed session is a no-op (does not re-scan). "
+            "In a completed session only tables with an unreadable column are "
+            "scanned again; without one it is a no-op. "
             "Incompatible with --plan, --web, --reset-data, --diff, and --validate-config."
         ),
     )

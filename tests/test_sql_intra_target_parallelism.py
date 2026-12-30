@@ -368,7 +368,11 @@ def test_d1322_a_parallel_matches_serial_exactly(
     assert serial["findings"], "source must produce findings"
     assert {r[7] for r in serial["findings"]} == {"HIGH", "MEDIUM"}
     assert [r[1] for r in serial["failures"]] == ["sampling_error"]
-    assert all(r[3] == "completed" for r in serial["checkpoints"])
+    # The table whose column could not be sampled stays open for --resume.
+    assert {r[2]: r[3] for r in serial["checkpoints"]} == {
+        **dict.fromkeys(_table_names(), "completed"),
+        "t01_ghost": "in_progress",
+    }
     assert len(serial["checkpoints"]) == len(_table_names()) + 1  # + ghost table
     # Same rows, same fields, same order (stronger than a sorted comparison).
     assert par == serial
@@ -683,10 +687,13 @@ def _resume_case(
 
     mid = _rows(audit)
     done_before = [r[2] for r in mid["checkpoints"] if r[3] == "completed"]
-    assert done_before == order[: order.index(cut_name)]
-    # The interrupted table was started, with partial writes, and is not completed.
+    before_cut = order[: order.index(cut_name)]
+    assert done_before == [t for t in before_cut if t != "t01_ghost"]
+    # Still open: the table that could not be sampled, and the interrupted one,
+    # which was started with partial writes.
     assert [r[2:] for r in mid["checkpoints"] if r[3] != "completed"] == [
-        (cut_name, "in_progress")
+        ("t01_ghost", "in_progress"),
+        (cut_name, "in_progress"),
     ]
     assert any(r[4] == cut_name for r in mid["findings"])
 
@@ -702,7 +709,11 @@ def _resume_case(
     after = order[order.index(cut_name) :]
     assert rescanned_tables == {f"k{names.index(t):02d}" for t in after}
     final = _rows(audit)
-    assert final == reference
+    assert final["findings"] == reference["findings"]
+    assert final["checkpoints"] == reference["checkpoints"]
+    # The unreadable table was tried once in each run, and failed both times.
+    assert len(reference["failures"]) == 1
+    assert final["failures"] == reference["failures"] * 2
 
 
 @pytest.mark.parametrize("workers", [1, 2, 4])
@@ -774,7 +785,11 @@ def test_d1322_e_sampling_failure_keeps_pool_and_other_findings(
     rows, _, _ = _scan_to(tmp_path / "audit.db", source, workers)
     assert [r[1] for r in rows["failures"]] == ["sampling_error"]
     assert "t03_ghost" in rows["failures"][0][2]
-    # Every table still completes and keeps its two findings (marker + e-mail).
+    # Every other table completes and keeps its two findings (marker + e-mail).
+    assert {r[2]: r[3] for r in rows["checkpoints"]} == {
+        **dict.fromkeys(names, "completed"),
+        "t03_ghost": "in_progress",
+    }
     assert len(rows["checkpoints"]) == len(names) + 1
     assert len(rows["findings"]) == 2 * len(names)
 

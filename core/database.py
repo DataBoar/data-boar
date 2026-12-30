@@ -1356,6 +1356,25 @@ class LocalDBManager:
         finally:
             session.close()
 
+    def list_targets_with_pending_sql_tables(self) -> set[str]:
+        """Return the targets of the current session with a table still in progress."""
+        sid = self._current_session_id
+        if not sid:
+            return set()
+        session = self._session_factory()
+        try:
+            rows = (
+                session.query(ScanTableCheckpoint.target_name)
+                .filter(
+                    ScanTableCheckpoint.session_id == sid,
+                    ScanTableCheckpoint.status == "in_progress",
+                )
+                .distinct()
+            )
+            return {name for (name,) in rows}
+        finally:
+            session.close()
+
     def list_in_progress_sql_tables(self, target_name: str) -> set[tuple[str, str]]:
         """Return {(schema, table)} started but never completed in the current session."""
         sid = self._current_session_id

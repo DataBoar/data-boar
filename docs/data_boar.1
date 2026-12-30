@@ -226,7 +226,7 @@ Cannot be combined with
 .TP
 .B \-\-resume
 .I SESSION
-Resume an interrupted SQL/Snowflake scan: skip tables already completed in that session UUID, continue the rest (#1330). A completed session is a no\-op (does not re\-scan). Cannot be combined with
+Resume an interrupted SQL/Snowflake scan: skip tables already completed in that session UUID, continue the rest (#1330). In a completed session only tables with an unreadable column are scanned again; without one it is a no\-op. Cannot be combined with
 .BR \-\-plan ", " \-\-web ", " \-\-reset\-data ", " \-\-validate\-config ", " \-\-diff ", or " \-\-prefilter\-status .
 .
 .TP
