@@ -275,7 +275,15 @@ def test_A2238_1c_smb_tar_bz2_maiusculas_deixa_achado():
 def test_A2238_1d_webdav_tar_bz2_com_sufixo_composto_listado_deixa_achado():
     """A2238-1 (WebDAV): compound-suffix candidate is downloaded and archived."""
     db, fake_client = _webdav_scan(
-        [{"name": "cadastro.tar.bz2", "content_length": "123"}], TAR_BZ2
+        [
+            {
+                "name": None,
+                "size": "123",
+                "isdir": False,
+                "path": "/dav/cadastro.tar.bz2",
+            }
+        ],
+        TAR_BZ2,
     )
     fake_client.download.assert_called_once()
     _assert_archive_finding(db, "cadastro.tar.bz2")

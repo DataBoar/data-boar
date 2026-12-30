@@ -51,7 +51,9 @@ EXPECTED_STR_E_COUNTS: Counter[tuple[str, str, str]] = Counter(
         ("connectors/smb_connector.py", "_run_registered_session", "persist"): 3,
         ("connectors/snowflake_connector.py", "run", "persist"): 2,
         ("connectors/sql_connector.py", "run", "persist"): 2,
-        ("connectors/webdav_connector.py", "run", "persist"): 2,
+        # -1: a listing failure stores the exception type and HTTP status, never str(e)
+        # (webdavclient3 puts the response body in the message).
+        ("connectors/webdav_connector.py", "run", "persist"): 1,
         ("core/archives.py", "normalize_compressed_extensions", "inert"): 1,
         ("core/archives.py", "_norm_content_extensions", "inert"): 1,
         ("core/archives.py", "classify_7z_member_read_failure", "inert"): 1,
@@ -171,7 +173,7 @@ def test_str_e_survey_matches_snapshot() -> None:
     )
     kind_totals = Counter(s.kind for s in sites)
     assert kind_totals["logger"] == 1
-    assert kind_totals["persist"] == 21  # +1 SMB walk onerror (#1447)
+    assert kind_totals["persist"] == 20  # -1 WebDAV listing keeps type and status only
     assert (
         kind_totals["inert"] == 13
     )  # -1 classify_zip_member_read_failure now decides by exception type (#2586)
