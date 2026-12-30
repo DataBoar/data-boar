@@ -1017,7 +1017,11 @@ def _recommendation_row_for_pattern(pat: str, norm: str) -> dict:
             _REC_PRIORIDADE: _REC_PRIORITY_CRITICA,
             _REC_RELEVANTE_PARA: "DPO, Segurança da Informação, Compliance",
         }
-    if "EMAIL" in pat:
+    # In a combined pattern, a card hit outranks the e-mail hit, whatever the order.
+    has_card = any(
+        ("CREDIT" in p or "CARD" in p) and "EMAIL" not in p for p in pat.split(",")
+    )
+    if "EMAIL" in pat and not has_card:
         return {
             _REC_DATA_PATTERN: pat,
             _REC_BASE_LEGAL: norm or "LGPD/GDPR – contato eletrônico",

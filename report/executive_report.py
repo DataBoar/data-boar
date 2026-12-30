@@ -27,15 +27,17 @@ from __future__ import annotations
 from typing import Any
 
 from core.advisor import group_findings_by_risk
+from core.recommendations import split_patterns
 from report.recommendation_engine import sort_apg_rows, top_n_recommendations
 from report.safe_prefix import safe_session_prefix
 
 
 def _executive_status_emoji_and_label(
-    db_rows: list[dict],
+    finding_rows: list[dict],
     apg_rows: list[dict[str, Any]],
     filesystem_findings: int,
     application_findings: int = 0,
+    scan_failures: int = 0,
 ) -> tuple[str, str]:
     critical_patterns = {
         "CREDIT_CARD",
@@ -47,9 +49,12 @@ def _executive_status_emoji_and_label(
         "LGPD_CNPJ_ALNUM",
         "CNPJ",
     }
-    patterns = {(r.get("pattern_detected") or "").strip().upper() for r in db_rows}
+    patterns = {
+        p for r in finding_rows for p in split_patterns(r.get("pattern_detected") or "")
+    }
     high_sens = any(
-        (r.get("sensitivity_level") or "").strip().upper() == "HIGH" for r in db_rows
+        (r.get("sensitivity_level") or "").strip().upper() == "HIGH"
+        for r in finding_rows
     )
     if patterns & critical_patterns or high_sens:
         return (
@@ -66,8 +71,14 @@ def _executive_status_emoji_and_label(
             "🔴",
             "Risco elevado detectado (dados sensíveis / PCI / identificadores fortes).",
         )
-    if apg_rows or db_rows or filesystem_findings > 0 or application_findings > 0:
+    if apg_rows or finding_rows or filesystem_findings > 0 or application_findings > 0:
         return "🟡", "Risco moderado — priorizar mitigação e validação com negócio/DPO."
+    if scan_failures > 0:
+        return (
+            "🟡",
+            "Cobertura incompleta: nenhum achado, mas parte do conteúdo não pôde ser lida. "
+            "Ver as falhas, corrigir e reexecutar antes de concluir.",
+        )
     return "🟢", "Nenhum achado catalogado nesta sessão."
 
 
@@ -96,10 +107,11 @@ def generate_executive_report(
     fc = manifest["scope_snapshot"]["findings_counts"]
     app_count = int(fc.get("application_findings") or len(app_rows) or 0)
     emoji, status_label = _executive_status_emoji_and_label(
-        db_rows,
+        [*db_rows, *fs_rows, *app_rows],
         apg_rows,
         int(fc.get("filesystem_findings") or 0),
         application_findings=app_count,
+        scan_failures=int(fc.get("scan_failures") or 0),
     )
     tables_n = manifest["scope_snapshot"]["unique_database_tables_with_findings"]
     dur = manifest["scan_window"].get("duration_minutes")

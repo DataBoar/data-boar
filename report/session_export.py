@@ -205,6 +205,7 @@ def export_session_formats(
                         fs_rows=fs_rows,
                         fail_rows=fail_rows,
                         report_rows_capped=trial_rows_capped,
+                        app_rows=app_rows,
                     ),
                     encoding="utf-8",
                 )

@@ -46,6 +46,9 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **Strict credential hosts:** `DATA_BOAR_CREDENTIAL_STRICT=1` now covers the login and Graph hosts of Exchange Online, as it does for SharePoint Online.
 - **Configuration:** empty sections load as defaults, a pattern file written as a plain list is accepted, and a missing pattern file is reported on load and by `--validate-config`.
 - **Excel report:** a control character in a file name or failure detail no longer prevents the workbook.
+- **Recommendations:** a card found together with an e-mail keeps the critical recommendation, and high-risk findings in files and applications count in the executive summary.
+- **Executive summary:** a scan with no findings but with content that could not be read shows incomplete coverage instead of green.
+- **Exports:** the executive summary written by the session export includes application findings.
 
 ## 1.8.1.post1 (2026-12-24)
 
