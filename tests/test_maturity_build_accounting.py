@@ -67,7 +67,7 @@ def test_pyproject_maturity_build_matches_181_post2_fixes() -> None:
     data = _load_pyproject()
     version = data.get("project", {}).get("version")
     maturity = data.get("tool", {}).get("databoar", {}).get("maturity_build")
-    assert version == "1.8.1.post1"
+    assert version == "1.8.1.post2"
     assert LINE_181_POST1_MATURITY_BUILD == 201
     assert maturity == LINE_181_POST2_MATURITY_BUILD
     assert maturity == 222
