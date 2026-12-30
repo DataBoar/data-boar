@@ -35,10 +35,29 @@ Quando o job de sync falha num PR do Dependabot:
 
 Para o caminho de **PR filho assinado** sem afrouxar o ruleset:
 
-1. Usuário **máquina** no GitHub (não bypass de ruleset).
-2. Chave **SSH de assinatura** registrada nesse usuário.
-3. **Secrets** do repositório: `DEPENDABOT_SYNC_SSH_SIGNING_KEY`, `DEPENDABOT_SYNC_SSH_ALLOWED_SIGNERS` (linha `allowed_signers`).
-4. **Variáveis** opcionais: `DEPENDABOT_SYNC_GIT_USER_NAME`, `DEPENDABOT_SYNC_GIT_USER_EMAIL`.
-5. Validar num PR de teste do Dependabot.
+1. Crie ou escolha um **usuário de máquina** no GitHub (sem bypass de ruleset).
+2. Registre uma **chave SSH de assinatura** nesse usuário ([documentação do GitHub](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification)).
+3. Adicione os **secrets** do repositório (Settings → Secrets and variables → Actions):
 
-**Fora de escopo:** bypass de ruleset, desligar `required_signatures`, push unsigned “temporário”.
+| Secret | Conteúdo |
+| --- | --- |
+| `DEPENDABOT_SYNC_SSH_SIGNING_KEY` | Chave privada em PEM (formato OpenSSH) |
+| `DEPENDABOT_SYNC_SSH_ALLOWED_SIGNERS` | Uma linha: `ssh-ed25519 AAAA… comment`, correspondente à chave pública |
+
+4. **Variáveis** opcionais para a identidade do committer (precisam bater com o usuário que assina, se a verificação do GitHub exigir):
+
+| Variável | Exemplo |
+| --- | --- |
+| `DEPENDABOT_SYNC_GIT_USER_NAME` | `databoar-bot` |
+| `DEPENDABOT_SYNC_GIT_USER_EMAIL` | `bot@users.noreply.github.com` |
+
+5. Confirme que um PR de teste do Dependabot gera o PR filho de sync e que o merge dele mantém o status de assinatura **Verified**.
+
+**Fora de escopo:** bypass de ruleset, desligar `required_signatures` ou push sem assinatura “temporário”.
+
+## Conferir de novo
+
+```bash
+gh workflow view dependabot-sync.yml
+gh api repos/DataBoar/data-boar/rulesets/13887245
+```

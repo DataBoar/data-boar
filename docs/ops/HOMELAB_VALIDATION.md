@@ -10,7 +10,7 @@
 
 **Multi-host “completão” (full lab round):** This file is the **single-machine** baseline (clone, `check-all`, Docker smoke, synthetic FS). For **ordered E2E across several lab hosts**—Postgres/MariaDB stack, compressed fixtures, optional SMB/NFS/**SSHFS**/WebDAV/**iSCSI-backed** filesystem paths—follow **[LAB_SMOKE_MULTI_HOST.md](LAB_SMOKE_MULTI_HOST.md)** (host order, pass/fail checklist **A–M**, definition of *completão*). **PII / publishing:** do not put real mount lines, credentials, LAN addresses, or home paths in tracked docs or public issues; see [ADR 0018](../adr/ADR-0018-pii-anti-recurrence-guardrails-for-tracked-files-and-branch-history.md) and [ADR 0019](../adr/ADR-0019-pii-verification-cadence-and-manual-review-gate.md). Operator-specific evidence stays under **gitignored** `docs/private/homelab/`.
 
-**Related:** [deploy/DEPLOY.md](../deploy/DEPLOY.md) · [SONARQUBE_HOME_LAB.md](SONARQUBE_HOME_LAB.md) (optional quality server) · [OPERATOR_IT_REQUIREMENTS.md](OPERATOR_IT_REQUIREMENTS.md) · [TESTING.md](../TESTING.md) · [SECURITY.md](../SECURITY.md) · **Lab-op minimal stack (Podman + k3s):** [LAB_OP_MINIMAL_CONTAINER_STACK.md](LAB_OP_MINIMAL_CONTAINER_STACK.md) · **ThinkPad LAB-NODE-01 + LMDE 7:** [LMDE7_LAB-NODE-01_DEVELOPER_SETUP.pt_BR.md](LMDE7_LAB-NODE-01_DEVELOPER_SETUP.pt_BR.md) · **Optional observability:** [PLAN_LAB_OP_OBSERVABILITY_STACK.md](../plans/PLAN_LAB_OP_OBSERVABILITY_STACK.md) · **Optional SIEM (Wazuh):** [LAB_OP_MINIMAL_CONTAINER_STACK.md](LAB_OP_MINIMAL_CONTAINER_STACK.md) §6
+**Related:** [deploy/DEPLOY.md](../deploy/DEPLOY.md) · [SONARQUBE_HOME_LAB.md](SONARQUBE_HOME_LAB.md) (optional quality server) · [OPERATOR_IT_REQUIREMENTS.md](OPERATOR_IT_REQUIREMENTS.md) · [TESTING.md](../TESTING.md) · [SECURITY.md](../SECURITY.md) · **Lab-op minimal stack (Podman + k3s):** [LAB_OP_MINIMAL_CONTAINER_STACK.md](LAB_OP_MINIMAL_CONTAINER_STACK.md) · **ThinkPad LAB-NODE-01 + LMDE 7:** [LMDE7_LAB-NODE-01_DEVELOPER_SETUP.pt_BR.md](LMDE7_T14_DEVELOPER_SETUP.pt_BR.md) · **Optional observability:** [PLAN_LAB_OP_OBSERVABILITY_STACK.md](../plans/PLAN_LAB_OP_OBSERVABILITY_STACK.md) · **Optional SIEM (Wazuh):** [LAB_OP_MINIMAL_CONTAINER_STACK.md](LAB_OP_MINIMAL_CONTAINER_STACK.md) §6
 
 ---
 
@@ -96,9 +96,7 @@ To hit the Data Boar **HTTP** dashboard and REST API from **another machine on t
 
 ```yaml
 targets:
-
-- name: lab-fs
-
+  - name: lab-fs
     type: filesystem
     path: /data/fs-sample   # inside container: mount host dir to /data/fs-sample
     recursive: false
@@ -120,7 +118,7 @@ file_scan:
 ## 3. SQLite as a “database” file (single file, no server)
 
 1. Create or copy a small `.db` with one table and a few text columns (or use Python `sqlite3` once to insert synthetic rows).
-1. Target type **filesystem** with `scan_sqlite_as_db: true` **or** a **database** target pointing at SQLite connection string—follow [USAGE.md](USAGE.md) for your chosen shape.
+1. Target type **filesystem** with `scan_sqlite_as_db: true` **or** a **database** target pointing at SQLite connection string—follow [USAGE.md](../USAGE.md) for your chosen shape.
 1. **Pass:** session completes; database findings or filesystem path shows SQLite was read.
 
 ---
@@ -173,7 +171,7 @@ docker run -d --name lab-pg --network lab-net -e POSTGRES_PASSWORD=labpass -e PO
 
 ## 8. Licensing smoke (optional, enforced mode)
 
-1. With `licensing.mode: enforced` and **no** valid `.lic`, expect CLI/API **block** (see [LICENSING_SPEC.md](LICENSING_SPEC.md)).
+1. With `licensing.mode: enforced` and **no** valid `.lic`, expect CLI/API **block** (see [LICENSING_SPEC.md](../LICENSING_SPEC.md)).
 1. Return to `open` for general lab testing unless you are explicitly validating commercial packaging.
 
 ---
@@ -269,7 +267,7 @@ When **`uv.lock`**, **`requirements.txt`**, or **`Dockerfile`** change on **`mai
 - [HOMELAB_LOCAL_REPOSITORIES.md](HOMELAB_LOCAL_REPOSITORIES.md) — **local Docker registry** and **apt repository** on Proxmox **after** the server is ready; enables **offline** validation, **faster** pulls, and **testing** `.deb` builds before public release.
 - [HOMELAB_HOST_PACKAGE_INVENTORY.md](HOMELAB_HOST_PACKAGE_INVENTORY.md) — what the repo **expects** on Linux vs **your** installed packages (inventory script; no remote visibility from GitHub/CI).
 - [HOMELAB_POWER_AND_ELECTRICAL_PLANNING.md](HOMELAB_POWER_AND_ELECTRICAL_PLANNING.md) — calculate **power draw**, **UPS sizing**, and **circuit breaker** capacity before you run out of outlets or trip breakers.
-- [HOMELAB_UNIFI_LAB-ROUTER-01_LAB_NETWORK.md](HOMELAB_UNIFI_LAB-ROUTER-01_LAB_NETWORK.md) — **UniFi Dream Machine SE**: lab **VLANs/firewall** patterns and **SNMP** polling from a laptop **before** a monitoring server exists.
+- [HOMELAB_UNIFI_LAB-ROUTER-01_LAB_NETWORK.md](HOMELAB_UNIFI_UDM_LAB_NETWORK.md) — **UniFi Dream Machine SE**: lab **VLANs/firewall** patterns and **SNMP** polling from a laptop **before** a monitoring server exists.
 - [HOMELAB_MOBILE_OPERATOR_TOOLS.md](HOMELAB_MOBILE_OPERATOR_TOOLS.md) — **iPhone / Android tablet** as operator tools: UniFi app, GitHub notifications, Bitwarden, LAN SSH, web UI smoke tests, **photo** inventory (private notes only).
 - [WINDOWS_WSL_MULTI_DISTRO_LAB.md](WINDOWS_WSL_MULTI_DISTRO_LAB.md) — **Windows dev laptop:** add **extra WSL2** distros for §9 matrix if **disk/RAM** allow; **`windows-dev-report.ps1`** inventory.
 - [PRIVATE_OPERATOR_NOTES.md](../PRIVATE_OPERATOR_NOTES.md) — **real** homelab facts vs **public** docs (`docs/private/homelab/`; no Markdown links to private paths on GitHub).

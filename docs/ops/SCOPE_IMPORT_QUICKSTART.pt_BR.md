@@ -48,4 +48,4 @@ Trate o CSV como **inventário interno de infraestrutura** (permissões, sem rep
 
 ## Depois: GLPI ou outros exports
 
-Colunas específicas de fornecedor serão mapeadas para o mesmo esquema canônico num adaptador futuro; o fluxo continua **exportação → limpeza no formato CSV → `scope_import_csv.py`**.
+Para uma exportação de Computadores do GLPI, `scripts/scope_import_glpi.py export.csv` gera o CSV canônico. O GLPI não tem coluna de caminho nem de banco: preencha essas colunas e depois rode `scope_import_csv.py`. Outros fornecedores ainda não têm adaptador: ajuste a exportação para o formato CSV acima.

@@ -73,10 +73,10 @@ Textual description of modules, classes, and main functions and how they connect
 - `_scan_sqlite_file_as_db(file_path, scanner, sample_limit)` — Open SQLite file, discover + sample + detect; return list of finding dicts for filesystem save_finding.
 
 - **connectors/mongodb_connector.py** (optional)
-- **MongoDBConnector** — connect, list collections, sample documents, run scanner on field names + combined sample text, save_finding. Registered for mongodb when pymongo is installed.
+- **MongoDBConnector** — connect, list collections, sample documents, run scanner on each field with its own values, save_finding. Registered for mongodb when pymongo is installed.
 
 - **connectors/redis_connector.py** (optional)
-- **RedisConnector** — connect (SSRF/TCP pin), `SCAN` up to `sample_limit` keys, scanner on **joined key names**, then TYPE-first payload sampling when the name is LOW (`GET` / `HSCAN` / `LRANGE` / `SSCAN` / `ZRANGE` / `XRANGE`). Unsupported types → `save_failure(..., redis_value_not_sampled, json)`. Findings: `table_name="keys"`. Registered for redis when redis package is installed.
+- **RedisConnector** — connect (SSRF/TCP pin), `SCAN` up to `sample_limit` keys, scanner on **joined key names**, then TYPE-first payload sampling when the name is LOW (`GETRANGE` / `HSCAN` / `LRANGE` / `SSCAN` / `ZRANGE` / `XRANGE`). Unsupported types → `save_failure(..., redis_value_not_sampled, json)`. Findings: `table_name="keys"`. Registered for redis when redis package is installed.
 
 - **connectors/rest_connector.py**
 - **RESTConnector** — `__init__(target_config, scanner, db_manager, sample_limit=5)`; `connect()` builds httpx client and applies auth from `target["auth"]` (basic, bearer, oauth2_client, custom headers); `run()` GETs each path in `paths` or from `discover_url`, parses JSON, flattens keys/sample values, runs scanner, save_finding as filesystem (file_name e.g. `GET /path | field`). Registered for `api` and `rest` when httpx is available.
@@ -102,7 +102,7 @@ Textual description of modules, classes, and main functions and how they connect
 - `generate_report(db_manager, session_id, output_dir)` — Read `get_findings(session_id)` (database_findings, filesystem_findings, scan_failures); write Excel with **"Report info"** (Session ID, Started at, Tenant/Customer, Technician/Operator), "Database findings", "Filesystem findings", "Scan failures", "Recommendations", "Praise / existing controls" (if any), **"Trends - Session comparison"**, "Heatmap data"; call `_create_heatmap()` to save PNG; return Excel path.
 - `_create_heatmap(db_rows, fs_rows, output_dir, session_id)` — Build pivot and seaborn heatmap, save PNG.
 - `_praise_rows(db_rows, fs_rows)` — Rows where column/file name or pattern_detected suggests existing protections (encrypted, hash, tokenized, masked, etc.); written to "Praise / existing controls" sheet.
-- `_trends_rows(db_manager, session_id, current_db, current_fs, current_fail, current_started_at)` — Compare this run with up to 3 previous runs (db_manager.get_previous_sessions(session_id, limit=3)); build rows: Metric, This run (count/date), Prev run 1/2/3 (count and date), Change (vs most recent previous), Note (aggregate insight: improvement, increase, or stable over last N runs). Written to "Trends - Session comparison" for DPO and security team.
+- `_trends_rows(db_manager, session_id, current_db, current_fs, current_fail, current_started_at)` — Compare this run with up to 3 previous runs of the same scan scope, or of unknown scope; build rows: Metric, This run (count/date), Prev run 1/2/3 (count and date), Change (vs most recent previous), Note (aggregate insight: improvement, increase, or stable over last N runs). Written to "Trends - Session comparison" for DPO and security team.
 - `_recommendations_rows(db_rows, fs_rows)` — Build list of recommendation dicts from unique pattern_detected/norm_tag.
 
 ---
@@ -141,9 +141,9 @@ Textual description of modules, classes, and main functions and how they connect
 
 ## Dependency direction (no cycles)
 
-- config.loader — no project imports.
+- config.loader — config.scan_defaults, connectors.url_guard, utils (log display names, file encoding).
 - core.session — no project imports.
-- core.database — no project imports.
+- core.database — core.connector_origin.
 - core.detector — optional yaml/json, sklearn, pandas.
 - core.scanner — core.detector.
 - core.connector_registry — none.

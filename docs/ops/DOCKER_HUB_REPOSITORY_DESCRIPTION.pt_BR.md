@@ -8,6 +8,16 @@
 
 ---
 
+## Descrição curta (campo do Docker Hub, cerca de 100 caracteres)
+
+No Hub, cole a linha em inglês do documento EN. Equivalente em pt-BR, só para referência:
+
+```text
+Data Boar — descoberta de dados e governança de risco corporativas (LGPD, GDPR, CCPA).
+```
+
+---
+
 ## O que faz
 
 - **Chega nas suas fontes:** arquivos, **SQL**, **NoSQL**, **APIs**, **Power BI**, **Dataverse**, **SharePoint**, **SMB/NFS** e mais. Varre dentro de arquivos compactados (zip, tar, gz, 7z com extra opcional) e lida com encodings multilíngues e legados.
@@ -50,5 +60,25 @@ Não existe tag **`-nogil`** no Hub. A **`1.7.4.post12`** histórica é GIL e ro
 | **`fabioleitao/data_boar:1.8.0`** | Imagem GA estável anterior (2026-11-01, histórica) |
 | **`fabioleitao/data_boar:1.7.4.post12`** | Imagem anterior: GIL, roda em qualquer x86-64 (**popcnt=0**); fixe-a em CPU antiga |
 | **`fabioleitao/data_boar:1.7.4`** | Imagem GA de junho/2026 (histórica) |
+
+## Início rápido
+
+Prepare um diretório com `config.yaml` e monte-o em `/data`. O comando `docker run` atual está no [documento EN](DOCKER_HUB_REPOSITORY_DESCRIPTION.md) e em [DEPLOY.pt_BR.md](../deploy/DEPLOY.pt_BR.md).
+
+## Autoria e segurança
+
+- **Autor / copyright:** **Fabio Leitao** — [LICENSE](https://github.com/DataBoar/data-boar/blob/main/LICENSE) (BSD-3-Clause).
+- **Perfil profissional:** acrescente a URL do LinkedIn no editor da **Full description** do Hub ao publicar (não coloque URLs de perfil pessoal neste arquivo versionado).
+- **Segurança:** relato de vulnerabilidades — [SECURITY.md](https://github.com/DataBoar/data-boar/blob/main/SECURITY.md).
+
+---
+
+## Checklist do mantenedor (contra drift)
+
+1. Envie as tags da imagem conforme [DOCKER_IMAGE_RELEASE_ORDER.pt_BR.md](DOCKER_IMAGE_RELEASE_ORDER.pt_BR.md) (tags **estáveis** / **`.postN`**, que o cliente pode puxar; pushes de prévia **`-beta`** / **`-rc`** **não** exigem atualizar o texto público do Hub).
+2. No Docker Hub, em **Repository → General → Edit**, cole a **Short** (uma linha) e a **Full** (o bloco inteiro do documento EN). **Substitua a Full description inteira**; não corrija um parágrafo no meio, senão seções antigas sobrevivem.
+3. Depois de colar, abra a página pública e **confira visualmente** a seção de escolha da imagem (não só a tabela de tags) e a prévia da Short.
+4. Atualize [today-mode/PUBLISHED_SYNC.pt_BR.md](today-mode/PUBLISHED_SYNC.pt_BR.md) ([EN](today-mode/PUBLISHED_SYNC.md)), protegido por **`tests/test_published_sync.py`**.
+5. Revise os textos voltados ao **cliente**: a linha de release atual em [README.md](../../README.md) / [README.pt_BR.md](../../README.pt_BR.md), o checklist do [VERSIONING.md](../VERSIONING.md) e os rascunhos de marcos ou redes sociais que citem uma versão.
 
 **Checklist / versão nos artefatos:** [VERSIONING.md](../VERSIONING.md) · [PUBLISHED_SYNC.md](today-mode/PUBLISHED_SYNC.md).

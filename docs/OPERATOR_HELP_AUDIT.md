@@ -1,5 +1,7 @@
 # Operator help sync — backlog checklist
 
+**Português (Brasil):** [OPERATOR_HELP_AUDIT.pt_BR.md](OPERATOR_HELP_AUDIT.pt_BR.md)
+
 **Purpose:** Keep every **surface** where operators learn about flags and options aligned with the real implementation. This doc is a **reminder / audit list**, not the canonical reference (see `docs/USAGE.md`, `docs/data_boar.1`, web `/help`, OpenAPI).
 
 **When to use:** Say **`docs`** + “operator help audit” in a session, or run through this after adding CLI flags, API bodies, or dashboard controls.
