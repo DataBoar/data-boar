@@ -2,11 +2,7 @@
 
 Human-readable summary of user-facing changes. **Detailed release notes:** [docs/releases/](docs/releases/) (full checklists, Docker publish commands, GitHub Release text).
 
-## 1.8.1.post1 (2026-12-24)
-
-- **Fix: PyPI `1.8.1` wheel/sdist shipped without the signed integrity manifest.** The published `1.8.1` package reported `-alpha`/`TAMPER DETECTED` and withheld scan findings because `core/licensing/integrity_manifest.json` (ADR-0093) never reached the `publish-pypi.yml` build. `1.8.1.post1` ships the signed manifest. See [docs/releases/1.8.1.post1.md](docs/releases/1.8.1.post1.md).
-
-## Unreleased
+## 1.8.1.post2 (prepared, not yet published)
 
 - **Archives that cannot be opened are reported (#2574):** a truncated or damaged ZIP, TAR or 7z container, on disk or nested, now records `archive_read_error` instead of ending in silence and looking clean. Expect new entries in `scan_failures` after upgrading.
 - **Log redaction (#2693):** the `pass` key of a target and the whole password of a connection URL, including an unescaped `@`, are masked.
@@ -29,6 +25,13 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **SharePoint on-prem:** requests have timeouts, and downloads are streamed to disk with a per-file limit, `max_file_bytes` (default 2 GiB). A larger file is recorded as `skipped`.
 - **Power BI:** a dataset or table that fails is recorded, and the scan goes on with the next one.
 - **`--port` wins over `api.port`:** an explicit `--port` is now honoured, as the help says. Without it, `api.port` is used, then 8088. The container image no longer passes `--port`, so `api.port` keeps working there. If your own start command has a `--port` that differs from `api.port`, the port will change after upgrading.
+
+## 1.8.1.post1 (2026-12-24)
+
+- **Fix: PyPI `1.8.1` wheel/sdist shipped without the signed integrity manifest.** The published `1.8.1` package reported `-alpha`/`TAMPER DETECTED` and withheld scan findings because `core/licensing/integrity_manifest.json` (ADR-0093) never reached the `publish-pypi.yml` build. `1.8.1.post1` ships the signed manifest. See [docs/releases/1.8.1.post1.md](docs/releases/1.8.1.post1.md).
+
+## 1.8.1 (2026-12-23)
+
 - **Unread encrypted ODF no longer produces findings (#2646):** an ODF that could not be decrypted records only the scan failure.
 - **S3-compatible storage (#2519) and Docker demo (#2544):** USAGE documents self-hosted HTTPS and internal HTTP endpoints; the README demo command uses `--network host`.
 - **Secret redaction widened (#2611):** failure details and logs now mask credential headers (`Nome: valor`), JSON/dict-repr secret pairs (`"chave": "valor"`), and `Bearer <token>` tokens (length+char-class backstop to 5.29 value-based masking). Closed name/key lists from code grep; no ReDoS.
