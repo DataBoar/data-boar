@@ -72,9 +72,18 @@ resource "docker_container" "postgres" {
   image   = docker_image.postgres[0].image_id
   restart = "unless-stopped"
 
+  lifecycle {
+    precondition {
+      condition     = trimspace(var.db_password) != ""
+      error_message = "Set db_password to a non-empty value when db_enabled is true."
+    }
+  }
+
+  # POC database: reachable from this machine only.
   ports {
     internal = 5432
     external = 5432
+    ip       = "127.0.0.1"
   }
 
   env = [

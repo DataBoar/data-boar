@@ -54,6 +54,7 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **Possible-minor cross-reference:** RG, SSN and CID match whole words only.
 - **Optional deep-learning step (#2553), default change:** the model is no longer downloaded by itself. Put it in the local cache, or set `DATA_BOAR_DL_ALLOW_DOWNLOAD=1`. When the step was configured but did not run, the report says so, with the reason.
 - **POC generators (#2682):** the printed commands and configuration keys exist, and the troubleshooting matrix names the right keys.
+- **OpenTofu, default change:** the POC database listens on `127.0.0.1` only and refuses an empty password.
 
 ## 1.8.1.post1 (2026-12-24)
 
