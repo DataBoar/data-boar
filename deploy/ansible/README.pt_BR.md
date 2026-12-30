@@ -64,7 +64,7 @@ ansible-playbook site.yml
 
 ```
 
-O Data Boar ficará acessível em `http://<seu-servidor>:8088` após o playbook concluir.
+O Data Boar escuta só no `127.0.0.1:8088` do servidor (rede do host, sem chave de API). Acesse com `ssh -L 8088:127.0.0.1:8088 usuario@seu-servidor` e abra `http://127.0.0.1:8088`. **Não testado** com estes ajustes.
 
 ---
 
@@ -109,7 +109,6 @@ Substitua qualquer padrão em `group_vars/all.yml` ou passe via `-e`:
 | Variável | Padrão | Descrição |
 |---|---|---|
 | `data_boar_image` | `fabioleitao/data_boar:latest` | Imagem Docker para pull |
-| `data_boar_port` | `8088` | Porta no host para a API |
 | `data_boar_dir` | `/opt/data_boar` | Diretório de trabalho no alvo |
 | `swarm_enabled` | `false` | Defina `true` para o Caminho B / Swarm |
 | `poc_db_bind_address` | `127.0.0.1` | Endereço que publica a porta do banco POC (`site-poc-db.yml`). Altere apenas em rede isolada e defina a sua própria `poc_db_password` |
@@ -117,7 +116,7 @@ Substitua qualquer padrão em `group_vars/all.yml` ou passe via `-e`:
 Exemplo de substituição:
 
 ```bash
-ansible-playbook site.yml -e "data_boar_port=9000"
+ansible-playbook site.yml -e "data_boar_dir=/srv/data_boar"
 
 ```
 
@@ -127,7 +126,7 @@ ansible-playbook site.yml -e "data_boar_port=9000"
 
 ```bash
 # Health check (da máquina de controle)
-curl http://<server>:8088/health
+ssh user@<server> curl -s http://127.0.0.1:8088/health
 
 # Ver logs no alvo
 ssh user@your-server docker logs -f data_boar

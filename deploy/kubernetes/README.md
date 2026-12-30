@@ -1,6 +1,8 @@
 # Kubernetes: Web API and frontend (default)
 
-These manifests run the **image default**: web API and frontend on port 8088. No `command`/`args` override.
+These manifests run the **image default**: web API and frontend. No `command`/`args` override. The app listens on the pod's `127.0.0.1:8088` and a Caddy sidecar publishes it on port **8080**. **Not tested** on a real cluster.
+
+> **Warning:** port 8080 has **no password and no API key**. Anyone who can reach the Service sees the findings and can start scans. No password is added here by design: authentication is left to the product: optional RBAC (Pro+) and WebAuthn exist but these manifests do not enable them, and SSO/OIDC is not available yet ([#2211](https://github.com/DataBoar/data-boar/issues/2211)). Share it only on a network you trust.
 
 ## Prerequisites
 
@@ -11,7 +13,7 @@ These manifests run the **image default**: web API and frontend on port 8088. No
 
 The default ConfigMap is **minimal** (empty targets). When you expose the Service via **NodePort**, **LoadBalancer**, or **Ingress** so the API is reachable from untrusted networks:
 
-1. Set **`api.require_api_key: true`** in `config.yaml` (see `configmap.yaml` comments).
+1. Put your own SSO or authenticating proxy in front of port 8080 if you have one, or set **`api.require_api_key: true`** in `config.yaml` (see `configmap.yaml` comments).
 1. Provide the key via **`api.api_key`** (not committed) or **`api.api_key_from_env`** pointing at a Kubernetes **Secret** (env var injected into the pod). Same pattern as [docs/deploy/DEPLOY.md](../../docs/deploy/DEPLOY.md) § hardening and [SECURITY.md](../../SECURITY.md).
 
 NetworkPolicy and `network-policy.example.yaml` are optional extra layers; they do not replace API key when the dashboard is reachable from a WAN.
@@ -29,19 +31,25 @@ export IMAGE=fabioleitao/data_boar:latest
 # Or: export IMAGE=ghcr.io/fabioleitao/data_boar:latest
 
 # Optional: use image from env in deployment (or edit deploy/kubernetes/deployment.yaml image field)
-kubectl apply -f deploy/kubernetes/
+kubectl apply -f deploy/kubernetes/configmap.yaml -f deploy/kubernetes/deployment.yaml -f deploy/kubernetes/service.yaml
 ```
 
 ## What runs
 
 - **Deployment:** 1 replica, no command override → container runs web API + frontend (dashboard, reports, config UI).
-- **Service:** ClusterIP on port 8088; use NodePort or Ingress to expose externally.
+- **Service:** ClusterIP on port 8080 (the proxy); use NodePort or Ingress to expose externally.
 - **ConfigMap:** Minimal `config.yaml` for `/data/config.yaml`; replace or extend as needed.
 
 ## Access
 
-- Expose via NodePort, LoadBalancer, or Ingress to port 8088.
-- Dashboard: `http://<external>:8088/`, API docs: `http://<external>:8088/docs`, health: `http://<external>:8088/health`.
+- Expose via NodePort, LoadBalancer, or Ingress to port 8080. It asks for no password (see the warning above).
+- Dashboard: `http://<external>:8080/`, API docs: `http://<external>:8080/docs`, health: `http://<external>:8080/health`.
+- The `<external>` host name or IP in the URL (without the port) must be listed in `api.trusted_hosts` in `config.yaml`; otherwise requests answer **400 `Invalid host header`**:
+
+```yaml
+api:
+  trusted_hosts: [<external>]
+```
 
 ## CLI one-shot (Job)
 

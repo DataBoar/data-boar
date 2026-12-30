@@ -13,18 +13,24 @@ The default image sets **`CONFIG_PATH=/data/config.yaml`**. Session **SQLite**, 
 **Upgrading your local image:** To refresh Docker Desktop with the current version from the repository, pull the image and restart your container(s):
 
 ```powershell
-docker pull fabioleitao/data_boar:latest
-# If you run a single container
-docker stop data-boar-audit
-docker rm data-boar-audit
-docker run -d --name data-boar-audit -p 8088:8088 -v "${PWD}/data:/data" -e CONFIG_PATH=/data/config.yaml fabioleitao/data_boar:latest
+# Docker Desktop supports --network host only since 4.34 (off by default: Settings > Resources > Network); not tested here. Otherwise run the proxy sidecar (no API key).
+# Save compose.yaml from deploy/DEPLOY.md section 3.1 in this folder, then:
+docker compose -f compose.yaml pull
+docker compose -f compose.yaml up -d
+# http://127.0.0.1:8080
+```
 
-# If you use Compose
-docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml pull
-docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml up -d
+**Not tested** on Docker Desktop. On **Linux**, run the single container on the host network instead (no API key):
+
+```bash
+docker pull fabioleitao/data_boar:latest
+docker rm -f data-boar-audit
+docker run -d --name data-boar-audit --network host -e API_HOST=127.0.0.1 -v "${PWD}/data:/data" -e CONFIG_PATH=/data/config.yaml fabioleitao/data_boar:latest
 ```
 
 Repeat this whenever you want to pick up a new version pushed to Docker Hub (e.g. after releases or updates to the repo).
+
+**Loopback first (no key), then the key:** the image sets **`API_HOST=0.0.0.0`**, so `docker run -p 8088:8088` listens on every interface and **refuses to start** (exit 2) unless you require an API key. Keep Data Boar on **`127.0.0.1`** with **no key** by sharing the host network (`--network host`, best on Linux) and setting `API_HOST=127.0.0.1`. On Docker Desktop (macOS/Windows) `--network host` is supported only since 4.34 and is off by default (Settings > Resources > Network) — not tested here; otherwise publish the port through the Caddy proxy sidecar ([deploy/DEPLOY.md](deploy/DEPLOY.md) §3.1). To expose Data Boar on the network instead, require an API key — the full how-to and every literal refusal message are in [TROUBLESHOOTING_DOCKER_DEPLOYMENT.md](ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md) ([pt-BR](ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md)). **Refusal messages, `/data` permissions (UID 65532: `sudo chown -R 65532:65532 data`; rootless Podman `podman unshare chown -R 65532:65532 data`), and the key** live in the same page. `api.host` in the config wins over `API_HOST`.
 
 ## Extras and pool licensing (`/extras` + `DATA_BOAR_MACHINE_SEED`)
 
@@ -221,25 +227,30 @@ Config is in `data/config.yaml`. Run:
 ```powershell
 cd c:\Users\<username>\Documents\dev\data-boar
 
-docker run -d --name data-boar-audit `
-  -p 8088:8088 `
-  -v "${PWD}/data:/data" `
-  -e CONFIG_PATH=/data/config.yaml `
-  data_boar:latest
+# Docker Desktop supports --network host only since 4.34 (off by default: Settings > Resources > Network); not tested here. Otherwise run the proxy sidecar (no API key).
+# Save compose.yaml from deploy/DEPLOY.md section 3.1 in this folder
+# (set image: data_boar:latest in it to run your local build), then:
+docker compose -f compose.yaml up -d
+# http://127.0.0.1:8080
 ```
 
-Or with **Docker Compose** (alternative to single-container run):
+**Not tested** on Docker Desktop.
 
-```powershell
-copy deploy\docker-compose.override.example.yml deploy\docker-compose.override.yml
-docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml up -d
+On **Linux**, the single container on the host network is enough (no API key):
+
+```bash
+docker run -d --name data-boar-audit --network host -e API_HOST=127.0.0.1 -v "$(pwd)/data:/data" -e CONFIG_PATH=/data/config.yaml data_boar:latest
 ```
 
-(Ensure `./data/config.yaml` exists; the override mounts `./data` at `/data`.) For **Docker Swarm** or **Kubernetes**, see [deploy/DEPLOY.md](deploy/DEPLOY.md) ([pt-BR](deploy/DEPLOY.pt_BR.md)).
+With Compose on Linux, see [deploy/DEPLOY.md](deploy/DEPLOY.md) §4 (ensure `./data/config.yaml` exists; the override mounts `./data` at `/data`).
+
+For **Docker Swarm** or **Kubernetes**, see [deploy/DEPLOY.md](deploy/DEPLOY.md) ([pt-BR](deploy/DEPLOY.pt_BR.md)).
 
 ---
 
 ## 5. Access
+
+The URLs below are for the Linux single container (port **8088**). With the proxy sidecar (Docker Desktop), use port **8080**.
 
 - **Dashboard:** <http://localhost:8088/>
 - **API docs:** <http://localhost:8088/docs>
@@ -249,9 +260,17 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.ym
 
 ## 6. Stop and remove
 
-```powershell
+Single container (Linux):
+
+```bash
 docker stop data-boar-audit
 docker rm data-boar-audit
+```
+
+Proxy sidecar (Docker Desktop):
+
+```powershell
+docker compose -f compose.yaml down
 ```
 
 Or with Compose: `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml down`
@@ -282,3 +301,5 @@ docker ps -a --filter "name=data-boar"
 Agent/automation guidance for this workflow lives in **`.cursor/rules/docker-local-smoke-cleanup.mdc`** and **`.cursor/skills/docker-smoke-container-hygiene/SKILL.md`** (optional for contributors using Cursor).
 
 See also: [HOMELAB_VALIDATION.md](ops/HOMELAB_VALIDATION.md) (lab baseline uses `docker run --rm` where possible).
+
+**Related guides:** [Quickstart](../QUICKSTART.md) · [Technical guide](TECH_GUIDE.md) · [Usage](USAGE.md).

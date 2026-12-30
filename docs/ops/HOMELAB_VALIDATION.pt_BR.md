@@ -29,7 +29,7 @@ Para usar o **dashboard HTTP** e a **API REST** do Data Boar a partir de **outra
 
 | Item | Detalhe |
 | ---- | ------- |
-| **Porta** | **TCP 8088** por padrão (igual para `uv run` nativo e Docker `-p 8088:8088`). |
+| **Porta** | **TCP 8088** por padrão (igual para `uv run` nativo e Docker `--network host -e API_HOST=127.0.0.1`). |
 | **Endereço de bind** | O processo precisa escutar em **`0.0.0.0`**, não só em **`127.0.0.1`**. Use `--web --host 0.0.0.0 --port 8088` (e `--allow-insecure-http` se não estiver usando TLS na app). Imagens Docker que já fazem bind em todas as interfaces costumam estar OK; confira com `ss -tlnp` / `curl` a partir do outro host. |
 | **Firewall no host (Linux)** | Liberar **entrada** **8088/tcp** **só da sub-rede da LAN** (exemplo de padrão — ajuste o CIDR: `sudo ufw allow from 10.0.0.0/16 to any port 8088 proto tcp comment 'Data Boar lab LAN'`). Mais contexto: [LMDE7_LAB-NODE-01_DEVELOPER_SETUP.pt_BR.md](LMDE7_LAB-NODE-01_DEVELOPER_SETUP.pt_BR.md). |
 | **Roteador / UniFi (VLANs, Wi‑Fi, convidado)** | Se o cliente não estiver no mesmo segmento L2 do servidor, inclua regra **permitindo** a rede cliente a alcançar **servidor:8088** (e DNS se usar nomes). **IPs/VLAN reais** só em notas **gitignored**. |

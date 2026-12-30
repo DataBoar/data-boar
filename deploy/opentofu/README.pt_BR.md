@@ -25,6 +25,8 @@ Se você quer uma implantação mais simples em um comando, sem fluxo IaC existe
 - Um `config.yaml` do Data Boar já no disco no caminho que você passará via `data_boar_config_path`.
 - Um diretório de saída de relatórios criado no host.
 
+> **Nota:** O módulo monta `config.yaml` e o diretório de relatórios, mas **não** o volume `/data` completo. O banco SQLite e qualquer arquivo que o app escreva sob `/data/` (exceto o diretório de relatórios) são **perdidos quando o contêiner é recriado**. Se precisar de dados persistentes, monte um diretório do host em `/data` manualmente ou adicione um volume no `main.tf`.
+
 Instale o OpenTofu: <https://opentofu.org/docs/intro/install/>
 
 ---
@@ -91,8 +93,7 @@ uv run python scripts/populate_poc_database.py \
 
 | Nome | Padrão | Descrição |
 |---|---|---|
-| `data_boar_image` | `fabioleitao/data-boar:latest` | Imagem Docker para pull |
-| `data_boar_port` | `8088` | Porta no host para a interface web |
+| `data_boar_image` | `fabioleitao/data_boar:latest` | Imagem Docker para pull |
 | `data_boar_config_path` | `/etc/data-boar/config.yaml` | Caminho do config.yaml no host |
 | `data_boar_output_dir` | `/var/data-boar/reports` | Diretório de saída de relatórios no host |
 | `container_name` | `data-boar` | Nome do contêiner Docker |
@@ -107,7 +108,6 @@ uv run python scripts/populate_poc_database.py \
 | Output | Descrição |
 |---|---|
 | `data_boar_url` | URL da interface web do Data Boar |
-| `data_boar_port` | Porta no host à qual o contêiner está vinculado |
 | `container_name` | Nome do contêiner em execução |
 | `ansible_inventory_path` | Caminho do inventário Ansible gerado |
 | `poc_db_host` | Host PostgreSQL (quando `db_enabled = true`) |

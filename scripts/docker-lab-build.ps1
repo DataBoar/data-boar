@@ -64,4 +64,4 @@ if ($TagSmoke) {
 }
 
 $pwdPath = (Get-Location).Path
-Write-Host ('docker-lab-build: done. Example: docker run --rm -p 8088:8088 -v "{0}/data:/data" -e CONFIG_PATH=/data/config.yaml {1}' -f $pwdPath, $LabTag) -ForegroundColor Green
+Write-Host ('docker-lab-build: done. Example: docker run --rm --network host -e API_HOST=127.0.0.1 -v "{0}/data:/data" -e CONFIG_PATH=/data/config.yaml {1}' -f $pwdPath, $LabTag) -ForegroundColor Green

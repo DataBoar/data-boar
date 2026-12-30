@@ -13,15 +13,19 @@ A imagem padrão define **`CONFIG_PATH=/data/config.yaml`**. O **SQLite** da ses
 **Atualizando sua imagem local:** Para atualizar o Docker Desktop com a versão atual do repositório, faça pull da imagem e reinicie o(s) container(es):
 
 ```powershell
-docker pull fabioleitao/data_boar:latest
-# Se você usa um único container
-docker stop data-boar-audit
-docker rm data-boar-audit
-docker run -d --name data-boar-audit -p 8088:8088 -v "${PWD}/data:/data" -e CONFIG_PATH=/data/config.yaml fabioleitao/data_boar:latest
+# O Docker Desktop suporta --network host somente a partir da 4.34 (desligado por padrão: Configurações > Recursos > Rede); não testado aqui. Caso contrário, use o proxy sidecar (sem chave de API).
+# Salve nesta pasta o compose.yaml da seção 3.1 de deploy/DEPLOY.pt_BR.md e rode:
+docker compose -f compose.yaml pull
+docker compose -f compose.yaml up -d
+# http://127.0.0.1:8080
+```
 
-# Se usa Compose
-docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml pull
-docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml up -d
+**Não testado** no Docker Desktop. No **Linux**, rode o container único na rede do host (sem chave de API):
+
+```bash
+docker pull fabioleitao/data_boar:latest
+docker rm -f data-boar-audit
+docker run -d --name data-boar-audit --network host -e API_HOST=127.0.0.1 -v "${PWD}/data:/data" -e CONFIG_PATH=/data/config.yaml fabioleitao/data_boar:latest
 ```
 
 Repita sempre que quiser usar uma nova versão publicada no Docker Hub (ex.: após releases ou atualizações no repositório).
@@ -221,25 +225,30 @@ O config fica em `data/config.yaml`. Execute:
 ```powershell
 cd c:\Users\<username>\Documents\dev\data-boar
 
-docker run -d --name data-boar-audit `
-  -p 8088:8088 `
-  -v "${PWD}/data:/data" `
-  -e CONFIG_PATH=/data/config.yaml `
-  data_boar:latest
+# O Docker Desktop suporta --network host somente a partir da 4.34 (desligado por padrão: Configurações > Recursos > Rede); não testado aqui. Caso contrário, use o proxy sidecar (sem chave de API).
+# Salve nesta pasta o compose.yaml da seção 3.1 de deploy/DEPLOY.pt_BR.md
+# (para rodar o seu build local, troque nele a imagem por data_boar:latest) e rode:
+docker compose -f compose.yaml up -d
+# http://127.0.0.1:8080
 ```
 
-Ou com **Docker Compose** (alternativa ao run com container único):
+**Não testado** no Docker Desktop.
 
-```powershell
-copy deploy\docker-compose.override.example.yml deploy\docker-compose.override.yml
-docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml up -d
+No **Linux**, basta o container único na rede do host (sem chave de API):
+
+```bash
+docker run -d --name data-boar-audit --network host -e API_HOST=127.0.0.1 -v "$(pwd)/data:/data" -e CONFIG_PATH=/data/config.yaml data_boar:latest
 ```
 
-(Garanta que `./data/config.yaml` exista; o override monta `./data` em `/data`.) Para **Docker Swarm** ou **Kubernetes**, veja [deploy/DEPLOY.md](deploy/DEPLOY.md) ([pt-BR](deploy/DEPLOY.pt_BR.md)).
+Com Compose no Linux, veja a seção 4 de [deploy/DEPLOY.pt_BR.md](deploy/DEPLOY.pt_BR.md) (`./data/config.yaml` precisa existir; o override monta `./data` em `/data`).
+
+Para **Docker Swarm** ou **Kubernetes**, veja [deploy/DEPLOY.md](deploy/DEPLOY.md) ([pt-BR](deploy/DEPLOY.pt_BR.md)).
 
 ---
 
 ## 5. Acesso
+
+As URLs abaixo valem para o container único no Linux (porta **8088**). Com o proxy sidecar (Docker Desktop), use a porta **8080**.
 
 - **Dashboard:** <http://localhost:8088/>
 - **Documentação da API:** <http://localhost:8088/docs>
@@ -249,9 +258,17 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.ym
 
 ## 6. Parar e remover
 
-```powershell
+Container único (Linux):
+
+```bash
 docker stop data-boar-audit
 docker rm data-boar-audit
+```
+
+Proxy sidecar (Docker Desktop):
+
+```powershell
+docker compose -f compose.yaml down
 ```
 
 Ou com Compose: `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml down`
@@ -282,3 +299,5 @@ docker ps -a --filter "name=data-boar"
 Orientação para agentes/automação: **`.cursor/rules/docker-local-smoke-cleanup.mdc`** e **`.cursor/skills/docker-smoke-container-hygiene/SKILL.md`** (opcional para quem usa Cursor).
 
 Ver também: [HOMELAB_VALIDATION.pt_BR.md](ops/HOMELAB_VALIDATION.pt_BR.md) (baseline do lab usa `docker run --rm` quando possível).
+
+**Guias relacionados:** [Início rápido](../QUICKSTART.pt_BR.md) · [Guia técnico](TECH_GUIDE.pt_BR.md) · [Uso](USAGE.pt_BR.md).

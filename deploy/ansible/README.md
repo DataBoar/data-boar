@@ -62,7 +62,7 @@ ansible-playbook site.yml
 
 ```
 
-Data Boar will be reachable at `http://<your-server>:8088` after the playbook completes.
+Data Boar listens on the server's `127.0.0.1:8088` only (host network, no API key). Reach it with `ssh -L 8088:127.0.0.1:8088 user@your-server` and open `http://127.0.0.1:8088`. **Not tested** with these settings.
 
 ---
 
@@ -106,7 +106,6 @@ Override any default in `group_vars/all.yml` or pass via `-e`:
 | Variable | Default | Description |
 |---|---|---|
 | `data_boar_image` | `fabioleitao/data_boar:latest` | Docker image to pull |
-| `data_boar_port` | `8088` | Host port for the API |
 | `data_boar_dir` | `/opt/data_boar` | Working directory on target |
 | `swarm_enabled` | `false` | Set `true` for Path B / Swarm |
 | `poc_db_bind_address` | `127.0.0.1` | Address that publishes the POC database port (`site-poc-db.yml`). Change it only on an isolated network, and set your own `poc_db_password` |
@@ -114,7 +113,7 @@ Override any default in `group_vars/all.yml` or pass via `-e`:
 Example override:
 
 ```bash
-ansible-playbook site.yml -e "data_boar_port=9000"
+ansible-playbook site.yml -e "data_boar_dir=/srv/data_boar"
 
 ```
 
@@ -124,7 +123,7 @@ ansible-playbook site.yml -e "data_boar_port=9000"
 
 ```bash
 # Health check (from your control machine)
-curl http://<server>:8088/health
+ssh user@<server> curl -s http://127.0.0.1:8088/health
 
 # View logs on the target
 ssh user@your-server docker logs -f data_boar

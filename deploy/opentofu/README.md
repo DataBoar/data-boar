@@ -23,6 +23,8 @@ If you want a simpler one-command deployment without an existing IaC workflow, s
 - A Data Boar `config.yaml` already on disk at the path you will pass via `data_boar_config_path`.
 - A report output directory created on the host.
 
+> **Note:** The module mounts `config.yaml` and the report output dir, but **not** the full `/data` volume. The SQLite database and any files the app writes under `/data/` (other than the report dir) are **lost when the container is recreated**. If you need persistent data, mount a host directory at `/data` manually or add a volume in `main.tf`.
+
 Install OpenTofu: <https://opentofu.org/docs/intro/install/>
 
 ---
@@ -90,7 +92,6 @@ uv run python scripts/populate_poc_database.py \
 | Name | Default | Description |
 |---|---|---|
 | `data_boar_image` | `fabioleitao/data-boar:latest` | Docker image to pull |
-| `data_boar_port` | `8088` | Host port for the web interface |
 | `data_boar_config_path` | `/etc/data-boar/config.yaml` | Path to config.yaml on host |
 | `data_boar_output_dir` | `/var/data-boar/reports` | Path to report output dir on host |
 | `container_name` | `data-boar` | Docker container name |
@@ -105,7 +106,6 @@ uv run python scripts/populate_poc_database.py \
 | Output | Description |
 |---|---|
 | `data_boar_url` | URL to the Data Boar web interface |
-| `data_boar_port` | Host port the container is bound to |
 | `container_name` | Name of the running container |
 | `ansible_inventory_path` | Path to the generated Ansible inventory |
 | `poc_db_host` | PostgreSQL host (when `db_enabled = true`) |

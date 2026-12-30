@@ -20,10 +20,10 @@ spec:
               kubernetes.io/metadata.name: ingress-nginx
       ports:
         - protocol: TCP
-          port: 8088
+          port: 8080
     # Allow from same namespace (e.g. probes, same-ns clients).
     - from:
         - podSelector: {}
       ports:
         - protocol: TCP
-          port: 8088
+          port: 8080

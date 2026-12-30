@@ -1,13 +1,7 @@
 variable "data_boar_image" {
   description = "Data Boar Docker image to deploy."
   type        = string
-  default     = "fabioleitao/data-boar:latest"
-}
-
-variable "data_boar_port" {
-  description = "Host port to expose the Data Boar web interface on."
-  type        = number
-  default     = 8088
+  default     = "fabioleitao/data_boar:latest"
 }
 
 variable "data_boar_config_path" {

@@ -39,7 +39,7 @@ uv run python scripts/run_poc_error_scenarios.py --output reports/poc_error_metr
 ```bash
 uv run python main.py --config config.yaml --web --port 8088
 # ou Docker:
-docker run -p 8088:8088 -v /caminho/para/config.yaml:/data/config.yaml fabioleitao/data_boar:latest
+docker run --network host -e API_HOST=127.0.0.1 -v /caminho/para/config.yaml:/data/config.yaml fabioleitao/data_boar:latest
 ```
 
 **Validação:** `curl http://localhost:8088/health` retorna `{"status":"ok"}`.

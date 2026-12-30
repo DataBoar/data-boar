@@ -1,11 +1,6 @@
 output "data_boar_url" {
   description = "URL to reach the Data Boar web interface."
-  value       = "http://localhost:${var.data_boar_port}"
-}
-
-output "data_boar_port" {
-  description = "Host port the Data Boar container is bound to."
-  value       = var.data_boar_port
+  value       = "http://localhost:8088"
 }
 
 output "container_name" {
