@@ -1,7 +1,8 @@
 """
 Guard: Brazilian Portuguese (pt-BR) docs must not use common European Portuguese (pt-PT) markers.
 
-Scans ``**/*.pt_BR.md`` under the repo root (excluding ``.venv`` and ``node_modules``). By default **skips**
+Scans ``**/*.pt_BR.md`` under the repo root (excluding ``.venv``, ``node_modules``
+and the gitignored ``.claude``). By default **skips**
 any path with a segment named ``private`` (e.g. ``docs/private/**``), matching ``test_markdown_lint`` and
 ``docs/TESTING.md`` — CI and pre-commit do not depend on gitignored operator notes. Opt in locally with
 ``pytest --include-private`` or ``INCLUDE_PRIVATE_LINT=1`` (see ``tests/conftest.py``).
@@ -44,6 +45,7 @@ def _iter_pt_br_markdown_files(*, include_private: bool) -> list[Path]:
         parts_set = set(parts)
         if (
             ".venv" in parts_set
+            or ".claude" in parts_set  # gitignored local review snapshots
             or "node_modules" in parts_set
             or ".paperclip-repositories" in parts_set
         ):
