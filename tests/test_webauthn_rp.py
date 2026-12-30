@@ -117,6 +117,25 @@ def test_webauthn_authentication_options_404_when_no_credentials(webauthn_client
     assert "no passkey" in r.json()["detail"].lower()
 
 
+def test_authentication_options_lists_the_registered_credential(webauthn_client):
+    from webauthn.helpers import bytes_to_base64url
+
+    client, routes_mod = webauthn_client
+    credential_id = b"unit-test-credential-id-32bytes!!"
+    routes_mod._get_engine().db_manager.webauthn_save_credential(
+        user_id=b"u",
+        credential_id=credential_id,
+        public_key=b"k" * 64,
+        sign_count=0,
+    )
+    r = client.post("/auth/webauthn/authentication/options")
+    assert r.status_code == 200
+    assert r.json()["state"]
+    assert r.json()["options"]["allowCredentials"] == [
+        {"id": bytes_to_base64url(credential_id), "type": "public-key"}
+    ]
+
+
 def test_webauthn_registration_options_403_when_credential_exists(webauthn_client):
     client, routes_mod = webauthn_client
     client.get("/health")

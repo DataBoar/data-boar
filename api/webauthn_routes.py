@@ -141,12 +141,7 @@ async def registration_options(request: Request) -> JSONResponse:
     for row in dbm.webauthn_list_credentials():
         cid = row["credential_id"]
         if isinstance(cid, (bytes, memoryview)):
-            exclude.append(
-                PublicKeyCredentialDescriptor(
-                    id=bytes(cid),
-                    type="public-key",
-                )
-            )
+            exclude.append(PublicKeyCredentialDescriptor(id=bytes(cid)))
     options = generate_registration_options(
         rp_id=rp_id,
         rp_name=rp_name,
@@ -231,10 +226,7 @@ async def authentication_options() -> JSONResponse:
             status_code=404, detail="No passkey registered yet. Use registration first."
         )
     rp_id = str(wa.get("rp_id") or "localhost")
-    allow = [
-        PublicKeyCredentialDescriptor(id=bytes(r["credential_id"]), type="public-key")
-        for r in rows
-    ]
+    allow = [PublicKeyCredentialDescriptor(id=bytes(r["credential_id"])) for r in rows]
     options = generate_authentication_options(
         rp_id=rp_id,
         allow_credentials=allow,
