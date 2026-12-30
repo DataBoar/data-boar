@@ -49,6 +49,14 @@ def test_formula_is_host_python_pip_not_embed() -> None:
     assert "python3.14t" not in text
 
 
+def test_formula_depends_on_rust_before_python_for_brew_audit() -> None:
+    """#2156: ``brew audit --strict`` expects build deps before runtime python@."""
+    text = FORMULA.read_text(encoding="utf-8")
+    rust_line = text.index('depends_on "rust" => :build')
+    python_line = text.index('depends_on "python@3.13"')
+    assert rust_line < python_line
+
+
 def test_formula_forces_cbor2_source_build_for_macho_relocation() -> None:
     """#2156: Homebrew's post-install dylib rewrite fails on cbor2's prebuilt
     macOS wheel (no spare Mach-O header room). The formula must build cbor2
