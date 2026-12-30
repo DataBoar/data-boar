@@ -5,6 +5,7 @@ On permission error: save_failure with reason permission_denied.
 Scans all compatible/supported file types by extension; unknown types get path/name-only analysis.
 """
 
+import errno
 import hashlib
 import math
 import os
@@ -1041,7 +1042,11 @@ class InodeDedup:
 
 
 def iter_scan_files(
-    root: Path, *, recursive: bool, dedup: InodeDedup | None = None
+    root: Path,
+    *,
+    recursive: bool,
+    dedup: InodeDedup | None = None,
+    on_error: Callable[[Path, OSError], None] | None = None,
 ) -> Iterator[Path]:
     """
     Yield files under *root* for filesystem scans.
@@ -1052,6 +1057,7 @@ def iter_scan_files(
       resolved target stays under *root* (#1579).
     - *dedup* (#1820): optional shared claim set so several concurrent walkers
       visit each directory and file inode exactly once.
+    - *on_error*: called with each folder that could not be read; the walk goes on.
     """
     root = root.resolve()
     seen = dedup if dedup is not None else InodeDedup()
@@ -1066,11 +1072,24 @@ def iter_scan_files(
         if fkey is not None and seen.claim(fkey):
             yield fpath
 
+    def _report(directory: Path, exc: OSError) -> None:
+        if on_error is not None:
+            on_error(directory, exc)
+
     def _walk_dir(directory: Path) -> Iterator[Path]:
+        try:
+            directory.stat()
+        except OSError as exc:
+            _report(directory, exc)
+            return
         dkey = _dir_inode_key(directory)
         if dkey is None:
             return
         if not seen.claim_dir(dkey):
+            return
+        if not os.access(directory, os.X_OK):
+            # Names can be listed, but no entry can be opened.
+            _report(directory, PermissionError(errno.EACCES, "folder not searchable"))
             return
         try:
             with os.scandir(directory) as it:
@@ -1088,28 +1107,10 @@ def iter_scan_files(
                             yield from _walk_dir(Path(entry.path))
                     except OSError:
                         continue
-        except OSError:
-            return
+        except OSError as exc:
+            _report(directory, exc)
 
-    if recursive:
-        yield from _walk_dir(root)
-    else:
-        try:
-            with os.scandir(root) as it:
-                for entry in it:
-                    try:
-                        if entry.is_symlink():
-                            yield from _maybe_yield_file_symlink(entry)
-                            continue
-                        if entry.is_file(follow_symlinks=False):
-                            fpath = Path(entry.path)
-                            fkey = _file_inode_key(fpath)
-                            if fkey is not None and seen.claim(fkey):
-                                yield fpath
-                    except OSError:
-                        continue
-        except OSError:
-            return
+    yield from _walk_dir(root)
 
 
 # Plain text and markup (read as text with errors=replace)
@@ -1933,11 +1934,14 @@ def _scan_sqlite_file_as_db(
     file_path: Path,
     scanner: Any,
     sample_limit: int = 5,
+    *,
+    on_read_barrier: Callable[[str, str], None] | None = None,
 ) -> list[dict[str, Any]]:
     """
     Open a .sqlite/.sqlite3/.db file with SQLAlchemy, discover tables/columns, sample and detect.
     Returns list of findings (dicts for save_finding source_type=filesystem); file_name encodes table.column.
-    No raw content stored.
+    No raw content stored. *on_read_barrier* gets one failure for an unreadable file and one
+    per table that could not be sampled (type name only: a driver message can quote cells).
     """
     from sqlalchemy import create_engine, inspect
     from sqlalchemy.engine import URL
@@ -1949,12 +1953,21 @@ def _scan_sqlite_file_as_db(
     )
 
     findings = []
+
+    def _barrier(reason: str, detail: str) -> None:
+        if on_read_barrier is not None:
+            on_read_barrier(reason, f"{file_path.name}: {detail}")
+
     try:
         engine = create_engine(
             URL.create("sqlite", database=str(file_path.resolve())),
             pool_pre_ping=True,
         )
-    except Exception:
+    except Exception as exc:
+        _barrier(
+            SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
+            f"unreadable SQLite file ({type(exc).__name__})",
+        )
         return []
     try:
         inspector = inspect(engine)
@@ -1963,9 +1976,11 @@ def _scan_sqlite_file_as_db(
         sqlite_logged: set[str] = set()
         with engine.connect() as conn:
             for table in inspector.get_table_names():
+                table_error = ""
                 try:
                     columns = inspector.get_columns(table)
-                except Exception:
+                except Exception as exc:
+                    table_error = type(exc).__name__
                     columns = []
                 for col in columns:
                     cname = col["name"]
@@ -1999,7 +2014,8 @@ def _scan_sqlite_file_as_db(
                         sample = join_distinct_sample(
                             (r[0] for r in row), distinct_cap=eff_limit
                         )
-                    except Exception:
+                    except Exception as exc:
+                        table_error = table_error or type(exc).__name__
                         sample = ""
                     res = scanner.scan_column(cname, sample, connector_data_type=ctype)
                     if res["sensitivity_level"] == "LOW":
@@ -2015,8 +2031,16 @@ def _scan_sqlite_file_as_db(
                             "ml_confidence": res.get("ml_confidence", 0),
                         }
                     )
-    except Exception:
-        pass
+                if table_error:
+                    _barrier(
+                        "sampling_error",
+                        f"table {table} not fully sampled ({table_error})",
+                    )
+    except Exception as exc:
+        _barrier(
+            SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR,
+            f"unreadable SQLite file ({type(exc).__name__})",
+        )
     finally:
         engine.dispose()
     return findings
@@ -2183,9 +2207,22 @@ class FilesystemConnector:
             target_name=target_name, audit_name=audit_name, root=path
         )
         writer = _FileCheckpointer(self.db_manager, target_name)
+
+        def _record_folder_error(directory: Path, exc: OSError) -> None:
+            reason = (
+                "permission_denied" if isinstance(exc, PermissionError) else "error"
+            )
+            self.db_manager.save_failure(
+                target_name,
+                reason,
+                f"{directory}: folder not read ({type(exc).__name__})",
+            )
+
         candidates = (
             fp
-            for fp in iter_scan_files(path, recursive=recursive)
+            for fp in iter_scan_files(
+                path, recursive=recursive, on_error=_record_folder_error
+            )
             if self._is_candidate(fp) and not writer.already_done(fp)
         )
         try:
@@ -2338,7 +2375,12 @@ class FilesystemConnector:
         # 2.6: treat .sqlite/.sqlite3/.db as DBs when scan_sqlite_as_db is True
         if self.scan_sqlite_as_db and ext in self.SQLITE_EXTENSIONS:
             for finding in _scan_sqlite_file_as_db(
-                file_path, self.scanner, self.sample_limit
+                file_path,
+                self.scanner,
+                self.sample_limit,
+                on_read_barrier=lambda reason, details: sink.save_failure(
+                    target_name, reason, f"{path}/{details}"
+                ),
             ):
                 sink.save_finding(
                     source_type="filesystem",

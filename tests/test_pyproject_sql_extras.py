@@ -65,7 +65,7 @@ def test_maturity_build_matches_181_post1() -> None:
     """ADR-0073: post1 fix band — manifest missing from the PyPI wheel (docs/releases/1.8.1.post1.md)."""
     data = _load_pyproject()
     maturity = data.get("tool", {}).get("databoar", {}).get("maturity_build")
-    assert maturity == 213
+    assert maturity == 214
 
 
 def test_version_is_181_post1_not_phantom_175() -> None:
