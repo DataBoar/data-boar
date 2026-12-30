@@ -50,6 +50,7 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **Executive summary:** a scan with no findings but with content that could not be read shows incomplete coverage instead of green.
 - **Exports:** the executive summary written by the session export includes application findings.
 - **Report details:** CNPJ counts by format are correct, and a finding without a norm tag no longer takes an unrelated recommendation.
+- **Trends:** the comparison uses only sessions with the same scan scope.
 
 ## 1.8.1.post1 (2026-12-24)
 

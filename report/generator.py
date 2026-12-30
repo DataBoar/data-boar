@@ -18,6 +18,7 @@ import copy
 import importlib.util
 import json
 import logging
+import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Callable
@@ -1121,14 +1122,21 @@ def _trends_rows(
     Build rows for "Trends - Session comparison": compare this run with up to 3 previous runs
     to show improvements (fewer findings) or new or increased findings for DPO and security team.
     Columns include Prev run 1/2/3 (count and date) for better aggregate trend view; Note stays insightful.
+    Sessions known to have another scan scope are skipped (same rule as ``select_baseline_session``).
     """
     prev_runs: list[dict] = []
     if hasattr(db_manager, "get_previous_sessions"):
-        prev_runs = db_manager.get_previous_sessions(session_id, limit=_MAX_PREV_RUNS)
+        prev_runs = db_manager.get_previous_sessions(session_id, limit=sys.maxsize)
     elif hasattr(db_manager, "get_previous_session"):
         prev = db_manager.get_previous_session(session_id)
         if prev:
             prev_runs = [prev]
+    scope = _get_session_metadata(db_manager, session_id)["config_scope_hash"]
+    prev_runs = [
+        p
+        for p in prev_runs
+        if not scope or p.get("config_scope_hash") in (None, "", scope)
+    ][:_MAX_PREV_RUNS]
 
     total_current = current_db + current_fs + current_app
 
