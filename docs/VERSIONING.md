@@ -68,7 +68,7 @@ Suffixes (`-beta`, `-rc`, `-rc-N`) are required on `main` while a **release gate
 
 | Label | Status |
 | --- | --- |
-| **`main` working tree** | **`1.8.1.post1`** in `pyproject.toml` — fixes the `1.8.1` PyPI wheel/sdist, shipped without the signed integrity manifest (`maturity_build = 203`; see [docs/releases/1.8.1.post1.md](releases/1.8.1.post1.md)). Last tag **`v1.8.1.post1`**. |
+| **`main` working tree** | **`1.8.1.post1`** in `pyproject.toml` — fixes the `1.8.1` PyPI wheel/sdist, shipped without the signed integrity manifest (`maturity_build = 204`; see [docs/releases/1.8.1.post1.md](releases/1.8.1.post1.md)). Last tag **`v1.8.1.post1`**. |
 | **Published customer channels** | **`1.8.1.post1`** / **`v1.8.1.post1`** on PyPI + Hub + GitHub Release (**2026-12-24**); **`1.8.1`** / **`v1.8.1`** on PyPI (**2026-12-23**, defective: no signed manifest) + GitHub Release; **`1.8.0`** / **`v1.8.0`** on PyPI + Hub + GitHub Release (**2026-11-01**). Historical: **`1.7.4.post12`**, **`1.7.4`**, **`1.7.3`**. |
 | **#970** | Premature stable bump/tag without release gate — corrected by **ADR-0072** + gate **#406**; **`1.7.4` is not VOID** |
 | **Post-GA public fix numbering** | **Resolved** (#977) — **`1.7.4`** fix-line used **`.postN`** + octet; **`.postN` does not carry** onto the next public line (e.g. **`1.8.1`**) |

@@ -645,6 +645,7 @@ def _create_heatmap(
     heatmap_name = f"heatmap_{session_id[:12]}.png"
     # codeql[py/path-injection]
     out_path = Path(output_dir, heatmap_name)  # lgtm[py/path-injection]
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     plt.savefig(out_path, bbox_inches="tight")
     plt.close()
     return str(out_path)
@@ -2113,6 +2114,7 @@ def generate_report(
         lic_footer = f"License: {lic_ctx.state}"
         if lic_ctx.watermark:
             lic_footer = f"{lic_footer} ({lic_ctx.watermark})"
+    Path(output_dir).mkdir(parents=True, exist_ok=True)
     out_stem = Path(output_dir) / f"Relatorio_Auditoria_{session_id[:16]}"
     # Create heatmap PNG first so we can embed it in the Heatmap data sheet
     # (skip when untrusted stubs — no detail findings exported).
