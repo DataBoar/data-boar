@@ -4,17 +4,27 @@ Register as type 'mongodb'. Install: pip install pymongo
 Config target: type: database, driver: mongodb, host, port, database (and optional user/pass).
 """
 
+from collections.abc import Iterator
 from typing import Any
 from urllib.parse import quote
 import json
 
 try:
+    from bson.errors import InvalidBSON
     from pymongo import MongoClient
+    from pymongo.errors import ServerSelectionTimeoutError
 
     _MONGO_AVAILABLE = True
 except ImportError:
     _MONGO_AVAILABLE = False
     MongoClient = None
+
+    class ServerSelectionTimeoutError(Exception):  # type: ignore[no-redef]
+        """Never raised without pymongo; keeps the except clause valid."""
+
+    class InvalidBSON(Exception):  # type: ignore[no-redef]
+        """Never raised without pymongo; keeps the except clause valid."""
+
 
 from core.connector_registry import register
 from core.crypto_audit import (
@@ -25,6 +35,7 @@ from core.crypto_audit import (
 )
 from connectors.inventory_details import build_mongodb_inventory_details
 from connectors.sample_value_dedup import (
+    SAMPLE_VALUE_JOIN_SEPARATOR,
     resolve_fetch_row_budget,
 )
 from connectors.sql_sampling import resolve_sql_sample_limit
@@ -32,6 +43,43 @@ from core.suggested_review import (
     SUGGESTED_REVIEW_PATTERN,
     augment_low_id_like_for_persist,
 )
+
+
+_MONGO_UNAUTHORIZED = 13
+_MAX_VALUE_CHARS = 500
+# Documents that use data as keys can hold any number of distinct field paths.
+_MAX_FIELDS_PER_COLLECTION = 1000
+
+
+def _is_data_key(key: str) -> bool:
+    """True for a key that looks like a value (e-mail, document, phone number)."""
+    return "@" in key or sum(ch.isdigit() for ch in key) >= 6
+
+
+def _iter_leaf_fields(value: Any, path: str = "") -> Iterator[tuple[str, Any, bool]]:
+    """Yield ``(dotted path, scalar, is_key_text)``.
+
+    List items share the path of their list. A key that is itself data becomes
+    ``*`` in the path, and its text is yielded so that it is still scanned.
+    """
+    if isinstance(value, dict) and (value or not path):
+        for k, v in value.items():
+            if not path and k.startswith("_") and k != "_id":
+                continue
+            # Generated ObjectIds hold no personal data; natural keys may.
+            if k == "_id" and type(v).__name__ == "ObjectId":
+                continue
+            is_data = _is_data_key(k)
+            segment = "*" if is_data else k
+            child = f"{path}.{segment}" if path else segment
+            if is_data:
+                yield child, k, True
+            yield from _iter_leaf_fields(v, child)
+    elif isinstance(value, (list, tuple)) and value:
+        for item in value:
+            yield from _iter_leaf_fields(item, path)
+    else:
+        yield path, None if isinstance(value, (dict, list, tuple)) else value, False
 
 
 class MongoDBConnector:
@@ -164,74 +212,115 @@ class MongoDBConnector:
             distinct_cap = resolve_sql_sample_limit(int(self.sample_limit))
             fetch_budget = resolve_fetch_row_budget(distinct_cap)
             for coll_name in self._db.list_collection_names():
-                coll = self._db[coll_name]
-                sample_docs = list(coll.find().limit(fetch_budget))
-                if not sample_docs:
-                    continue
-                all_keys: set[str] = set()
-                field_values: dict[str, list[str]] = {}
-                for doc in sample_docs:
-                    for k, v in doc.items():
-                        if k.startswith("_"):
-                            continue
-                        all_keys.add(k)
-                        if v is None:
-                            continue
-                        bucket = field_values.setdefault(k, [])
-                        sv = str(v)[:100]
-                        if sv in bucket:
-                            continue
-                        if len(bucket) >= distinct_cap:
-                            continue
-                        bucket.append(sv)
-                identifier_names.extend(all_keys)
-                sample_texts = [
-                    f"{k} {v}" for k, vals in field_values.items() for v in vals
-                ]
-                combined = " ".join(sample_texts)
-                for key in all_keys:
-                    res = self.scanner.scan_column(key, combined)
-                    res = augment_low_id_like_for_persist(
-                        res, key, self.detection_config
+                try:
+                    self._scan_collection(
+                        target_name,
+                        audit_name,
+                        coll_name,
+                        distinct_cap,
+                        fetch_budget,
+                        identifier_names,
                     )
-                    if (
-                        res["sensitivity_level"] == "LOW"
-                        and res.get("pattern_detected") != SUGGESTED_REVIEW_PATTERN
-                    ):
-                        continue
-                    self.db_manager.save_finding(
-                        source_type="database",
-                        target_name=target_name,
-                        server_ip=self.config.get("host", "localhost"),
-                        engine_details="mongodb",
-                        schema_name="",
-                        table_name=coll_name,
-                        column_name=key,
-                        data_type="document",
-                        sensitivity_level=res["sensitivity_level"],
-                        pattern_detected=res["pattern_detected"],
-                        norm_tag=res.get("norm_tag", ""),
-                        ml_confidence=res.get("ml_confidence", 0),
+                except ServerSelectionTimeoutError:
+                    # Server gone: every other collection would wait and fail too.
+                    raise
+                except InvalidBSON:
+                    # Its message names the field, and a field name can be data.
+                    self.db_manager.save_failure(
+                        target_name, "error", f"{coll_name}: InvalidBSON"
                     )
-                    try:
-                        from utils.logger import log_finding
-
-                        log_finding(
-                            "database",
-                            audit_name,
-                            f"{coll_name}.{key}",
-                            res["sensitivity_level"],
-                            res["pattern_detected"],
-                        )
-                    except Exception:
-                        # Finding log is optional telemetry and must not fail the connector flow.
-                        continue
+                except Exception as e:
+                    denied = getattr(e, "code", None) == _MONGO_UNAUTHORIZED
+                    self.db_manager.save_failure(
+                        target_name,
+                        "permission_denied" if denied else "error",
+                        f"{coll_name}: {e}",
+                    )
         except Exception as e:
             self.db_manager.save_failure(target_name, "error", str(e))
         finally:
             # Best-effort even when mid-loop sampling/detection raises.
             self._save_inferred_controls_summary(target_name, identifier_names)
             self.close()
+
+    def _scan_collection(
+        self,
+        target_name: str,
+        audit_name: str,
+        coll_name: str,
+        distinct_cap: int,
+        fetch_budget: int,
+        identifier_names: list[str],
+    ) -> None:
+        """Sample one collection and scan each field with its own values only."""
+        field_values: dict[str, list[str]] = {}
+        # Separate room, so that key text cannot crowd out the values.
+        key_texts: dict[str, list[str]] = {}
+        fields_cut = False
+        for doc in self._db[coll_name].find().limit(fetch_budget):
+            for path, value, is_key_text in _iter_leaf_fields(doc):
+                if path not in field_values:
+                    if len(field_values) >= _MAX_FIELDS_PER_COLLECTION:
+                        fields_cut = True
+                        continue
+                    field_values[path] = []
+                if value is None:
+                    continue
+                bucket = (
+                    key_texts.setdefault(path, [])
+                    if is_key_text
+                    else field_values[path]
+                )
+                if len(bucket) >= distinct_cap:
+                    continue
+                sv = str(value)[:_MAX_VALUE_CHARS]
+                if sv not in bucket:
+                    bucket.append(sv)
+        identifier_names.extend(field_values)
+        if fields_cut:
+            self.db_manager.save_failure(
+                target_name,
+                "limit_reached",
+                f"{coll_name}: field cap reached ({_MAX_FIELDS_PER_COLLECTION}), "
+                "other fields not scanned",
+            )
+        for key, values in field_values.items():
+            res = self.scanner.scan_column(
+                key, SAMPLE_VALUE_JOIN_SEPARATOR.join(key_texts.get(key, []) + values)
+            )
+            res = augment_low_id_like_for_persist(res, key, self.detection_config)
+            if (
+                res["sensitivity_level"] == "LOW"
+                and res.get("pattern_detected") != SUGGESTED_REVIEW_PATTERN
+            ):
+                continue
+            self.db_manager.save_finding(
+                source_type="database",
+                target_name=target_name,
+                server_ip=self.config.get("host", "localhost"),
+                engine_details="mongodb",
+                schema_name="",
+                table_name=coll_name,
+                column_name=key,
+                data_type="document",
+                sensitivity_level=res["sensitivity_level"],
+                pattern_detected=res["pattern_detected"],
+                norm_tag=res.get("norm_tag", ""),
+                ml_confidence=res.get("ml_confidence", 0),
+            )
+            try:
+                from utils.logger import log_finding
+
+                log_finding(
+                    "database",
+                    audit_name,
+                    f"{coll_name}.{key}",
+                    res["sensitivity_level"],
+                    res["pattern_detected"],
+                )
+            except Exception:
+                # Finding log is optional telemetry and must not fail the connector flow.
+                continue
 
     def _save_inferred_controls_summary(
         self, target_name: str, identifier_names: list[str]
