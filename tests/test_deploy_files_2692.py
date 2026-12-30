@@ -122,3 +122,18 @@ def test_k8s_service_and_probes_use_8080() -> None:
         text = (REPO_ROOT / "deploy" / "kubernetes" / name).read_text(encoding="utf-8")
         assert "port: 8080" in text, name
         assert "port: 8088" not in text, name
+
+
+def test_ansible_role_copies_a_compose_file_that_exists() -> None:
+    playbook_dir = REPO_ROOT / "deploy" / "ansible"
+    tasks = yaml.safe_load(
+        (playbook_dir / "roles/data_boar/tasks/main.yml").read_text(encoding="utf-8")
+    )
+    src = next(
+        task["ansible.builtin.copy"]["src"]
+        for task in tasks
+        if task["name"] == "Copy docker-compose file"
+    )
+    resolved = Path(src.replace("{{ playbook_dir }}", str(playbook_dir))).resolve()
+    assert resolved == REPO_ROOT / "deploy" / "docker-compose.yml"
+    assert resolved.is_file()

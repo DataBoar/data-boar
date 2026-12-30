@@ -29,7 +29,7 @@ To hit the Data Boar **HTTP** dashboard and REST API from **another machine on t
 
 | What | Detail |
 | ---- | ------ |
-| **Port** | **TCP 8088** by default (same for native `uv run` and Docker `-p 8088:8088`). |
+| **Port** | **TCP 8088** by default (same for native `uv run` and Docker `--network host -e API_HOST=127.0.0.1`). |
 | **Bind address** | The process must listen on **`0.0.0.0`**, not only **`127.0.0.1`**. Use `--web --host 0.0.0.0 --port 8088` (plus `--allow-insecure-http` if you are not terminating TLS in-app). Docker images that already bind all interfaces are fine; still confirm with `ss -tlnp` / `curl` from the other host. |
 | **Host firewall (Linux)** | Allow **inbound** **8088/tcp** from **your LAN subnet only** (example pattern, adjust CIDR: `sudo ufw allow from 10.0.0.0/16 to any port 8088 proto tcp comment 'Data Boar lab LAN'`). More context: [LMDE7_LAB-NODE-01_DEVELOPER_SETUP.pt_BR.md](LMDE7_LAB-NODE-01_DEVELOPER_SETUP.pt_BR.md). |
 | **Router / UniFi (VLANs, Wi‑Fi, guest)** | If the client is not on the same L2 segment as the server, add an **allow** rule so the client network can reach **server:8088** (and DNS if you use names). Record **real** IPs/VLAN IDs only in **gitignored** notes. |

@@ -10,7 +10,7 @@
 
 - name: Copy docker-compose file
   ansible.builtin.copy:
-    src: "{{ playbook_dir }}/../../docker-compose.yml"
+    src: "{{ playbook_dir }}/../docker-compose.yml"
     dest: "{{ data_boar_dir }}/docker-compose.yml"
     mode: "0644"
 
