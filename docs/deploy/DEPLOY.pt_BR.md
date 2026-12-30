@@ -55,7 +55,7 @@ Garanta que `/data/config.yaml` exista (ex.: copie de `deploy/config.example.yam
 ## Imagem (build a partir do código)
 
 - **Dockerfile** na raiz do repositório. Build (marca Data Boar): `docker build -t fabioleitao/data_boar:latest .` ou tag local: `docker build -t data_boar:latest .`
-- O Dockerfile usa **multi-stage build** em **`python:3.13-slim`** (`requires-python >=3.12`; CI em 3.12 e 3.13): a etapa final contém apenas bibliotecas de runtime e o código da aplicação (sem ferramentas de build), reduzindo tamanho e superfície de ataque.
+- O Dockerfile usa **multi-stage build**. O estágio de build (`python:3.14-slim`) instala o **CPython 3.14** free-threaded (`cp314t`) com o `uv`, as ferramentas de build e os pacotes Python. Um estágio de montagem reúne o interpretador e as bibliotecas de runtime (ex.: `libpq5`, `libffi8`, `unixodbc`, `libmariadb3`). O estágio final é **distroless** (`gcr.io/distroless/cc-debian13:nonroot`): sem shell, sem gerenciador de pacotes e sem ferramentas de build, rodando com uid 65532. O entrypoint inicia o Python com o GIL ligado (`PYTHON_GIL=1`), salvo licença Enterprise. **CPU:** a imagem exige **x86-64-v2** ou mais novo. Fora do container, `requires-python` continua `>=3.12`.
 
 ## 1. Build e push da imagem
 
