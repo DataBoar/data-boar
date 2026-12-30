@@ -984,7 +984,14 @@ Exemplo: executar a API web com um diretório de config local:
 
 ```bash
 docker pull fabioleitao/data_boar:latest
-docker run -d -p 8088:8088 -v /path/to/your/data:/data -e CONFIG_PATH=/data/config.yaml fabioleitao/data_boar:latest
+
+# Linux: compartilhe a rede do host para o app ficar em 127.0.0.1 (sem chave de API).
+docker run -d --network host -e API_HOST=127.0.0.1 -v "/path/to/your/data:/data" -e CONFIG_PATH=/data/config.yaml fabioleitao/data_boar:latest
+
+# http://127.0.0.1:8088
+
+# Docker Desktop (macOS/Windows): --network host suportado somente a partir da 4.34 (desligado por padrão: Configurações > Recursos > Rede); não testado aqui; caso contrário use o proxy sidecar (seção 3.1 de DEPLOY.pt_BR.md).
+# Mensagens de recusa, UID 65532 em /data e o passo a passo da chave: TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md.
 ```
 
 Prepare `/data/config.yaml` a partir de `deploy/config.example.yaml` (veja [deploy/DEPLOY.md](deploy/DEPLOY.md) ([pt-BR](deploy/DEPLOY.pt_BR.md))). Você pode optar por usar esta imagem como container instanciado em vez de puxar o código do Git e construir localmente.
@@ -994,10 +1001,10 @@ Prepare `/data/config.yaml` a partir de `deploy/config.example.yaml` (veja [depl
 ### Construir a partir do código
 
 - **Build:** `docker build -t data_boar:latest .` (ou `docker build -t fabioleitao/data_boar:latest .` para push no Docker Hub; veja [deploy/DEPLOY.md](deploy/DEPLOY.md)).
-- **Run:** Monte a config em `/data/config.yaml` (veja `deploy/config.example.yaml`). Exponha a porta 8088.
+- **Run:** Monte a config em `/data/config.yaml` (veja `deploy/config.example.yaml`). Execute com **rede do host** e `API_HOST=127.0.0.1` (Linux) ou publique a porta pelo proxy sidecar do Caddy (Docker Desktop).
 - **Compose:** `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml up -d` (prepare `./data/config.yaml` antes).
 - **Swarm:** `docker stack deploy -c deploy/docker-compose.yml -c deploy/docker-compose.override.yml data-boar-audit`.
-- **Kubernetes:** `kubectl apply -f deploy/kubernetes/` (veja [deploy/kubernetes/README.md](deploy/kubernetes/README.md)).
+- **Kubernetes:** `kubectl apply -f deploy/kubernetes/configmap.yaml -f deploy/kubernetes/deployment.yaml -f deploy/kubernetes/service.yaml` (veja [deploy/kubernetes/README.md](deploy/kubernetes/README.md)).
 
 Passos completos (build, push, container único, Compose, Swarm, Kubernetes): **[deploy/DEPLOY.md](deploy/DEPLOY.md)** ([pt-BR](deploy/DEPLOY.pt_BR.md)). Para MCP, construa e faça push a partir do código: [DOCKER_SETUP.md](DOCKER_SETUP.md) ([pt-BR](DOCKER_SETUP.pt_BR.md)).
 
@@ -1148,3 +1155,5 @@ V2 só roda quando `embedding_url` resolve para um cliente (hoje: `stub://<dim>`
 ## Licença e direitos autorais
 
 Veja [LICENSE](../LICENSE). Aviso de projeto e direitos autorais: [NOTICE](../NOTICE). Para formalizar direitos autorais e marca (registro, registradores): [COPYRIGHT_AND_TRADEMARK.md](COPYRIGHT_AND_TRADEMARK.md) ([pt-BR](COPYRIGHT_AND_TRADEMARK.pt_BR.md)).
+
+**Guias relacionados:** [Início rápido](../QUICKSTART.pt_BR.md) · [Chave de API e troubleshooting](ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md).

@@ -1,3 +1,4 @@
+# NOT TESTED: this module has not been applied with OpenTofu (#2692).
 # ---------------------------------------------------------------------------
 # Data Boar — OpenTofu module (Docker provider, provider-agnostic)
 #
@@ -22,15 +23,16 @@ resource "docker_container" "data_boar" {
   image   = docker_image.data_boar.image_id
   restart = var.restart_policy
 
-  ports {
-    internal = 8088
-    external = var.data_boar_port
-  }
+  # Host network: no published port; the app is reachable on this machine's 127.0.0.1 only (#2692).
+  network_mode = "host"
+  # The image sets API_HOST=0.0.0.0 (Dockerfile), which is refused without a key.
+  env = ["API_HOST=127.0.0.1"]
 
   # Mount config file (must exist on host before apply)
   volumes {
-    host_path      = var.data_boar_config_path
-    container_path = "/app/config.yaml"
+    host_path = var.data_boar_config_path
+    # The image reads /data/config.yaml (Dockerfile CMD / CONFIG_PATH).
+    container_path = "/data/config.yaml"
     read_only      = true
   }
 
@@ -42,7 +44,8 @@ resource "docker_container" "data_boar" {
   }
 
   healthcheck {
-    test         = ["CMD", "curl", "-f", "http://localhost:8088/api/health"]
+    # Distroless image has no curl; same check as the Dockerfile HEALTHCHECK (GET /health).
+    test         = ["CMD", "/usr/local/bin/python3.14t", "-c", "import urllib.request, sys; r = urllib.request.urlopen('http://127.0.0.1:8088/health', timeout=8); sys.exit(0 if r.status == 200 else 1)"]
     interval     = "30s"
     timeout      = "10s"
     retries      = 3
@@ -96,7 +99,7 @@ resource "docker_container" "postgres" {
 resource "local_file" "ansible_inventory" {
   content  = <<-INI
     [data_boar]
-    localhost ansible_connection=local data_boar_port=${var.data_boar_port}
+    localhost ansible_connection=local
   INI
   filename = "${path.module}/generated_inventory.ini"
 }

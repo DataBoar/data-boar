@@ -1,4 +1,5 @@
 ---
+# NOT TESTED: this role has not been run against a host with these settings (#2692).
 # Deploys Data Boar via Docker (standalone or Swarm service).
 
 - name: Create working directory
@@ -9,7 +10,7 @@
 
 - name: Copy docker-compose file
   ansible.builtin.copy:
-    src: "{{ playbook_dir }}/../../docker-compose.yml"
+    src: "{{ playbook_dir }}/../docker-compose.yml"
     dest: "{{ data_boar_dir }}/docker-compose.yml"
     mode: "0644"
 
@@ -31,9 +32,12 @@
   community.docker.docker_swarm_service:
     name: data_boar
     image: "{{ data_boar_image }}"
-    publish:
-      - published_port: "{{ data_boar_port }}"
-        target_port: 8088
+    # Host network: no published port; the app is reachable on the node's 127.0.0.1 only (#2692).
+    networks:
+      - host
+    # The image sets API_HOST=0.0.0.0, which is refused without a key. api.host in config wins.
+    env:
+      API_HOST: "127.0.0.1"
     replicas: 1
     state: present
   when: swarm_enabled | bool

@@ -4,6 +4,22 @@
 
 You can run the application with **plain Docker** (`docker run`), **Docker Compose**, **Docker Swarm**, or **Kubernetes** — choose the option that fits your environment. All options use the same image; default behaviour is web API + frontend on port 8088.
 
+**What was run (2026-12-29, Podman on Linux):** `--network host -e API_HOST=127.0.0.1` and the §3.1 proxy sidecar with podman-compose. **Not tested:** Docker Engine, Docker Desktop, `deploy/docker-compose.yml`, Docker Swarm, Kubernetes, Ansible and OpenTofu.
+
+## Loopback first (no key), then the key
+
+The image sets **`API_HOST=0.0.0.0`** (`Dockerfile`), so a plain `docker run -p 8088:8088` listens on every interface and **refuses to start** (exit 2) unless you require an API key. The recommended default keeps Data Boar on **`127.0.0.1`** with **no key**: share the host network and set `API_HOST=127.0.0.1`.
+
+```bash
+# Linux recommended: --network host works on Docker Desktop 4.34+ only with host networking enabled (off by default); not tested here.
+mkdir -p data && cp deploy/config.example.yaml data/config.yaml
+sudo chown -R 65532:65532 data   # the image runs as UID 65532; Podman rootless: podman unshare chown -R 65532:65532 data
+docker run -d --network host -e API_HOST=127.0.0.1 -v "$PWD/data:/data" fabioleitao/data_boar:latest
+# http://127.0.0.1:8088
+```
+
+Every runtime below follows the same pattern (Podman, Compose/podman-compose, Swarm, Ansible, OpenTofu). To publish a port **without** `--network host` (Docker Desktop), add the Caddy proxy sidecar (see §3, "publish a port without `--network host`"). To expose Data Boar on the network instead, require an API key — the full how-to (why, when, generate, configure, use, change) is in [TROUBLESHOOTING_DOCKER_DEPLOYMENT.md](../ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md) ([pt-BR](../ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md)). `api.host` in the config wins over `API_HOST`.
+
 ## Default: Web API and frontend
 
 When you run the image **without** overriding the command (e.g. `docker run ... image`, Compose, Swarm, or Kubernetes with no `command`/`args`), the container starts the **web API and frontend**:
@@ -48,7 +64,7 @@ Example:
 
 ```bash
 docker pull fabioleitao/data_boar:latest
-docker run -d -p 8088:8088 -v "$(pwd)/data:/data" -e CONFIG_PATH=/data/config.yaml fabioleitao/data_boar:latest
+docker run -d --network host -e API_HOST=127.0.0.1 -v "$(pwd)/data:/data" -e CONFIG_PATH=/data/config.yaml fabioleitao/data_boar:latest
 ```
 
 Ensure `/data/config.yaml` exists (e.g. copy from `deploy/config.example.yaml` in the repo or create a minimal config). This lets users choose to run an instanced container from Docker Hub instead of building from Git.
@@ -196,13 +212,50 @@ cp deploy/config.example.yaml data/config.yaml
 # Named volumes (see Compose below) are usually initialized with the correct UID.
 
 docker run -d --name data-boar-audit \
-  -p 8088:8088 \
+  --network host \
+  -e API_HOST=127.0.0.1 \
   -v "$(pwd)/data:/data" \
   -e CONFIG_PATH=/data/config.yaml \
   data_boar:latest
 ```
 
-Access: <http://localhost:8088/> (dashboard), <http://localhost:8088/docs> (API). In Docker and Kubernetes examples, the process runs as **UID 65532**; if a bind-mounted `/data` is owned by UID 1000 (or root-only), you may see misleading failures such as “config not found” or “unable to open database file” that are really permission errors. Prefer a **named volume** (Compose default) or `chown 65532:65532` on the host path. The service is exposed via container/Service port bindings, so it is safe to keep the internal API binding on `0.0.0.0` inside the container while still using `127.0.0.1` as the default when running the CLI directly on a workstation. To stop: `docker stop data-boar-audit && docker rm data-boar-audit`.
+Access: <http://localhost:8088/> (dashboard), <http://localhost:8088/docs> (API). The process runs as **UID 65532**; if a bind-mounted `/data` is owned by UID 1000 (or root-only), you may see misleading failures such as “config not found” or “unable to open database file” that are really permission errors — see [TROUBLESHOOTING_DOCKER_DEPLOYMENT.md](../ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md). `--network host` is best on Linux; on Docker Desktop it is supported only since 4.34 and off by default (Settings > Resources > Network) — not tested here; otherwise use the Caddy proxy sidecar below instead of `-p 8088:8088`. To stop: `docker stop data-boar-audit && docker rm data-boar-audit`.
+
+### 3.1 Publish a port without `--network host` (proxy sidecar)
+
+Docker Desktop (macOS/Windows) supports `--network host` only since 4.34 and it is off by default (Settings > Resources > Network); not tested here. Otherwise use the proxy sidecar. The proxy joins Data Boar's own network, so the app stays on `127.0.0.1` and the published port belongs to the proxy.
+
+1. `mkdir data && cp deploy/config.example.yaml data/config.yaml` (your configuration).
+2. `sudo chown -R 65532:65532 data` (the image runs as UID 65532; rootless Podman: `podman unshare chown -R 65532:65532 data`).
+3. Save as `compose.yaml`:
+
+```yaml
+services:
+  databoar:
+    image: fabioleitao/data_boar:latest
+    environment:
+      API_HOST: 127.0.0.1          # not reachable from the network by itself
+    ports:
+      - "127.0.0.1:8080:8080"      # the proxy's port; drop "127.0.0.1:" to serve the network
+    volumes:
+      - ./data:/data
+  proxy:
+    image: caddy:2
+    network_mode: "service:databoar"   # same 127.0.0.1 as the app
+    command: caddy reverse-proxy --from :8080 --to 127.0.0.1:8088
+    depends_on: [databoar]
+```
+
+4. `docker compose up -d` (or `podman compose up -d`), then open `http://127.0.0.1:8080`.
+
+If you drop `127.0.0.1:` to serve the network, the host name or IP users type in the URL (without the port) must be listed in `api.trusted_hosts` in `config.yaml`; otherwise every request answers **400 `Invalid host header`**:
+
+```yaml
+api:
+  trusted_hosts: [192.168.1.50, databoar.example]
+```
+
+Whoever reaches that port sees the findings; authentication is left to the product (optional RBAC and WebAuthn; SSO/OIDC not available yet, #2211).
 
 ## 4. Run with Docker Compose
 
@@ -269,7 +322,8 @@ RHEL/Fedora and recommended for zero-trust environments.
 
 ```bash
 podman run -d --name data-boar \
-  -p 8088:8088 \
+  --network host \
+  -e API_HOST=127.0.0.1 \
   -v ./data:/data:z \
   fabioleitao/data_boar:latest
 ```
@@ -296,7 +350,9 @@ Docker Swarm is an alternative for orchestrating the service across a cluster. U
 docker swarm init
 ```
 
-### 5.2 Use the stack (Compose file is Swarm-compatible)
+### 5.2 Use the stack
+
+`docker stack deploy` **ignores** `network_mode: host`. In `deploy/docker-compose.yml`, replace that line with a `networks: [hostnet]` entry on the service and add a top-level `networks: {hostnet: {external: true, name: host}}`; without this the app listens on 127.0.0.1 inside an isolated network and nothing reaches it. **Not tested.**
 
 From the **repository root**:
 
@@ -347,7 +403,7 @@ docker service logs data-boar-audit_data-boar
 - Dashboard: <http://localhost:8088/>
 - API: <http://localhost:8088/docs>
 
-Port 8088 is exposed by the Compose file.
+The app is reachable on the node's `127.0.0.1` only (from another machine: `ssh -L 8088:127.0.0.1:8088 user@your-server`).
 
 ### 5.5 Remove the stack
 
@@ -356,6 +412,8 @@ docker stack rm data-boar-audit
 ```
 
 ## 6. Deploy with Kubernetes
+
+> **Warning:** the manifests publish the proxy on port 8080 **without a password or API key**. Anyone who can reach the Service in the cluster sees the findings and can start scans. No password is added here by design: authentication is left to the product: optional RBAC (Pro+) and WebAuthn are not enabled by these manifests, and SSO/OIDC is not available yet (#2211). Share it only on a network you trust. **Not tested** on a real cluster.
 
 Kubernetes is an alternative to Docker Swarm for running the app in a cluster. The same image runs with default command (web API + frontend). Manifests are in `deploy/kubernetes/`.
 
@@ -373,18 +431,18 @@ From the **repository root**:
 # Optional: set image via env (or edit deploy/kubernetes/deployment.yaml)
 export IMAGE=fabioleitao/data_boar:latest
 
-kubectl apply -f deploy/kubernetes/
+kubectl apply -f deploy/kubernetes/configmap.yaml -f deploy/kubernetes/deployment.yaml -f deploy/kubernetes/service.yaml
 ```
 
-This creates the Deployment, Service (ClusterIP on 8088), and ConfigMap. For full details (NodePort, LoadBalancer, Ingress, persistence) see **deploy/kubernetes/README.md**.
+This creates the Deployment, Service (ClusterIP on 8080, the proxy), and ConfigMap. For full details (NodePort, LoadBalancer, Ingress, persistence) see **deploy/kubernetes/README.md**.
 
 ### 6.3 Access
 
-Expose the service via NodePort, LoadBalancer, or Ingress to port 8088. Then:
+Expose the service via NodePort, LoadBalancer, or Ingress to port 8080. The host name or IP in the URL must be listed in `api.trusted_hosts`, or requests answer **400 `Invalid host header`**. Then:
 
-- **Dashboard:** <http://\<external\>:8088/>
-- **API docs:** <http://\<external\>:8088/docs>
-- **Health:** <http://\<external\>:8088/health>
+- **Dashboard:** <http://\<external\>:8080/>
+- **API docs:** <http://\<external\>:8080/docs>
+- **Health:** <http://\<external\>:8080/health>
 
 ### 6.4 CLI one-shot (Job)
 
@@ -453,7 +511,8 @@ podman pull fabioleitao/data_boar:latest
 # Run as API + frontend (port 8088) with a bind mount for persistent data
 podman run -d \
   --name data-boar \
-  -p 8088:8088 \
+  --network host \
+  -e API_HOST=127.0.0.1 \
   -v ./data:/data:Z \
   -e CONFIG_PATH=/data/config.yaml \
   fabioleitao/data_boar:latest
@@ -509,6 +568,40 @@ Operational lessons from lab deployments (LAB-NODE-02, LMDE 7) will be documente
 
 **Português (Brasil):** [DEPLOY.pt_BR.md §10](DEPLOY.pt_BR.md#10-executar-com-podman-rootless-lmde--debian--fedora).
 
+## 11. Ansible (single host or Swarm)
+
+`deploy/ansible/` ships two playbooks: **`site.yml`** (pull image + Docker Compose) and **`site-full.yml`** (Docker CE + single-node Swarm + `ctop` + Data Boar service). Both deploy on a **remote server** on the host network with `API_HOST=127.0.0.1`, so the app is reachable on that server's `127.0.0.1` only and no API key is required. **Not tested.**
+
+1. Install Ansible and the Docker collection (on your control machine, not the target):
+
+   ```bash
+   sudo apt install ansible              # or: pip install ansible
+   ansible-galaxy collection install community.docker
+   ```
+
+2. `cd deploy/ansible`, create your inventory (`cp inventory/hosts.ini.example inventory/hosts.ini`) and add your server IP and SSH user.
+   **Before applying:** the role does not provide a `config.yaml`, and `/data` in the container is not `data_boar_dir`: the Compose path mounts a named volume, and the app exits with `Config not found` while that volume has no `config.yaml` (see §2 to put it there). The Swarm path mounts nothing into `/data`: add a mount for your config first. **Not tested.**
+3. Dry-run, then apply:
+
+   ```bash
+   ansible-playbook site.yml --check     # or site-full.yml
+   ansible-playbook site.yml             # or site-full.yml
+   ```
+
+Reach it over an SSH tunnel, `ssh -L 8088:127.0.0.1:8088 user@your-server`, then open `http://127.0.0.1:8088`. To expose it on the network instead, require an API key (see [TROUBLESHOOTING_DOCKER_DEPLOYMENT.md](../ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md)).
+
+## 12. OpenTofu (infrastructure layer)
+
+`deploy/opentofu/` provisions the **infrastructure** (container runtime, ports, volumes); use `deploy/ansible/` afterwards for the **application** config (scan targets, credentials, schedule).
+
+1. `cd deploy/opentofu`
+2. `tofu init`
+3. `tofu plan` (preview what changes)
+4. `tofu apply` (deploys the container on the local Docker daemon)
+5. Open `http://localhost:8088`
+
+The container uses the host network with `API_HOST=127.0.0.1`: it is reachable on this machine's `127.0.0.1` only, with no API key (see [Loopback first](#loopback-first-no-key-then-the-key)). **Not tested.** For the two-step corporate flow, OpenTofu writes `generated_inventory.ini`; run `ansible-playbook -i deploy/opentofu/generated_inventory.ini deploy/ansible/site.yml`.
+
 ## Summary
 
 | Goal                     | Command / step                                                                                                                             |
@@ -517,12 +610,12 @@ Operational lessons from lab deployments (LAB-NODE-02, LMDE 7) will be documente
 | CLI one-shot             | Override command: `docker run ... --entrypoint python IMAGE main.py --config /data/config.yaml`                                            |
 | Build image              | `docker build -t data_boar:latest .` or `docker build -t fabioleitao/data_boar:latest .`                                                   |
 | Push to registry         | `docker tag ... fabioleitao/data_boar:latest` then `docker login` and `docker push fabioleitao/data_boar:latest`                           |
-| **Single container**     | `docker run -d -p 8088:8088 -v ./data:/data data_boar:latest` (section 3)                                                                  |
+| **Single container**     | `docker run -d --network host -e API_HOST=127.0.0.1 -v ./data:/data data_boar:latest` (section 3)                                                              |
 | **Docker Compose**       | `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml up -d` — prepare `./data/config.yaml` first (section 4) |
 | **Docker Swarm**         | `docker stack deploy -c deploy/docker-compose.yml -c deploy/docker-compose.override.yml data-boar-audit` (section 5)                            |
-| **Kubernetes**           | `kubectl apply -f deploy/kubernetes/` — see `deploy/kubernetes/README.md` for image and config (section 6)                                 |
+| **Kubernetes**           | `kubectl apply -f deploy/kubernetes/configmap.yaml -f deploy/kubernetes/deployment.yaml -f deploy/kubernetes/service.yaml` — see `deploy/kubernetes/README.md` for image and config (section 6)                                 |
 | **Backup / restore**     | Persisted data under `/data` (section 9): back up the mounted volume or bind mount; restore with the same layout, then verify `/health`        |
-| **Podman (rootless)**    | `podman pull fabioleitao/data_boar:latest` then `podman run -d -p 8088:8088 -v ./data:/data:Z ...` (section 10)                                |
+| **Podman (rootless)**    | `podman pull fabioleitao/data_boar:latest` then `podman run -d --network host -e API_HOST=127.0.0.1 -v ./data:/data:Z ...` (section 10)                            |
 
 You can use **Docker Compose** or **Kubernetes** as alternatives to Docker Swarm; same image and config layout apply. All paths and image names assume you are in the repo root or in `deploy/` as indicated.
 
@@ -535,3 +628,5 @@ The application runs correctly when placed behind **NAT**, a **load balancer**, 
 - **Subpath:** If the app is served under a path prefix (e.g. <https://example.com/audit/>), configure the proxy to strip or rewrite the prefix so the app still sees paths starting at `/`; or use the proxy's rewrite rules to map `/audit/` to the container root.
 
 **Documentation index** (all topics, both languages): [../README.md](../README.md) · [../README.pt_BR.md](../README.pt_BR.md). **Technical guide:** [../TECH_GUIDE.md](../TECH_GUIDE.md) · [../TECH_GUIDE.pt_BR.md](../TECH_GUIDE.pt_BR.md).
+
+**Related guides:** [Quickstart](../../QUICKSTART.md).

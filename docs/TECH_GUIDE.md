@@ -1004,20 +1004,29 @@ Example: run the web API with a local config directory:
 
 ```bash
 docker pull fabioleitao/data_boar:latest
-docker run -d -p 8088:8088 -v /path/to/your/data:/data -e CONFIG_PATH=/data/config.yaml fabioleitao/data_boar:latest
+# Linux: share the host network so the app stays on 127.0.0.1 (no API key).
+# Docker Desktop (macOS/Windows) supports --network host only since 4.34 (off by default: Settings > Resources > Network); not tested here — see below.
+mkdir -p data && cp deploy/config.example.yaml data/config.yaml
+sudo chown -R 65532:65532 data   # the image runs as UID 65532; rootless Podman: podman unshare chown -R 65532:65532 data
+docker run -d --network host -e API_HOST=127.0.0.1 -v "$PWD/data:/data" -e CONFIG_PATH=/data/config.yaml fabioleitao/data_boar:latest
+# http://127.0.0.1:8088
 ```
 
 Prepare `/data/config.yaml` from `deploy/config.example.yaml` (see [deploy/DEPLOY.md](deploy/DEPLOY.md) ([pt-BR](deploy/DEPLOY.pt_BR.md))). You can decide to use this image as an instanced container instead of pulling the code from Git and building locally.
+
+> **Why `--network host` and `API_HOST=127.0.0.1`:** the image sets **`API_HOST=0.0.0.0`**, so a plain `docker run -p 8088:8088` listens on every interface and **refuses to start** (exit 2) unless you require an API key. The recommended default keeps Data Boar on **`127.0.0.1`** with **no key** (see the [loopback-first boundary](deploy/DEPLOY.md#loopback-first-no-key-then-the-key)). `--network host` is best on Linux; on Docker Desktop it is supported only since 4.34 and off by default (Settings > Resources > Network) — not tested here; otherwise publish a port **through the Caddy proxy sidecar** ([deploy/DEPLOY.md](deploy/DEPLOY.md) §3.1). To expose Data Boar on the network instead, require an API key — the full how-to (why, when, generate, configure, use, change, gains/losses) is in [TROUBLESHOOTING_DOCKER_DEPLOYMENT.md](ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md) ([pt-BR](ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md)). **Refusal messages, `/data` permissions (UID 65532), and the key** live in the same page. `api.host` in the config wins over `API_HOST`.
+
+> **Tested / not tested (#2692):** tested on Linux + Podman (`--network host` run, `podman-compose`). **Not run:** Docker Engine, Docker Swarm, a real Kubernetes cluster, `podman kube play`, Docker Desktop (macOS/Windows, where `--network host` is off by default and not tested here), Ansible, OpenTofu apply.
 
 > **Docker report output:** `report.output_dir` defaults to `.` (the container working directory). Inside a container that path is **ephemeral** — the Excel/heatmap files vanish when the container stops. Point `report.output_dir` at a **mounted volume** (for example `/data` in the example above) so reports land on the host, **or** retrieve them through the dashboard **Download** button / the `/report` and `/reports/{session_id}` API endpoints.
 
 ### Build from source
 
 - **Build:** `docker build -t data_boar:latest .` (or `docker build -t fabioleitao/data_boar:latest .` to push to Docker Hub; see [deploy/DEPLOY.md](deploy/DEPLOY.md)).
-- **Run:** Mount config at `/data/config.yaml` (see `deploy/config.example.yaml`). Expose port 8088.
-- **Compose:** `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml up -d` (prepare `./data/config.yaml` first).
-- **Swarm:** `docker stack deploy -c deploy/docker-compose.yml -c deploy/docker-compose.override.yml data-boar-audit`.
-- **Kubernetes:** `kubectl apply -f deploy/kubernetes/` (see [deploy/kubernetes/README.md](deploy/kubernetes/README.md)).
+- **Run:** Mount config at `/data/config.yaml` (see `deploy/config.example.yaml`). Run on the **host network** with `API_HOST=127.0.0.1` (Linux) or publish through the proxy sidecar on Docker Desktop — see the loopback-first note above.
+- **Compose:** `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml up -d` (prepare `./data/config.yaml` first). The committed `deploy/docker-compose.yml` already uses `network_mode: host` and `API_HOST: 127.0.0.1`.
+- **Swarm:** `docker stack deploy -c deploy/docker-compose.yml -c deploy/docker-compose.override.yml data-boar-audit`. `docker stack deploy` ignores `network_mode`, so attach the service to the external `host` network instead.
+- **Kubernetes:** `kubectl apply -f deploy/kubernetes/configmap.yaml -f deploy/kubernetes/deployment.yaml -f deploy/kubernetes/service.yaml` (see [deploy/kubernetes/README.md](deploy/kubernetes/README.md)).
 
 Full steps (build, push, single container, Compose, Swarm, Kubernetes): **[deploy/DEPLOY.md](deploy/DEPLOY.md)** ([pt-BR](deploy/DEPLOY.pt_BR.md)). For MCP, build and push from source: [DOCKER_SETUP.md](DOCKER_SETUP.md) ([pt-BR](DOCKER_SETUP.pt_BR.md)).
 
@@ -1168,3 +1177,5 @@ V2 runs only when `embedding_url` resolves to a client (today: `stub://<dim>` fo
 ## License and copyright
 
 See [LICENSE](../LICENSE). Project and copyright notice: [NOTICE](../NOTICE). For making copyright and trademark official (registration, registries): [COPYRIGHT_AND_TRADEMARK.md](COPYRIGHT_AND_TRADEMARK.md) ([pt-BR](COPYRIGHT_AND_TRADEMARK.pt_BR.md)).
+
+**Related guides:** [Quickstart](../QUICKSTART.md).

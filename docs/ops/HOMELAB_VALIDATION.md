@@ -29,7 +29,7 @@ To hit the Data Boar **HTTP** dashboard and REST API from **another machine on t
 
 | What | Detail |
 | ---- | ------ |
-| **Port** | **TCP 8088** by default (same for native `uv run` and Docker `-p 8088:8088`). |
+| **Port** | **TCP 8088** by default (same for native `uv run` and Docker `--network host -e API_HOST=127.0.0.1`). |
 | **Bind address** | The process must listen on **`0.0.0.0`**, not only **`127.0.0.1`**. Use `--web --host 0.0.0.0 --port 8088` (plus `--allow-insecure-http` if you are not terminating TLS in-app). Docker images that already bind all interfaces are fine; still confirm with `ss -tlnp` / `curl` from the other host. |
 | **Host firewall (Linux)** | Allow **inbound** **8088/tcp** from **your LAN subnet only** (example pattern, adjust CIDR: `sudo ufw allow from 10.0.0.0/16 to any port 8088 proto tcp comment 'Data Boar lab LAN'`). More context: [LMDE7_LAB-NODE-01_DEVELOPER_SETUP.pt_BR.md](LMDE7_LAB-NODE-01_DEVELOPER_SETUP.pt_BR.md). |
 | **Router / UniFi (VLANs, Wi‑Fi, guest)** | If the client is not on the same L2 segment as the server, add an **allow** rule so the client network can reach **server:8088** (and DNS if you use names). Record **real** IPs/VLAN IDs only in **gitignored** notes. |
@@ -50,7 +50,7 @@ To hit the Data Boar **HTTP** dashboard and REST API from **another machine on t
 | 1.2  | `uv run pytest -v -W error` or project check script                                                  | All tests green                                                                                                                    |
 | 1.3  | `docker build -t data_boar:lab .`                                                                    | Build completes (reuse this tag for every lab smoke — do not mint a new tag per run; see [DOCKER_SETUP.md](../DOCKER_SETUP.md) §7) |
 | 1.4  | Create `./data/config.yaml` from [deploy/config.example.yaml](../../deploy/config.example.yaml)      | File valid YAML                                                                                                                    |
-| 1.5  | `docker run --rm -p 8088:8088 -v "$(pwd)/data:/data" -e CONFIG_PATH=/data/config.yaml data_boar:lab` | Dashboard loads at `:8088`, `/health` OK                                                                                           |
+| 1.5  | `docker run --rm --network host -e API_HOST=127.0.0.1 -v "$(pwd)/data:/data" -e CONFIG_PATH=/data/config.yaml data_boar:lab` | Dashboard loads at `:8088`, `/health` OK                                                                                           |
 | 1.6  | **Start scan** (dashboard or `POST /scan`) with `targets: []`                                        | Completes idle run; no crash                                                                                                       |
 | 1.7  | *(Optional)* Open the dashboard in **more than one** desktop browser                                 | Core pages load; check **DevTools console** for errors on **Start scan** / **Config** if something feels off                       |
 

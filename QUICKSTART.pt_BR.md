@@ -82,11 +82,16 @@ cd C:\caminho\para\data-boar
 mkdir -Force data | Out-Null
 Copy-Item deploy\samples\config.starter-lgpd-eval.yaml data\config.yaml
 docker pull fabioleitao/data_boar:latest
-docker run -d --name data-boar-quickstart -p 8088:8088 `
-  -v "${PWD}/data:/data" `
-  -e CONFIG_PATH=/data/config.yaml `
-  fabioleitao/data_boar:latest
+
+# O Docker Desktop suporta --network host somente a partir da 4.34 (desligado por padrão: Configurações > Recursos > Rede); não testado aqui. Caso contrário, use o proxy sidecar (sem chave de API).
+# Salve nesta pasta o compose.yaml da seção 3.1 de docs/deploy/DEPLOY.pt_BR.md e rode:
+docker compose -f compose.yaml up -d
+# http://127.0.0.1:8080
 ```
+
+**Não testado** no Docker Desktop.
+
+> **Docker Desktop (macOS/Windows):** `--network host` é suportado somente a partir do Docker Desktop 4.34 e está desligado por padrão (Configurações > Recursos > Rede); não testado aqui. Caso contrário, use o Compose com **proxy sidecar** de [docs/deploy/DEPLOY.pt_BR.md](docs/deploy/DEPLOY.pt_BR.md) ("publicar uma porta sem `--network host`") em vez disso. A imagem escuta em `0.0.0.0` por padrão e **recusa a subida** (código 2) quando você publica uma porta sem chave de API — veja [docs/ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md](docs/ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md).
 
 <details>
 <summary>Linux / macOS (bash)</summary>
@@ -96,7 +101,10 @@ cd /caminho/para/data-boar
 mkdir -p data
 cp deploy/samples/config.starter-lgpd-eval.yaml data/config.yaml
 docker pull fabioleitao/data_boar:latest
-docker run -d --name data-boar-quickstart -p 8088:8088 \
+
+# Linux: compartilhe a rede do host (sem chave de API).
+docker run -d --name data-boar-quickstart --network host \
+  -e API_HOST=127.0.0.1 \
   -v "$PWD/data:/data" \
   -e CONFIG_PATH=/data/config.yaml \
   fabioleitao/data_boar:latest

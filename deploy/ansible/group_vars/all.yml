@@ -8,9 +8,6 @@ labop_debian_unattended_apt_environment:
 # Docker Hub image (or private registry path)
 data_boar_image: "fabioleitao/data_boar:latest"
 
-# Host port published by the API container
-data_boar_port: 8088
-
 # Working directory on the target host
 data_boar_dir: "/opt/data_boar"
 

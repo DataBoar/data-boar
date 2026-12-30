@@ -2293,7 +2293,8 @@ def main() -> None:
                 "ERROR: api.require_api_key is true but no API key is available. "
                 "Set api.api_key (avoid committing secrets) or api.api_key_from_env "
                 "with the named environment variable set before the process starts. "
-                "See docs/ops/API_KEY_FROM_ENV_OPERATOR_STEPS.md.",
+                "See docs/ops/API_KEY_FROM_ENV_OPERATOR_STEPS.md.\n"
+                "Help: https://github.com/DataBoar/data-boar/blob/main/docs/ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md",
                 file=sys.stderr,
             )
             sys.exit(2)
@@ -2325,11 +2326,20 @@ def main() -> None:
         use_validated_config_path(served_config)
         if should_block_non_loopback_without_auth(config, host):
             print(
-                "ERROR: Refusing startup with non-loopback API bind and unresolved auth boundary. "
-                "Set host to 127.0.0.1, or set api.require_api_key: true with a resolved "
-                "api.api_key / api_key_from_env (a key or WebAuthn secret without "
-                "require_api_key does not protect JSON routes). "
-                "See docs/ops/SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.md.",
+                "ERROR: Refusing startup with non-loopback API bind and unresolved auth boundary.\n"
+                f"Why: the API would listen on {host}, reachable from the network, without requiring "
+                "an API key, so anyone there could read findings and start scans.\n"
+                "Way out 1 (no key, recommended): keep Data Boar on 127.0.0.1 and share that network "
+                "with your browser or reverse proxy. Container: --network host -e API_HOST=127.0.0.1\n"
+                "  Note: 127.0.0.1 together with -p makes the app unreachable. "
+                "api.host in the config wins over API_HOST.\n"
+                "Way out 2 (to expose it): require an API key.\n"
+                '  1. Generate it: (umask 077; echo "DATA_BOAR_API_KEY=$(openssl rand -hex 32)" > data-boar.env)\n'
+                "  2. In the config: api.require_api_key: true and api.api_key_from_env: DATA_BOAR_API_KEY\n"
+                "  3. Container: add --env-file data-boar.env . "
+                "Without a container: set -a; . ./data-boar.env; set +a\n"
+                "A key or WebAuthn secret without require_api_key does not protect the JSON routes.\n"
+                "Help: https://github.com/DataBoar/data-boar/blob/main/docs/ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md",
                 file=sys.stderr,
                 flush=True,
             )
