@@ -7,7 +7,11 @@ from pathlib import Path
 import pytest
 
 from core.database import LocalDBManager
-from report.generator import generate_report, generate_session_heatmap
+from report.generator import (
+    _create_heatmap,
+    generate_report,
+    generate_session_heatmap,
+)
 
 
 @pytest.fixture
@@ -45,3 +49,14 @@ def test_heatmap_only_creates_missing_output_dir(session, tmp_path):
     out = tmp_path / "data" / "heatmaps"
     path = generate_session_heatmap(db, sid, output_dir=str(out))
     assert path and Path(path).is_file()
+
+
+def test_heatmap_creates_only_the_configured_folder(tmp_path):
+    """The session id names the file; it must never decide which folder is created."""
+    pytest.importorskip("seaborn")
+    out = tmp_path / "reports"
+    rows = [{"target_name": "fs", "sensitivity_level": "HIGH"}]
+    with pytest.raises(OSError):
+        _create_heatmap([], rows, output_dir=str(out), session_id="x/y")
+    assert out.is_dir()
+    assert list(out.iterdir()) == []

@@ -645,7 +645,7 @@ def _create_heatmap(
     heatmap_name = f"heatmap_{session_id[:12]}.png"
     # codeql[py/path-injection]
     out_path = Path(output_dir, heatmap_name)  # lgtm[py/path-injection]
-    out_path.parent.mkdir(parents=True, exist_ok=True)
+    Path(output_dir).mkdir(parents=True, exist_ok=True)
     plt.savefig(out_path, bbox_inches="tight")
     plt.close()
     return str(out_path)
