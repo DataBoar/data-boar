@@ -26,6 +26,9 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **Power BI:** a dataset or table that fails is recorded, and the scan goes on with the next one.
 - **`--port` wins over `api.port`:** an explicit `--port` is now honoured, as the help says. Without it, `api.port` is used, then 8088. The container image no longer passes `--port`, so `api.port` keeps working there. If your own start command has a `--port` that differs from `api.port`, the port will change after upgrading.
 - **E-mail detection:** the built-in pattern no longer slows down sharply on long text made of separators.
+- **Card detection:** numbers after the first candidate are checked too. A later number counts only if it passes Luhn and has a known card brand prefix. Columns of random 16-digit IDs can give more false card findings than before.
+- **Possible-minor hint:** it reads more birth date formats and column names such as `birth_date`, and short hints such as `age` and `dn` match whole words only.
+- **Plugin files:** the regex and term sections of a unified file are loaded, and an empty section is accepted.
 
 ## 1.8.1.post1 (2026-12-24)
 
