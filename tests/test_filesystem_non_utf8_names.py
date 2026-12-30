@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -59,11 +60,19 @@ def test_failure_details_with_such_a_name_are_stored(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(("change", "scanned"), [(False, 1), (True, 2)])
 def test_resume_skips_it_when_unchanged_and_replaces_it_when_changed(
-    tmp_path: Path, change: bool, scanned: int
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: bool, scanned: int
 ) -> None:
+    real_scandir = os.scandir
+
+    def by_name(path="."):
+        with real_scandir(path) as entries:
+            return nullcontext(sorted(entries, key=lambda e: e.name))
+
+    # The file system decides the order of the walk; the interrupt needs a known one.
+    monkeypatch.setattr(os, "scandir", by_name)
     root = _corpus(tmp_path)
     db = tmp_path / "a.db"
-    # The walk is ordered: a.txt and the odd name are checkpointed, z.txt is not.
+    # a.txt and the odd name are checkpointed, z.txt is not.
     eng = _engine(db, root, 1, _Scanner(interrupt_at=3))
     with pytest.raises(KeyboardInterrupt):
         eng.start_audit()
