@@ -7,6 +7,7 @@ Session id comes from core.session (UUID + timestamp); set via set_current_sessi
 import os
 import socket
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import (
@@ -82,6 +83,28 @@ class ScanSession(Base):
     # Process liveness for orphan reaper (#1251). NULL = legacy / unknown → reapable.
     pid: Mapped[int | None] = mapped_column(Integer, nullable=True)
     owner_hostname: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # See process_identity(); NULL = older row or a host that cannot tell (#2372).
+    owner_process_identity: Mapped[str | None] = mapped_column(
+        String(128), nullable=True
+    )
+
+
+def process_identity(pid: int | None) -> str | None:
+    """Tell two processes with the same PID apart, or None when the host cannot (#2372).
+
+    A container restart gives PID 1 to a new process, so the PID alone does not say
+    who owns a session. Linux: boot id plus the start time of the process.
+    """
+    if pid is None or int(pid) <= 0:
+        return None
+    try:
+        stat = Path(f"/proc/{int(pid)}/stat").read_text(encoding="utf-8")
+        boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8")
+        # Field 22 (starttime). The command name may hold spaces and parentheses.
+        start_time = stat.rpartition(")")[2].split()[19]
+    except (OSError, IndexError, UnicodeDecodeError):
+        return None
+    return f"{boot_id.strip()}:{start_time}"
 
 
 class ScanTableCheckpoint(Base):
@@ -675,6 +698,13 @@ class LocalDBManager:
                         "ALTER TABLE scan_sessions ADD COLUMN owner_hostname VARCHAR(255)"
                     )
                 )
+            if "owner_process_identity" not in cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE scan_sessions "
+                        "ADD COLUMN owner_process_identity VARCHAR(128)"
+                    )
+                )
             conn.commit()
 
     def _create_table_if_missing(self, model: type[Base]) -> None:
@@ -1188,6 +1218,7 @@ class LocalDBManager:
             rec.finished_at = None
             rec.pid = os.getpid()
             rec.owner_hostname = socket.gethostname() or None
+            rec.owner_process_identity = process_identity(os.getpid())
             session.commit()
         except Exception:
             session.rollback()
@@ -2227,6 +2258,7 @@ class LocalDBManager:
                     jurisdiction_hint=1 if jurisdiction_hint else 0,
                     pid=os.getpid(),
                     owner_hostname=socket.gethostname() or None,
+                    owner_process_identity=process_identity(os.getpid()),
                 )
             )
             session.commit()
@@ -2421,10 +2453,24 @@ class LocalDBManager:
             return False
         return True
 
+    def _owner_is_running(self, rec: ScanSession) -> bool:
+        """True when the process that owns *rec* may still be alive on this host."""
+        if not self.pid_is_alive(rec.pid):
+            return False
+        current = process_identity(rec.pid)
+        if current is None:
+            return True  # cannot tell processes apart: never reap a live PID
+        if rec.owner_process_identity:
+            return rec.owner_process_identity == current
+        # Row written before the identity existed. Under our own PID it cannot be
+        # ours, because this process records its identity.
+        return not (rec.owner_hostname and rec.pid == os.getpid())
+
     def reap_orphaned_running_sessions(self) -> int:
         """
         Mark ``running`` sessions as ``interrupted`` when their owner PID is dead or
-        unknown (NULL legacy rows). Never reap a live PID on this host (#1251).
+        unknown (NULL legacy rows), or when the PID now belongs to another process
+        (#2372). Never reap a live owner on this host (#1251).
 
         Uses a conditional ``UPDATE … WHERE status='running'`` so a concurrent
         ``finish_session(..., completed)`` cannot be overwritten (TOCTOU-safe).
@@ -2444,8 +2490,7 @@ class LocalDBManager:
                 host = rec.owner_hostname
                 if host and local_host and host != local_host:
                     continue
-                pid = rec.pid
-                if self.pid_is_alive(pid):
+                if self._owner_is_running(rec):
                     continue
                 # Atomic terminal write: skip if status already left running.
                 result = session.execute(
