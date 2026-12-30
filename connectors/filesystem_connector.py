@@ -1628,7 +1628,7 @@ def _read_text_sample(
                 if on_read_barrier is not None:
                     on_read_barrier(
                         "decrypt_error",
-                        f"{path}: ODF password-protected: unsupported encryption layout (content.xml not encrypted per entry, e.g. ODF 1.4 encrypted-package)",
+                        f"{path}: ODF password-protected: unsupported encryption layout (each entry encrypted on its own, ODF 1.0 to 1.3); only the ODF 1.4 encrypted-package is decrypted",
                     )
                 return finalize("")
 
@@ -2577,7 +2577,7 @@ class _FileCheckpointer:
             return False
         if _stat_key(file_path) == tuple(key):
             return True
-        self._changed.add(str(file_path))
+        self._changed.add(path)
         return False
 
     def done(self, file_path: Path, sink: "_RecordingSink") -> None:

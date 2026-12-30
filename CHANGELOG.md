@@ -40,6 +40,7 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **Scope import:** exports separated by semicolons are read, an invalid port is an error that names the line, and the GLPI `--yaml` option works.
 - **File names:** files whose names are not valid UTF-8 are scanned and reported with an escaped name.
 - **EPUB and Office files:** packages with repeated member names are examined entry by entry.
+- **Legacy encrypted ODF (#2646):** the failure message now describes the actual layout.
 
 ## 1.8.1.post1 (2026-12-24)
 
