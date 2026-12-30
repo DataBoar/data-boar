@@ -322,10 +322,13 @@ _OBJECT_STORAGE_HINTS: dict[str, str] = {
         "the server version and re-run."
     ),
     "limit_reached": (
-        "Raise or disable the limit for this target in config (max_objects, "
-        "max_download_bytes, max_object_bytes); see USAGE.md. Coverage is partial until then. "
-        "The built-in listing page ceiling cannot be disabled; if it was reached, "
-        "split the target by prefix."
+        "A limit was reached, so coverage of this target is partial. The details name "
+        "the limit. Object storage: raise or disable max_objects, max_download_bytes or "
+        "max_object_bytes. The built-in listing page ceiling cannot be disabled; split "
+        "the target by prefix. Microsoft 365: raise messages.max_pages_per_mailbox "
+        "(Exchange Online) or max_depth (SharePoint Online). MongoDB, HubSpot and Datadog: "
+        "the limit is built in; narrow the target where possible and review the rest by "
+        "other means. See USAGE.md."
     ),
     "too_large": (
         "An object was larger than max_object_bytes and was not scanned. Raise "

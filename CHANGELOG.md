@@ -41,6 +41,7 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **File names:** files whose names are not valid UTF-8 are scanned and reported with an escaped name.
 - **EPUB and Office files:** packages with repeated member names are examined entry by entry.
 - **Legacy encrypted ODF (#2646):** the failure message now describes the actual layout.
+- **Failure hints:** the hint for `limit_reached` covers Microsoft 365, MongoDB, HubSpot and Datadog, not only object storage.
 
 ## 1.8.1.post1 (2026-12-24)
 
