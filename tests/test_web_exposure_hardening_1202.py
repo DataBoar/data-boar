@@ -118,6 +118,47 @@ def test_logs_endpoint_allows_audit_logs_read_permission(tmp_path: Path):
         _teardown(routes, previous)
 
 
+@pytest.mark.parametrize("path", ["/logs", "/logs/abc123def456"])
+def test_log_files_are_read_off_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
+):
+    import asyncio
+
+    logs_dir = tmp_path / "logs"
+    logs_dir.mkdir()
+    (logs_dir / "audit_20260712.log").write_text(
+        "session=abc123def456\n", encoding="utf-8"
+    )
+    config = {
+        "targets": [],
+        "report": {"output_dir": str(tmp_path)},
+        "api": {
+            "port": 8088,
+            "audit_logs": {"enabled": True, "directory": str(logs_dir)},
+        },
+        "sqlite_path": str(tmp_path / "audit.db"),
+    }
+    routes, client, previous = _setup_client(tmp_path, config)
+    on_loop: list[bool] = []
+    original = routes._audit_log_file_response
+
+    def record(log_path: Path):
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(True)
+        except RuntimeError:
+            on_loop.append(False)
+        return original(log_path)
+
+    monkeypatch.setattr(routes, "_audit_log_file_response", record)
+    try:
+        resp = client.get(path)
+    finally:
+        _teardown(routes, previous)
+    assert resp.status_code == 200, resp.text
+    assert on_loop == [False]
+
+
 def test_scan_database_denies_adhoc_target_by_default(tmp_path: Path):
     config = {
         "targets": [],

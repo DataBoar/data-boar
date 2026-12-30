@@ -2250,7 +2250,7 @@ async def download_heatmap_by_session(session_id: str):
 
 
 @app.get("/logs", responses=_NOT_FOUND_404)
-async def download_latest_log(request: Request):
+def download_latest_log(request: Request):
     """
     Download the most recent audit_YYYYMMDD.log from the configured audit-log directory.
     """
@@ -2274,7 +2274,7 @@ async def download_latest_log(request: Request):
 
 
 @app.get("/logs/{session_id}", responses=_SESSION_RESPONSES)
-async def download_log_for_session(session_id: str, request: Request):
+def download_log_for_session(session_id: str, request: Request):
     """
     Download audit log for session_id.
 
