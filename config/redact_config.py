@@ -96,14 +96,21 @@ def _redact_inline_string_secrets(value: str) -> str:
     return _redact_generic_key_value_pairs(url_redacted)
 
 
+def _is_unquoted_secret(val: Any) -> bool:
+    """YAML reads an unquoted secret as a number or date. Flags stay visible."""
+    return val is not None and not isinstance(val, (str, bool, dict, list))
+
+
 def _redact_value(val: Any) -> Any:
     if isinstance(val, str) and val.strip() and val.strip() != REDACTED_PLACEHOLDER:
+        return REDACTED_PLACEHOLDER
+    if _is_unquoted_secret(val):
         return REDACTED_PLACEHOLDER
     return val
 
 
 def _redact_secret_subtree(obj: Any) -> Any:
-    """Redact all non-empty string leaves under a secret-named key (e.g. file_passwords map)."""
+    """Redact all non-empty leaves under a secret-named key (e.g. file_passwords map)."""
     if isinstance(obj, dict):
         return {k: _redact_secret_subtree(v) for k, v in obj.items()}
     if isinstance(obj, list):
@@ -122,7 +129,7 @@ def _walk_redact(obj: Any, in_api: bool = False) -> Any:
                 elif isinstance(v, (dict, list)):
                     out[k] = _redact_secret_subtree(v)
                 else:
-                    out[k] = copy.deepcopy(v)
+                    out[k] = _redact_value(v)
             else:
                 if isinstance(v, str):
                     out[k] = _redact_inline_string_secrets(v)
@@ -144,65 +151,141 @@ def redact_config_for_display(data: dict[str, Any]) -> dict[str, Any]:
     return _walk_redact(data, in_api=False)
 
 
+# Stands for "nothing in the current config pairs with this value".
+_MISSING: Any = object()
+_IDENTITY_KEYS = ("name", "id")
+
+
+def _has_inline_mask(value: str) -> bool:
+    """True when a credential inside the string is the inline mask."""
+    if any(
+        m.group(2) == _INLINE_SECRET_PLACEHOLDER
+        for m in _GENERIC_KV_SECRET_RE.finditer(value)
+    ):
+        return True
+    if "://" not in value:
+        return False
+    try:
+        split = urlsplit(value)
+    except ValueError:
+        return False
+    return split.password == _INLINE_SECRET_PLACEHOLDER or any(
+        v == _INLINE_SECRET_PLACEHOLDER and _is_sensitive_query_key(k)
+        for k, v in parse_qsl(split.query, keep_blank_values=True)
+    )
+
+
+def _identity(item: Any, key: str) -> Any:
+    value = item.get(key) if isinstance(item, dict) else None
+    return value if isinstance(value, (str, int)) and value != "" else None
+
+
+def _only_index(values: list[Any], wanted: Any) -> int | None:
+    found = [i for i, value in enumerate(values) if value == wanted]
+    return found[0] if len(found) == 1 else None
+
+
+def _pair_list_items(
+    submitted: list[Any], current: list[Any], shown: list[Any]
+) -> list[int | None]:
+    """
+    For each submitted item, the index of the current item it stands for, or
+    None. Position alone is never proof, so a secret cannot move to another item.
+    """
+    if submitted == shown:
+        return list(range(len(current)))
+    if len(submitted) == 1 and len(current) == 1:
+        ids = [
+            (_identity(submitted[0], k), _identity(current[0], k))
+            for k in _IDENTITY_KEYS
+        ]
+        renamed = any(a is not None and b is not None and a != b for a, b in ids)
+        return [None if renamed else 0]
+
+    pairs: list[int | None] = []
+    for item in submitted:
+        candidates: set[int] = set()
+        has_identity = False
+        for key in _IDENTITY_KEYS:
+            wanted = _identity(item, key)
+            if wanted is None:
+                continue
+            has_identity = True
+            index = _only_index([_identity(c, key) for c in current], wanted)
+            if (
+                index is not None
+                and _only_index([_identity(s, key) for s in submitted], wanted)
+                is not None
+            ):
+                candidates.add(index)
+        if not has_identity and _only_index(submitted, item) is not None:
+            index = _only_index(shown, item)
+            if index is not None:
+                candidates.add(index)
+        pairs.append(candidates.pop() if len(candidates) == 1 else None)
+    return [i if i is None or pairs.count(i) == 1 else None for i in pairs]
+
+
+def _merge_text(
+    submitted: str, current: Any, shown: Any, path: str, secret: bool
+) -> Any:
+    text = submitted.strip()
+    if current is not _MISSING and (
+        text == REDACTED_PLACEHOLDER
+        or (secret and not text)
+        or submitted in (current, shown)
+    ):
+        return current
+    if text == REDACTED_PLACEHOLDER or (not secret and _has_inline_mask(submitted)):
+        raise ValueError(
+            f"Config not saved: '{path}' still has a hidden value, and it does not "
+            "match exactly one entry in the current config. Type the real value "
+            "there, or keep the entry's name and address as they were."
+        )
+    return submitted
+
+
 def _walk_merge(
-    submitted: Any,
-    current: Any,
-    path: str = "",
+    submitted: Any, current: Any, shown: Any, path: str = "", secret: bool = False
 ) -> Any:
     """
-    Merge submitted config into current; for secret keys, if submitted value is
-    placeholder or empty, keep current value so we don't overwrite secrets on save.
+    Merge submitted config into current. ``shown`` is the redacted form of
+    ``current``. A masked or empty secret keeps the current value, and a mask
+    with no current value to stand for is refused.
     """
-    if current is None:
-        return submitted
-    leaf = path.split(".")[-1].split("[")[0] if path else ""
-    if leaf and _is_secret_key(leaf):
-        sub_val = submitted if isinstance(submitted, str) else ""
-        if isinstance(sub_val, str) and (
-            not sub_val.strip() or sub_val.strip() == REDACTED_PLACEHOLDER
-        ):
-            return current
-        return submitted
-
-    if isinstance(submitted, str) and isinstance(current, str):
-        if submitted.strip() == REDACTED_PLACEHOLDER:
-            return current
-        if submitted == _redact_inline_string_secrets(current):
-            return current
-
-    if isinstance(submitted, dict) and isinstance(current, dict):
-        # Omitted keys are deletions. A secret key stays only when the
-        # submitted value is the placeholder or empty.
-        out: dict[Any, Any] = {}
-        for k, v in submitted.items():
-            sub_path = f"{path}.{k}" if path else k
-            if isinstance(k, str) and _is_secret_key(k):
-                if isinstance(v, str) and (
-                    not v.strip() or v.strip() == REDACTED_PLACEHOLDER
-                ):
-                    if k in current:
-                        out[k] = current[k]
-                    else:
-                        out[k] = v
-                else:
-                    out[k] = v
-            else:
-                out[k] = _walk_merge(
-                    v,
-                    current.get(k) if k in current else None,
-                    sub_path,
-                )
-        return out
-    if isinstance(submitted, list) and isinstance(current, list):
+    if isinstance(submitted, str):
+        return _merge_text(submitted, current, shown, path, secret)
+    if isinstance(submitted, dict):
+        # Omitted keys are deletions.
+        known = current if isinstance(current, dict) else {}
+        return {
+            k: _walk_merge(
+                v,
+                known.get(k, _MISSING),
+                shown[k] if k in known else _MISSING,
+                f"{path}.{k}" if path else str(k),
+                secret or (isinstance(k, str) and _is_secret_key(k)),
+            )
+            for k, v in submitted.items()
+        }
+    if isinstance(submitted, list):
+        paired = isinstance(current, list)
+        pairs = _pair_list_items(
+            submitted, current if paired else [], shown if paired else []
+        )
         return [
             _walk_merge(
-                submitted[i],
-                current[i] if i < len(current) else None,
-                f"{path}[{i}]",
+                item,
+                _MISSING if i is None else current[i],
+                _MISSING if i is None else shown[i],
+                f"{path}[{n}]",
+                secret,
             )
-            for i in range(len(submitted))
+            for n, (item, i) in enumerate(zip(submitted, pairs, strict=True))
         ]
-    return submitted if submitted is not None else current
+    if submitted is None and not secret and current is not _MISSING:
+        return current
+    return submitted
 
 
 def merge_config_on_save(
@@ -213,5 +296,9 @@ def merge_config_on_save(
     Merge submitted config (from POST /config) with current config (from file).
     For secret keys, if the submitted value is the placeholder or empty, keep
     the current value so saving the form does not overwrite real secrets.
+    List items pair by name or id, never by position. Raises ValueError when a
+    mask has no unambiguous current value.
     """
-    return _walk_merge(submitted_data, current_data)
+    return _walk_merge(
+        submitted_data, current_data, redact_config_for_display(current_data)
+    )
