@@ -104,7 +104,7 @@ docker run -d --name data-boar-quickstart -p 8088:8088 \
 
 </details>
 
-1. Peça à TI para ajustar os caminhos em `data\config.yaml` (pastas reais **ou** use o [Caminho B](#caminho-b--python-local-para-desenvolvedor--ti-técnico) com a pasta de demo).
+1. Peça à TI para ajustar os caminhos em `data\config.yaml` (pastas reais **ou** use o [Caminho B](#caminho-b--python-local-para-desenvolvedor--ti-técnico) com a pasta de demo), e defina `report.output_dir` e `sqlite_path` sob `/data` (por exemplo `/data/reports` e `/data/audit_results.db`) para que relatórios e banco da sessão fiquem no volume montado.
 2. Abra no navegador: [http://localhost:8088/pt-br/](http://localhost:8088/pt-br/) (ou `/en/`).
 3. No dashBOARd, dispare uma varredura (botão de scan) ou siga a ajuda embutida em **Ajuda / Help**.
 
