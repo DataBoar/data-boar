@@ -37,7 +37,7 @@ LINE_180_GA_MATURITY_BUILD = 200
 LINE_181_POST1_FIX_COUNT = 1
 LINE_181_POST1_MATURITY_BUILD = LINE_180_GA_MATURITY_BUILD + LINE_181_POST1_FIX_COUNT
 # Fixes on main after post1, one per row of docs/releases/1.8.1.post2.md.
-LINE_181_POST2_FIX_COUNT = 10
+LINE_181_POST2_FIX_COUNT = 11
 LINE_181_POST2_MATURITY_BUILD = LINE_181_POST1_MATURITY_BUILD + LINE_181_POST2_FIX_COUNT
 
 
@@ -70,7 +70,7 @@ def test_pyproject_maturity_build_matches_181_post2_fixes() -> None:
     assert version == "1.8.1.post1"
     assert LINE_181_POST1_MATURITY_BUILD == 201
     assert maturity == LINE_181_POST2_MATURITY_BUILD
-    assert maturity == 211
+    assert maturity == 212
     assert maturity != POST12_MATURITY_BUILD  # must not carry .263 across lines
     assert maturity != LINE_180_RC_MATURITY_BUILD  # GA band reset, not rc+1
     assert maturity > LINE_180_BETA_MATURITY_BUILD
