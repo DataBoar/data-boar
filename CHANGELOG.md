@@ -51,6 +51,7 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **Exports:** the executive summary written by the session export includes application findings.
 - **Report details:** CNPJ counts by format are correct, and a finding without a norm tag no longer takes an unrelated recommendation.
 - **Trends:** the comparison uses only sessions with the same scan scope.
+- **Possible-minor cross-reference:** RG, SSN and CID match whole words only.
 
 ## 1.8.1.post1 (2026-12-24)
 

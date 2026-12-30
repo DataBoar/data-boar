@@ -18,6 +18,7 @@ import copy
 import importlib.util
 import json
 import logging
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -689,6 +690,12 @@ _IDENTIFIER_OR_HEALTH_COLUMN_TOKENS = (
     "nascimento",
     "birth",
 )
+# These match whole tokens only: "rg" is inside "charge", "cid" in "cidade", "ssn" in
+# "classnr". "cpf" is in no common word, so "nrcpf" and "cpfcliente" still match.
+_SHORT_IDENTIFIER_TOKENS = frozenset({"rg", "ssn", "cid"})
+_CAMEL_BOUNDARY = re.compile(
+    r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])"  # numeroRG, RGCliente
+)
 
 # Recommendation sheet column names (Excel output; avoid string literal duplication for Sonar S1192)
 _REC_DATA_PATTERN = "Data / Pattern"
@@ -815,17 +822,23 @@ def _one_trend_row(
     }
 
 
+def _name_has_term(name: str, terms: tuple[str, ...]) -> bool:
+    """True if ``name`` has any term: short identifiers as whole tokens, others as substring."""
+    lowered = name.lower()
+    tokens = set(re.split(r"[\W\d_]+", _CAMEL_BOUNDARY.sub("_", name).lower()))
+    return any(
+        t in tokens if t in _SHORT_IDENTIFIER_TOKENS else t in lowered
+        for t in (term.lower() for term in terms)
+    )
+
+
 def _row_suggests_identifier_or_health(row: dict) -> bool:
     """True if finding suggests name, official doc (CPF/RG/SSN), or health data (for cross-reference with possible minor)."""
-    pat = (row.get("pattern_detected") or "").upper()
-    col = (row.get("column_name") or row.get("file_name") or "").lower()
-    for p in _IDENTIFIER_OR_HEALTH_PATTERNS:
-        if p in pat:
-            return True
-    for t in _IDENTIFIER_OR_HEALTH_COLUMN_TOKENS:
-        if t in col:
-            return True
-    return False
+    pat = row.get("pattern_detected") or ""
+    col = row.get("column_name") or row.get("file_name") or ""
+    return _name_has_term(pat, _IDENTIFIER_OR_HEALTH_PATTERNS) or _name_has_term(
+        col, _IDENTIFIER_OR_HEALTH_COLUMN_TOKENS
+    )
 
 
 def _high_confidence_keys_for_groups(
