@@ -34,18 +34,18 @@ The main entry point is `main.py`.
 | `--prefilter-status`    | *(flag)*          | Print Rust accelerator / regex-stage readiness JSON (`active`, `name`, `backend` rust\|python, `tier`, `reason`, `engine`, `rust_accelerator_installed`) and exit. Observability only — does **not** change findings (#1411 / #1414). Incompatible with `--web`, `--reset-data`, `--export-audit-trail`, `--export-dsar`, `--regenerate-report`, `--diff`, and `--validate-config`. |
 | `--diff`                | `SESSION_A SESSION_B` | Compare findings between two scan session UUIDs in SQLite; prints new, resolved, and severity-changed rows. Exit **0** unless `--fail-on-new-high` and new **HIGH** findings exist (exit **1**). Unknown session UUID → exit **2**. Incompatible with `--web`, `--reset-data`, `--export-audit-trail`, and `--validate-config`. |
 | `--fail-on-new-high`    | *(flag)*          | With `--diff`: exit **1** when `SESSION_B` has any new **HIGH** finding vs `SESSION_A` (CI regression gate). |
-| `--export-dsar`         | `SESSION_ID`      | Export findings for one scan session as DSAR-oriented JSON (metadata-first; LGPD Art. 18 / GDPR Art. 15 framing). Print to **stdout** or use `--dsar-output PATH`. Unknown or empty session → empty `findings_by_source`, exit **0**. Incompatible with `--web`, `--reset-data`, `--export-audit-trail`, `--validate-config`, `--diff`, `--export-l1`, and `--export-l3`. |
+| `--export-dsar`         | `SESSION_ID`      | Export findings for one scan session as DSAR-oriented JSON (metadata-first; LGPD Art. 18 / GDPR Art. 15 framing). The SDK has no schema for this JSON; its version is the `schema_version` field. Print to **stdout** or use `--dsar-output PATH`. Unknown or empty session → empty `findings_by_source`, exit **0**. Incompatible with `--web`, `--reset-data`, `--export-audit-trail`, `--validate-config`, `--diff`, `--export-l1`, and `--export-l3`. |
 | `--dsar-output`         | `PATH`            | Write DSAR JSON to `PATH` instead of stdout. Requires `--export-dsar`. |
 | `--dsar-include-samples`| *(flag)*          | With `--export-dsar`: include raw sample fields from stored finding rows when present (SQLite stores metadata only by default). |
 | `--export-ropa`         | `SESSION_ID`      | **Pro+.** Export a Record of Processing Activities (RoPA) **evidence** workbook (`ropa_<session>.xlsx`) and JSON (`ropa_<session>.json`) for one session (GDPR Art. 30 / LGPD Art. 37 inputs). Built from scan metadata (data categories detected, where, sensitivity, norm tags); Art. 30(1)(a)–(g) fields the scan cannot know come from the optional `ropa:` config block, else `A COMPLETAR`. Evidence, not a legal conclusion; metadata only. Output directory: `--ropa-output` (default `report.output_dir`). Unknown session or a tier below Pro+ → exit **2**. See [§5.3](#53-ropa-evidence-export-pro). Incompatible with `--web`, `--reset-data`, `--export-audit-trail`, `--validate-config`, `--diff`, `--export-dsar`, `--export-sarif`, and the other export modes. |
 | `--ropa-output`         | `DIR`             | Directory for the RoPA files. Requires `--export-ropa`. |
 | `--export-sarif`        | `SESSION_ID`      | **Pro+.** Export findings for one session as **SARIF 2.1.0** (one rule per detector, level from sensitivity, locations from path/file or `schema.table.column`, stable fingerprint per finding; `baselineState` when a previous comparable session exists). Metadata only. Print to **stdout** or `--sarif-output PATH`. Unknown session or a tier below Pro+ → exit **2**. Incompatible with the same modes as `--export-ropa`. |
 | `--sarif-output`        | `PATH`            | Write SARIF to `PATH` instead of stdout. Requires `--export-sarif`. |
-| `--export-l1`           | `SESSION_ID`      | Export findings for one scan session as an L1 **metadata_manifest** JSON (SDK contract pin; metadata only — never raw samples). Reads existing SQLite (no re-scan). Print to **stdout** or `--l1-output PATH`. Unknown or empty session → empty `findings`, exit **0**. Contract violation → abort, exit **1** (fail-closed). Incompatible with `--web`, `--reset-data`, `--export-audit-trail`, `--validate-config`, `--diff`, `--export-dsar`, `--export-l3`, and `--export-findings-sink`. |
+| `--export-l1`           | `SESSION_ID`      | Export findings for one scan session as an export level L1 **metadata_manifest** JSON (SDK contract pin; metadata only — never raw samples). Reads existing SQLite (no re-scan). Print to **stdout** or `--l1-output PATH`. Unknown or empty session → empty `findings`, exit **0**. Contract violation → abort, exit **1** (fail-closed). Incompatible with `--web`, `--reset-data`, `--export-audit-trail`, `--validate-config`, `--diff`, `--export-dsar`, `--export-l3`, and `--export-findings-sink`. |
 | `--l1-output`           | `PATH`            | Write L1 metadata_manifest JSON to `PATH` instead of stdout. Requires `--export-l1`. |
 | `--export-findings-sink`| `SESSION_ID`      | Echo findings for one session from local SQLite to the configured **findings_sink** (SQL = Pro, MongoDB = Enterprise). Metadata-only by default. If `findings_sink.include_sample_content: true`, also pass `--allow-sample-export` (LGPD Art. 46) or exit **1**. Sink errors on the CLI exit **1**; missing tier exits **2**. Incompatible with `--web`, `--reset-data`, and other export modes. |
 | `--allow-sample-export` | *(flag)*          | With `--export-findings-sink`: operator acknowledgement to include `sample_content` when YAML opts in. Never implied. |
-| `--export-l3`           | `SESSION_ID`      | Export grant-scoped L3 **transformed_rows** JSON (SDK pin; INPUT rows carry raw `value`). Requires `--l3-grant`. Default is **ephemeral stdout/pipe**; disk write only with **`--l3-persist PATH`**. POSIX persist is owner-only mode `0600`. Windows: apply with `icacls`, verify with well-known SIDs (locale-independent). **SYSTEM** (`S-1-5-18`) and **Administrators** (`S-1-5-32-544`) typically remain — that is **not** POSIX `0600`. **OWNER RIGHTS** (`S-1-3-4`) is owner-equivalent. Unproven containment (including failed SID translation) → exit **5** (file removed) unless **`--l3-allow-unprotected`** (audit `containment`: `not_enforced`). Paid (not Community) — Community or missing grant → exit **3**. Column outside the grant → exit **4**. Per-column cap `--l3-max-rows` (default 100, hard max 10000). Audit JSON on **stderr** (grant id, columns, counts, optional `containment` — never cells). Incompatible with `--web`, `--reset-data`, `--export-audit-trail`, `--validate-config`, `--diff`, `--export-dsar`, and `--export-l1`. |
+| `--export-l3`           | `SESSION_ID`      | Export grant-scoped, export level L3 **transformed_rows** JSON (SDK pin; INPUT rows carry raw `value`). Requires `--l3-grant`. Default is **ephemeral stdout/pipe**; disk write only with **`--l3-persist PATH`**. POSIX persist is owner-only mode `0600`. Windows: apply with `icacls`, verify with well-known SIDs (locale-independent). **SYSTEM** (`S-1-5-18`) and **Administrators** (`S-1-5-32-544`) typically remain — that is **not** POSIX `0600`. **OWNER RIGHTS** (`S-1-3-4`) is owner-equivalent. Unproven containment (including failed SID translation) → exit **5** (file removed) unless **`--l3-allow-unprotected`** (audit `containment`: `not_enforced`). Paid (not Community) — Community or missing grant → exit **3**. Column outside the grant → exit **4**. Per-column cap `--l3-max-rows` (default 100, hard max 10000). Audit JSON on **stderr** (grant id, columns, counts, optional `containment` — never cells). Incompatible with `--web`, `--reset-data`, `--export-audit-trail`, `--validate-config`, `--diff`, `--export-dsar`, and `--export-l1`. |
 | `--l3-grant`            | `PATH`            | JSON grant for `--export-l3`: `grant_id`, `target`, `table`, `columns` (never `*` / whole table). Optional `request_columns` must be a subset. |
 | `--l3-persist`          | `PATH`            | Explicitly persist L3 JSON (raw values) to `PATH`. Omitted = stdout only. Requires `--export-l3`. Not a default. POSIX: `0600`. Windows: apply with `icacls`; verify with well-known SIDs (locale-independent — not display names). Privileged SYSTEM/Administrators (`S-1-5-18` / `S-1-5-32-544`) may remain; OWNER RIGHTS (`S-1-3-4`) counts as the owner. Containment not proven → exit **5**. |
 | `--l3-allow-unprotected`| (flag)            | With `--l3-persist`: keep the file if containment cannot be proven; stderr audit sets `containment` to `not_enforced`. Declared degradation — never silent. Requires `--export-l3` and `--l3-persist`. |
@@ -54,6 +54,12 @@ The main entry point is `main.py`.
 | `--regenerate-report`   | `SESSION_ID`      | Regenerate Excel workbook + heatmap PNG for an existing session from SQLite (also writes `learned_patterns` when enabled). No re-scan, no `--web`. Unknown session → exit **2**. Incompatible with `--web`, `--reset-data`, `--export-audit-trail`, `--validate-config`, `--diff`, `--export-dsar`, and `--governance-report`. |
 | `--governance-report`   | `[PATH]`          | Write a Governance Lens GRC Markdown report from SQLite (pandoc-ready). Optional `PATH`; default under `report.output_dir`. Use `--session` to pick a session; otherwise the latest session is used. Requires `governance.enabled: true` and Pro+ tier. Prints output path on stdout. No re-scan. Incompatible with `--web` and other export modes (exit **2**). |
 | `--session`             | `SESSION_ID`      | Scan session UUID for session-scoped exports. Required with `--export-remediation-manifest`; optional with `--governance-report`. |
+| `--export-remediation-manifest` | `PATH`    | Write a remediation-plugin JSON manifest (schema v1) for `--session` to `PATH`. Metadata only: no raw PII, no credentials. Enterprise feature (open in `licensing.mode` off / OPEN). Incompatible with `--web`, `--reset-data`, `--export-audit-trail`, `--export-dsar`, `--validate-config`, `--diff`, and `--regenerate-report`. |
+| `--hub-report`          | `OUTPUT.xlsx`     | Multi-instance hub (Enterprise): write one consolidated Excel report from the nodes in `hub.nodes`. Exit **0** all nodes, **2** partial, **1** none. See the hub section below. |
+| `--hub-overwrite`       | *(flag)*          | With `--hub-report`: replace `OUTPUT.xlsx` if it already exists. |
+| `--progress`            | *(flag)*          | Emit periodic scan progress to stderr. When omitted, `scan.progress` in config decides (on unless disabled). |
+| `--no-progress`         | *(flag)*          | Turn off the progress lines for this run. |
+| `--version`             | *(flag)*          | Show the product version and exit; no scan and no API. |
 | `--reset-data`          | *(flag)*          | Dangerous maintenance operation: wipe all scan sessions, findings and failures from SQLite, delete generated reports/heatmaps under `report.output_dir`, and record the wipe in `data_wipe_log`. Does not start a scan.                                                             |
 | `--reconcile-integrity-anchor` | *(flag)* | After an official `pip`/`pipx` upgrade, re-baseline SQLite integrity hashes. **Requires** `--confirm-upgrade-to=<installed-version>` matching the running package version. Does **not** auto-reconcile when `release_label` changes (bypass surface). Hash mismatch without this command stays `tampered`/`-alpha`. Incompatible with `--web`, `--reset-data`, scans, and exports. |
 | `--confirm-upgrade-to`  | `VERSION`         | Installed version string the operator confirms with `--reconcile-integrity-anchor` (must equal `_package_version()`). Either both flags or neither. |
@@ -63,7 +69,7 @@ The main entry point is `main.py`.
 | `--scan-compressed`     | *(flag)*          | One-shot override: enable archive scanning as if `file_scan.scan_compressed` were true (zip, tar, 7z, …).                                                                                                                                                                           |
 | `--content-type-check`  | *(flag)*          | One-shot override: enable magic-byte / content-type inference as if `file_scan.use_content_type` were true (extension vs true format — simple cloaking). Does **not** dispatch compressed archives; a lying archive extension still records `archive_type_mismatch` instead of expanding. |
 | `--scan-stego`          | *(flag)*          | One-shot override: enable rich-media stego **hints** as if `file_scan.scan_for_stego` were true (byte-entropy heuristic on image/audio/video — not proof of hidden data). May increase reads on those files.                                                                                                |
-| `--scan-stdin`          | *(flag)*          | Opt-in pre-LLM text scan: read text from stdin and emit JSON with finding classes and counts only (never matched values). Max input size: 10MB. Returns empty JSON object if no PII detected. Not compatible with `--web`. |
+| `--scan-stdin`          | *(flag)*          | Opt-in pre-LLM text scan: read text from stdin and emit JSON with finding classes and counts only (never matched values). Max input size: 10MB. Prints `{"findings": []}` if no PII is detected. Not compatible with `--web`. |
 | `--jurisdiction-hint`   | *(flag)*          | Opt-in for this run: enable heuristic jurisdiction notes on the Excel **Report info** sheet (e.g. US-CA CCPA/CPRA, Colorado, Japan APPI) when metadata signals suggest possible relevance. Not a legal conclusion. Same effect as `report.jurisdiction_hints.enabled: true` for this process; stores the opt-in on the session. |
 | `--validate-crypto`     | *(flag)*          | Opt-in for this run: enable strong-crypto / controls validation wiring (`scan.validate_crypto`). Off by default. Phase 1 wires the flag and gates existing coarse crypto-signal collection; full per-connector TLS checks and anonymisation heuristics land in later phases. CLI overrides config when this flag is set. Same opt-in via dashboard checkbox or `POST /scan` / `POST /scan_database` with `"validate_crypto": true`. |
 <!-- markdownlint-enable MD060 -->
@@ -85,9 +91,11 @@ These features ship in epic **#2410** and are described in the design **`docs/de
 
 **Configuration today:** the lenses run **automatically on the main SQL scan path** for `postgresql` / `postgres` targets when licensing allows — set `licensing.mode: open` (default in lab) or `licensing.effective_tier: enterprise` (or OPEN-tier equivalent). There is **no** separate `scan.postgres_*` YAML block yet. Deep-dive: [TECH_GUIDE.md — T1 PostgreSQL features](TECH_GUIDE.md#t1-postgresql-features-posture-storage-inventory-rag-detector) ([pt-BR](TECH_GUIDE.pt_BR.md#t1-postgresql-features-posture-storage-inventory-rag-detector)).
 
-**PostgreSQL variants (T1.7):** On a `postgresql` target you may set `variant: redshift` or `variant: citus` so column sampling uses the T1.2 dialect branches (Redshift: LIMIT-only; Citus: PostgreSQL-compatible probes). The SQLAlchemy driver stays `postgresql`; `SET LOCAL statement_timeout` still applies on the pooled connection.
+**PostgreSQL variants:** on a `postgresql` target you may set `variant: redshift` or `variant: citus`. `variant: redshift` and `variant: citus` both sample with `LIMIT` only. The SQLAlchemy driver stays `postgresql`; `SET LOCAL statement_timeout` still applies on the pooled connection.
 
-### T1.3 — Posture / exposure lens (Enterprise)
+**pgvector columns:** Columns with `udt_name = 'vector'` are not sampled and produce no finding. If the type cannot be read from the catalog, the column is not skipped, unless its declared type is `vector`.
+
+### Posture / exposure lens (Enterprise)
 
 The **posture lens** (`core/postgres_posture.py`) runs after a SQL scan and enriches `data_source_inventory.raw_details` with three sub‑payloads: **exposure** (tables with RLS flagged `public_readable`), **RAG** (tables with `vector` + `text` columns), and **Storage phase A** (Supabase bucket metadata). It is **read‑only on the PostgreSQL catalog**: it queries `pg_class`, `pg_policies`, `pg_proc`, and `information_schema.table_privileges` using the same read‑only driver the `SQLConnector` already holds — no credential amplification, no schema change, no migration.
 
@@ -96,13 +104,9 @@ The **posture lens** (`core/postgres_posture.py`) runs after a SQL scan and enri
 - **Fail‑soft contract:** every lens query lives in its own `try/except Exception`; a failure turns the status to `unavailable` with `error` set to the exception class name (never the cell message, per the #2370 pattern). The other two lenses continue unaffected.
 - **Catalog queries only:** the lens never reads user data — it reads only catalog metadata (`pg_class.relrowsecurity`, `pg_policies.qual`, `information_schema.table_privileges.grantee = 'PUBLIC'`). The `public_readable` flag means “row‑level security is off or the `PUBLIC` role holds a grant: any role with access reads every row. It is internet exposure only where an API layer (for example Supabase PostgREST) serves the table. This report is evidence, not a legal conclusion.” (fixed note in the report sheet).
 
-**Perguntas em aberto (para o PM; suposição adotada entre parênteses):**
+**Current behaviour:** the marker is called `public_readable` on every PostgreSQL target, Supabase or not. The posture step runs whenever the license allows it. On a resumed scan, tables finished before the interruption are not covered again, and the result says so (`partial_resume`).
 
-- **Q1** (cliente/produto) O marcador `public_readable` deve continuar com esse nome em Postgres não‑Supabase, ou o relatório deve mostrar o fato (“RLS off”, “PUBLIC grant”) em vez do rótulo? (Adotada: rótulo do T1.3 como está + nota fixa na aba. Se a resposta for “fato”, muda o módulo T1.3 e as colunas da aba: R2.)
-- **Q2** (produto) Com a licença permitindo, a postura roda sempre ou só com opt‑in no config? (Adotada: sempre que o tier permite, como pede o aceite da #2432. Se for opt‑in, acrescenta‑se uma chave de config lida em `postgres_posture_allowed` e um DT.)
-- **Q3** (técnica) Na retomada, cobrir as tabelas concluídas antes lendo os achados HIGH da sessão no banco? (Adotada: não; `partial_resume` declarado.)
-
-### T1.4 — Supabase Storage inventory (Enterprise)
+### Supabase Storage inventory (Enterprise)
 
 Phase A of Supabase Storage inventory (`core/postgres_storage_inventory.py`) reads `storage.buckets` metadata columns and a sample of `storage.objects` metadata — **never** object bodies. It is **fail‑soft by design**: a missing `storage` schema, a catalog error or an HTTP failure means “no row / empty page”, never a broken scan. Phase B (content via the Storage API) is out of scope for this acceptance suite.
 
@@ -110,16 +114,16 @@ Phase A of Supabase Storage inventory (`core/postgres_storage_inventory.py`) rea
 - **Buckets catalog query:** `_BUCKETS_QUERY` selects `id`, `name`, `public`, `file_size_limit`, and `allowed_mime_types` from `storage.buckets` (matches current Supabase schema; acceptance fixtures aligned on this branch). Phase B object-body collection via the Storage API remains outside posture phase A.
 - **Fail‑soft contract:** `_fetch_all` catches any exception and returns `[]`; `_require_supabase_host` raises `ValueError` if the host is not `*.supabase.co`; REST paths stream-read with byte caps (review #2415) and abort before buffering past the cap.
 
-### T1.5 — RAG / pgvector table detector (Enterprise)
+### RAG / pgvector table detector (Enterprise)
 
-The RAG detector (`core/rag_table_detector.py`) flags tables that have both a `vector` column (`udt_name = 'vector'`) and a text/varchar/bytea sibling column on the same table (the “embedding + content” pattern). It reuses `core/postgres_exposure_lens.py` from T1.3 for the RLS / permissive-policy signal. The detector is **call‑scoped**: every invocation without the `exposure_lens` parameter always uses the canonical default module, never the lens a previous call left behind (review #2416).
+The RAG detector (`core/rag_table_detector.py`) flags tables that have both a `vector` column (`udt_name = 'vector'`) and a text/varchar/bytea sibling column on the same table (the “embedding + content” pattern). It reuses `core/postgres_exposure_lens.py` for the RLS / permissive-policy signal. The detector is **call‑scoped**: every invocation without the `exposure_lens` parameter always uses the canonical default module, never the lens a previous call left behind (review #2416).
 
 - **Enterprise tier:** the feature is behind the `postgres_exposure_lens` Enterprise key; in mode `open` it runs by default; in restricted tiers it is gated by `effective_tier`.
 - **Positive case:** a table with columns `embedding vector(1536)` and `content text` is flagged as a RAG table; the detector also identifies the text column (the one that goes to `scan_column`), never the vector column.
 - **Negative cases:** a vector‑only table (no text sibling) is not flagged; a text‑only table (no vector column) is not flagged.
 - **Call‑scope dependency injection:** the detector accepts an `exposure_lens` parameter (or a constructor / module‑level setter) so the QA test can inject a stub; a call without the parameter always uses the canonical default module, never the lens left behind by a previous call.
 
-### T1.5b — Vector exposure probe (opt‑in, issue #2488)
+### Vector exposure probe (opt-in, issue #2488)
 
 Root YAML block `vector_probe:` is **off by default** (`enabled: false`). When enabled, the postgres posture step (after column findings are stored for the same target) augments each **RAG** row in `postgres_posture.rag.tables` and the **PostgreSQL exposure** Excel sheet:
 
@@ -131,12 +135,6 @@ Root YAML block `vector_probe:` is **off by default** (`enabled: false`). When e
 Set `embedding_url: stub://8` for lab/demo without HTTP. HTTPS embedding endpoints are operator‑side; the product does not ship vendor credentials.
 
 **Evidence, not conclusion:** a high similarity score does not prove sensitive data in embeddings; a low score does **not** certify a “clean” vector column. See `core/vector_exposure_probe.py` disclaimer. Demo: `scripts/demo_vector_probe.py` with `DATABASE_URL` after applying `tests/fixtures/pgvector_synthetic/schema.sql`.
-
-**Perguntas em aberto (para o PM; suposição adotada entre parênteses):**
-
-- **Q1** (cliente/produto) O marcador `public_readable` deve continuar com esse nome em Postgres não‑Supabase, ou o relatório deve mostrar o fato (“RLS off”, “PUBLIC grant”) em vez do rótulo? (Adotada: rótulo do T1.3 como está + nota fixa na aba. Se a resposta for “fato”, muda o módulo T1.3 e as colunas da aba: R2.)
-- **Q2** (produto) Com a licença permitindo, a postura roda sempre ou só com opt‑in no config? (Adotada: sempre que o tier permite, como pede o aceite da #2432. Se for opt‑in, acrescenta‑se uma chave de config lida em `postgres_posture_allowed` e um DT.)
-- **Q3** (técnica) Na retomada, cobrir as tabelas concluídas antes lendo os achados HIGH da sessão no banco? (Adotada: não; `partial_resume` declarado.)
 
 ### Enterprise remediation plugin (optional)
 
@@ -205,8 +203,6 @@ Manual echo (same as `uv run python scripts/export_findings_to_sink.py SESSION`)
 python main.py --config config.yaml --export-findings-sink <session_id>
 ```
 
-### Outcomes
-
 ## Zero-config demo (`--demo`)
 
 ```bash
@@ -234,7 +230,7 @@ python main.py --config config.yaml --tenant "Acme Corp" --technician "Alice V."
 - Loads config, runs a full audit of all targets (databases, filesystems, APIs, shares as configured).
 - Creates a new session (UUID + timestamp), writes findings to the local SQLite DB (including optional `tenant_name` and `technician_name`), then generates the Excel report (and heatmap) for that session.
 - **Output:** Console prints runtime trust `INFO` lines (stdout + stderr), then `Scan session: <session_id>` and `Report written: <path>` (or "No findings to report."). If trust is unexpected, the CLI explicitly warns: **THERE IS SOMETHING DIFFERENT AND UNEXPECTED IN THIS RUNTIME**.
-- Report path is under `report.output_dir` from config (default: current directory). File name: `Relatorio_Auditoria_<session_id>.xlsx` (and `heatmap_<session_id>.png`).
+- Report path is under `report.output_dir` from config (default: current directory). The folder is created if it does not exist. File name: `Relatorio_Auditoria_<session_id>.xlsx` (and `heatmap_<session_id>.png`).
 - Report now includes a **Data source inventory** sheet with best-effort source metadata (target, source type, product/version, API/protocol hint, transport security hint, raw details).
 
 ### Optional OpenTelemetry (opt-in)
@@ -364,9 +360,11 @@ Pre-built images are on Docker Hub: `fabioleitao/data_boar:latest` ([hub.docker.
 - **Authentication:** By default the API does not require authentication; secure it at the reverse proxy or network level if exposed. You can optionally enable a shared API key: set `api.require_api_key: true` and either `api.api_key` (avoid committing secrets) or `api.api_key_from_env: "VAR"` with the variable set **before** process start — see **[API_KEY_FROM_ENV_OPERATOR_STEPS.md](ops/API_KEY_FROM_ENV_OPERATOR_STEPS.md)**. **Step-by-step (key + HTTPS, Let’s Encrypt, lab certs):** **[SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.md](ops/SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.md)** ([pt-BR](ops/SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.pt_BR.md)). **For production we recommend `require_api_key: true` plus `api_key_from_env`** so the secret never lives in tracked YAML.
 - **Auth failure throttle (#2078):** with `require_api_key` on, failed attempts from one client address are limited. The default is 5 failures in 60 seconds (`api.auth_failure_throttle.max_failures` and `window_seconds`). `enabled: false` turns the limit off. Over the limit the response is **429** with `Retry-After`. Every **401** and **429** is an Audit Trail record: time, method, path, source, and reason. The record does not include the key. `main.py --web` refuses a configured key shorter than 32 characters (`openssl rand -hex 32`). The source address is the direct peer unless that peer is listed in `api.trusted_proxy_cidrs`.
 - **WebAuthn session cookie (#2079), default change:** the cookie lasts **12 hours** and uses `SameSite=Strict`. A cookie-authenticated `POST`, `PUT`, `PATCH`, or `DELETE` must send `Origin` equal to `api.webauthn.origin` (plus optional `api.webauthn.additional_origins`) or `Sec-Fetch-Site: same-origin`. `X-API-Key` and Bearer skip that check. Logout invalidates every session for that user.
+- **WebAuthn pending requests:** a registration or sign-in that was started and not finished stays pending for 5 minutes. The limits are 32 pending requests per client address and 4096 per kind (registration and sign-in are counted apart). Over a limit, the new request gets **HTTP 429** with `Retry-After`; requests already in progress are kept. These limits are fixed, not config keys.
 - **WebAuthn (optional — Phase 1 JSON API + Phase 1b HTML session):** When **`api.webauthn.enabled: true`**, set the environment variable named by **`api.webauthn.token_secret_from_env`** (default **`DATA_BOAR_WEBAUTHN_TOKEN_SECRET`**) **before** starting the process; startup fails if the secret is missing. This enables **vendor-neutral** passkey registration/authentication JSON endpoints under **`/auth/webauthn/`** (open-source **`webauthn`** library on PyPI — not Bitwarden- or Microsoft-specific). **`api.require_api_key` does not apply** to these paths or to **`GET /{locale}/login`** (so you can open the sign-in page when a global API key is on). **First passkey bootstrap (#1553):** registering the **first** credential **always** requires a valid **`X-API-Key`** / Bearer (configure **`api.api_key`** or **`api.api_key_from_env`**). There is no loopback key-free exemption — same-host reverse proxies commonly present every client as **`127.0.0.1`**. Authentication ceremonies (sign-in after a passkey exists) stay key-free on these paths. Align **`api.webauthn.origin`** and **`api.webauthn.rp_id`** with the browser URL (HTTPS recommended). Credentials persist in SQLite (`webauthn_credentials`); **`--reset-data` / wipe** clears them. **After at least one passkey is registered**, locale-prefixed dashboard pages (**`/`, `/config`, `/reports`, `/assessment`, …**) require a valid WebAuthn session cookie unless you only visit **`help`**, **`about`**, or **`login`** (GET). Use **`/{locale}/login`** in the browser ( **`/static/webauthn-login.js`** ) to register or sign in; mutating HTML forms (**`POST …/config`**, **`POST …/assessment`**) **always** require a signed **CSRF** synchronizer token (**#1231** — independent of whether the WebAuthn gate is active; optional stable key via **`DATA_BOAR_HTML_CSRF_SECRET`**, else the WebAuthn token secret when set, else a process-ephemeral secret). Optional **per-route RBAC** (next bullet; **#86** Phase **2**) layers on top when enabled. See **[ADR 0033](adr/ADR-0033-webauthn-open-relying-party-json-endpoints.md)**.
 - **RBAC (optional — Phase 2, Pro+ `dashboard_rbac`):** When **`api.rbac.enabled: true`** and the effective tier allows **`dashboard_rbac`** (`licensing.effective_tier` in YAML, or JWT **`dbtier`** when enforcement is on — same as other tier-gated features), protected routes require **named roles**: `admin` (all), `dashboard`, `scanner`, `reports_reader`, `config_admin`, and **`audit_logs.read`** for **`GET /logs`** / **`GET /logs/{session_id}`**. **`GET`/`POST /{locale}/config`** requires **`config_admin`** or **`admin`** (#414). The **global API key** (when present and matching) receives **`api.rbac.api_key_roles`**; WebAuthn sessions use the **`roles_json`** column on the matching `webauthn_credentials` row (JSON array of role names), or **`api.rbac.default_roles`** when **`roles_json`** is unset. **401** if no principal; **403** if roles are insufficient. When RBAC is **not** active, `/logs` follows the same posture as `/findings` / `/report` (still gated by `api.audit_logs.enabled` / directory, and by **`api.require_api_key`** when that flag is on). **`GET /status`** and **`GET /health`** include **`enterprise_surface.access_surface.rbac`** (`enabled` vs `not_implemented`). **Community** tier cannot enable in-product RBAC; use **`require_api_key`**, reverse-proxy, or network controls. See the internal plan file **`PLAN_DASHBOARD_REPORTS_ACCESS_CONTROL.md`** (listed under **Internal and reference** in `docs/README.md`; GitHub **#86**); enterprise **SSO/OIDC** remains Phase **3**.
 - **Recommended practice for the configuration page (optional):** if your team has separate roles, give `config_admin` to the people who already look after the targets and their credentials, and use a read-only account for each target. When the address of a target changes, review its saved password too: a masked password is kept on save, and the next scan uses it with the new address. None of this is required. A small team, or one person doing everything, can use the product without it.
+- **Hidden values on the configuration page:** secrets appear as `# REDACTED - set via env or vault`, including an unquoted secret that YAML reads as a number or a date. On save, a value left hidden or blank keeps the current secret. Entries in a list are matched by `name` or `id`, never by position. If a hidden value does not match exactly one current entry (for example, after you rename an entry), the save is refused with *Config not saved* and the path of the key. Type the real value there, or restore the entry's original name.
 - **`GET /health` (always public):** Intended for load balancers and orchestrators. The body is exactly `{"status":"ok"}` (#2077). **No** `X-API-Key` / Bearer header is required or checked. License, `dashboard_transport`, `enterprise_surface`, canonical **`trust_state`** / **`trust_reasons`** / **`output_confidence`**, and **`integrity`** are on authenticated **`GET /status`**. When the anchor cannot be read, **`integrity.error`** is the **exception class name only** (`type(e).__name__` — #1721); `str(e)` stays in the operator log via **`SanitizeLogFilter`**.
 - **All other HTTP routes** (HTML pages, `GET /status`, `POST /scan`, locale-prefixed dashboard paths such as `GET /en/config`, OpenAPI `/docs`, etc.): when `require_api_key` is true and a key is configured, send **X-API-Key** or **Authorization: Bearer &lt;key&gt;**. **401** = missing or invalid key. **503** = `require_api_key` is true but no key could be resolved (fix config/env). **`main.py --web` refuses to start (exit code 2)** in that misconfiguration so you do not accidentally expose an open dashboard.
 - **Rollout:** Inventory API clients (scripts, cron, CI, probes), enable **staging** first with TLS + API key where applicable, then production with a short compatibility window if needed — **[SECURE_BY_DEFAULT_BLOCKERS_AND_MIGRATION.md](ops/SECURE_BY_DEFAULT_BLOCKERS_AND_MIGRATION.md)**. After enabling HTTPS or plaintext HTTP explicitly, use **`GET /status`** and **`--export-audit-trail`** (`dashboard_transport` in the JSON) to verify posture. **`GET /health`** only reports liveness.
@@ -411,9 +409,10 @@ The **Start scan** button sends `POST /scan` and triggers a **full audit of all 
 
 | Method  | Endpoint                            | Purpose                                                                                                                                                |
 | ---     | ---                                 | ---                                                                                                                                                    |
-| `POST`  | `/scan` or `/start`                 | Start a full audit in the background. Returns `session_id`. **Requires** `Content-Type: application/json` (empty `{}` is enough) — otherwise **HTTP 415**. `Sec-Fetch-Site: cross-site` → **HTTP 403**. Optional JSON body: `tenant`, `technician`, `scan_compressed`, `content_type_check`, `scan_for_stego`, `jurisdiction_hint` (booleans for run-local toggles). **HTTP 409** if a scan is already running in this process. |
+| `POST`  | `/scan` or `/start`                 | Start a full audit in the background. Returns `session_id`. **Requires** `Content-Type: application/json` (empty `{}` is enough) — otherwise **HTTP 415**. `Sec-Fetch-Site: cross-site` → **HTTP 403**. Optional JSON body: `tenant`, `technician` (text) and the run-local booleans `scan_compressed`, `content_type_check`, `scan_for_stego`, `jurisdiction_hint`, `validate_crypto` (turns on `scan.validate_crypto` for this run) and `scheduled` (marks a scheduler-triggered scan; needs the Pro+ feature `scheduled_scans`, otherwise the request is refused). **HTTP 409** if a scan is already running in this process. |
 | `POST`  | `/scan_database`                    | One-off scan of a single database (body: name, host, port, user, password, database, driver, optional tenant/technician, optional `jurisdiction_hint`). Returns `session_id`. **HTTP 409** if a scan is already running in this process. |
-| `POST`  | `/scan-text`                        | Pre-LLM text scan: returns finding classes and counts only (never matched values). Max input size: 10MB. Returns empty object if no PII detected. **Requires** `Content-Type: application/json`. Optional `POST /scan` JSON fields `tenant`, `technician` ignored. |
+| `POST`  | `/scan-text`                        | Pre-LLM text scan. JSON body: `{"text": "..."}`. Returns finding classes and counts only (never matched values), e.g. `{"findings": [{"category": "EMAIL", "count": 2}]}`, or `{"findings": []}` when nothing is found. **Off by default:** set `api.scan_text: true`, otherwise **HTTP 404**. **Requires** `Content-Type: application/json` (**HTTP 415** otherwise). **HTTP 413** above 10 MB and **HTTP 429** above `rate_limit.scan_text_per_minute` (default 30). Creates no scan session. |
+| `POST`  | `/scan_pdf`                         | Pro+ executive PDF export gate (`report_pdf` feature). Reads no request body. Requires a license tier with `report_pdf` (**HTTP 403** otherwise). Returns **HTTP 202** with `{"status": "accepted", "feature": "report_pdf"}`; it does **not generate a PDF** yet. |
 | `GET`   | `/status`                           | Current run state: `running`, `current_session_id`, `findings_count`, plus canonical **`trust_state`** / **`trust_reasons`** / **`output_confidence`**, `runtime_trust`, **`detection_prefilter`** (#1411), `dashboard_transport`, `enterprise_surface`, and **`maturity_assessment_integrity`** (HMAC summary for POC questionnaire rows when configured). |
 | `GET`   | `/report`                           | Download the **last generated** Excel report (or generate from last session if none).                                                                  |
 | `GET`   | `/heatmap`                          | Download the **last generated** heatmap PNG (sensitivity/risk heatmap for the most recent session).                                                    |
@@ -654,7 +653,7 @@ If you run behind a reverse proxy or have special network constraints, you can s
 You can **bootstrap `targets`** from a **canonical CSV** (for example an export from a spreadsheet) and emit a **YAML fragment** to paste under `targets:` or save as a separate file for review. This does **not** live-merge into an existing config file; operators merge manually or with their own tooling.
 
 - **Script:** `uv run python scripts/scope_import_csv.py <file.csv>` writes YAML to stdout; `-o out.yaml` writes a file. `--no-merge-hint` omits the leading comment block.
-- **Required column:** `type` (e.g. `filesystem`, `postgresql`, `mysql`, `database`, `smb`, `nfs`). Header names are matched case-insensitively; spaces become underscores.
+- **Required column:** `type` (e.g. `filesystem`, `postgresql`, `mysql`, `database`, `smb`, `nfs`). Header names are matched case-insensitively; spaces become underscores. The separator may be `,` or `;`, detected from the header row. An invalid `port` stops the import and names the line.
 - **Common columns:** `name`, `path`, `host`, `port`, `database`, `driver`, `user`, `pass_from_env`, `user_from_env`, `share`, `domain`, `export_path`, `recursive`, plus optional breadcrumbs: `asset_id`, `hostname`, `ip`, `tags` (use `|` or `;` to separate multiple values), `path_hints`, `port_hints`, `source_system`, `source_export_type`, `confidence`. Optional metadata is stored under each target’s `scope_import` key.
 - **Secrets:** Prefer `pass_from_env` / `user_from_env` in the CSV; **do not** put live passwords in the CSV file.
 - **Privacy:** Exports may contain sensitive infrastructure metadata—handle like config (permissions, no accidental commits). See [SECURITY.md](../SECURITY.md).
@@ -1019,14 +1018,17 @@ targets:
     host: "127.0.0.1"
     port: 6379
     # pass: "secret"                 # optional AUTH
+    # user: "scanner"                # optional ACL user (Redis 6+)
     allow_private_networks: true     # required for loopback / RFC1918 (same SSRF guard as other TCP targets)
 ```
 
 Install the optional extra: `uv pip install -e ".[nosql]"`.
 
-**What is scanned:** `SCAN` collects up to **`file_scan.sample_limit`** keys (engine default **5** when the YAML key is omitted). Key **names** in that window are joined as **shared** context for name-based detection (cross-key co-occurrence). If a key name stays **LOW** (and is not `SUGGESTED_REVIEW`), the connector samples the **payload** by Redis **`TYPE`**: **string** `GET`, **hash** `HSCAN`, **list** `LRANGE`, **set** `SSCAN`, **zset** `ZRANGE`, **stream** `XRANGE`. Other types are **not** treated as `unreachable`; they increment **`scan_failures`** with reason **`redis_value_not_sampled`** and a JSON detail (`keys_discovered`, `keys_name_classified`, `values_sampled`, `value_not_sampled_by_type`). Value preview is `str(raw)[:500]`. Findings use `table_name="keys"` and `column_name=<key>`.
+**What is scanned:** `SCAN` collects up to **`file_scan.sample_limit`** keys (engine default **5** when the YAML key is omitted). Key **names** in that window are joined as **shared** context for name-based detection (cross-key co-occurrence). If a key name stays **LOW** (and is not `SUGGESTED_REVIEW`), the connector samples the **payload** by Redis **`TYPE`**: **string** `GETRANGE` (first 2000 bytes), **hash** `HSCAN`, **list** `LRANGE`, **set** `SSCAN`, **zset** `ZRANGE`, **stream** `XRANGE`. Other types are **not** treated as `unreachable`; they increment **`scan_failures`** with reason **`redis_value_not_sampled`** and a JSON detail (`keys_discovered`, `keys_name_classified`, `values_sampled`, `value_not_sampled_by_type`). Value preview is `str(raw)[:500]`. Findings use `table_name="keys"` and `column_name=<key>`.
 
 **Constraint:** there is **no YAML key** for `value_sample_limit`. The engine passes `sample_limit` from `file_scan` and leaves payload sampling at the connector constructor default (**100**). TCP/SSRF pinning is the same as other outbound connectors.
+
+**MongoDB (`driver: mongodb`, same extra):** each field is scanned with its own values only, including nested fields and list items, reported by dotted path (`address.city`). A key that is itself data, such as an e-mail or a long number, appears as `*` in the path and its text is scanned. At most **1000** fields are read per collection; above that, `scan_failures` gets `limit_reached`. A collection that cannot be read is recorded (`permission_denied` or `error`) and the scan goes on with the next one.
 
 ### Targets: filesystem
 
@@ -1040,6 +1042,8 @@ Install the optional extra: `uv pip install -e ".[nosql]"`.
 ```
 
 No credentials. Uses `file_scan` settings (extensions, recursive, scan_sqlite_as_db, `sample_limit`, `file_sample_max_chars`) from config.
+
+**What is recorded when a file cannot be read:** each case becomes a row in `scan_failures`, so it never looks like a clean result. Unreadable or corrupted content records `archive_read_error`; a missing reader records `missing_optional_dependency`; a path the process cannot read records `permission_denied`; encrypted files record `encrypted_no_password` or `wrong_password`. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) (*Quick hints by failure reason*).
 
 ### Targets: APIs (REST) – Basic, Bearer, OAuth2, custom
 
@@ -1298,7 +1302,9 @@ Read-only **list + GET** against a **single bucket**, then the same file pipelin
 
 For **AWS only**, use `driver: s3` (virtual-hosted; do not set `endpoint_url` or `addressing_style` on that driver).
 
-The `object_storage` type uses **one driver per provider**; shipped drivers are `s3` and `s3_compatible`.
+The `object_storage` type uses **one driver per provider**; shipped drivers are `s3`, `s3_compatible` and `azure_blob`.
+
+**Reading the objects:** each object goes through the same `file_scan` pipeline as a local file, with the same limits (`max_inner_size`, `max_members`, `max_total_uncompressed`, `max_expansion_ratio`) and the same `file_passwords`. An object that is downloaded but not fully read records `extract_failed`, with the reason in the details, and does not count as scanned; findings already made are kept.
 
 ### Example — AWS S3 (tested against the real AWS service with synthetic data)
 
@@ -1333,7 +1339,7 @@ A container SAS (Shared Access Signature) with read and list only (`sp=rl`, `sr=
     sas_token_from_env: DATA_BOAR_AZURE_SAS_TOKEN
 ```
 
-Least privilege: a container SAS with only read (`r`) and list (`l`) permissions is enough for scanning and safer than an account key, because it cannot be used to overwrite or delete data. The SAS must use HTTPS only and have an expiry date. Only the SAS works today. `account_key_from_env` (Shared Key) has a known signing defect and is rejected by Azure ([#2369](https://github.com/DataBoar/data-boar/issues/2369)); Entra ID is not supported yet ([#2368](https://github.com/DataBoar/data-boar/issues/2368)).
+Least privilege: a container SAS with only read (`r`) and list (`l`) permissions is enough for scanning and safer than an account key, because it cannot be used to overwrite or delete data. The SAS must use HTTPS only and have an expiry date. Only the SAS was tested against the real service. `account_key_from_env` (Shared Key) is not verified against Azure ([#2369](https://github.com/DataBoar/data-boar/issues/2369)); Entra ID is not supported yet ([#2368](https://github.com/DataBoar/data-boar/issues/2368)).
 
 **Tested against the real Azure Blob Storage service on 2026-11-25** (session `882f4d7642da_20261125_172825`, see [#2312](https://github.com/DataBoar/data-boar/issues/2312#issuecomment-7177171006)) with synthetic data only, using a container SAS with `sp=rl`, `sr=c`, and `spr=https` scoped to the target container. Set `prefix:` when the SAS or listing scope requires it. Validate in your account before production.
 
@@ -1496,7 +1502,7 @@ Read-only Microsoft 365 reader through Graph. **Enterprise** tier. Core install 
 **Every key above is required except `auth.token_cache_path`; there is no default anywhere** (neither in the code nor in the configuration loader). A missing key stops the target before any network call with `config_error` "required key `<key>` is missing (sharepoint_online has no defaults)"; an invalid value fails the same way and cites the key (for example "graph.base_url must be an https URL with a path and no port, userinfo, query or fragment"). The only exception is the pair `root_folder` / `root_folder_id`: exactly one of them. The values shown are those of the Microsoft global cloud ([Graph national cloud deployments](https://learn.microsoft.com/en-us/graph/deployments)); for another cloud see [TECH_GUIDE.md](TECH_GUIDE.md#microsoft-365-via-graph). `--validate-config` reports the missing keys too.
 
 - **Sign-in:** OAuth device code, public client, **no client secret**. The reader prints the verification address and the code on standard error.
-- **Name filter and depth:** `include_names` lists exact, case-sensitive file names; any other file is neither downloaded, reported nor listed by `list_scope()`, and a similar name (`A.txt`, `a.txt.bak`, `xa.txt`) does not match. `[]` means no name filter and must be written explicitly. `max_depth: 1` reads only the files directly in `root_folder` and never enters a subfolder.
+- **Name filter and depth:** `include_names` lists exact, case-sensitive file names; any other file is neither downloaded, reported nor listed by `list_scope()`, and a similar name (`A.txt`, `a.txt.bak`, `xa.txt`) does not match. `[]` means no name filter and must be written explicitly. `max_depth: 1` reads only the files directly in `root_folder` and never enters a subfolder. Items left out by `max_depth` are recorded as `limit_reached`, with the count.
 - **Download hosts:** on 2026-11-17 a probe on a personal OneDrive saw `/content` answer `302` with a `Location` on `my.microsoftpersonalcontent.com`; the files downloaded from it without `Authorization` and their SHA-256 matched the local copies. `.files.1drv.com` and `.sharepoint.com` were **not observed** and stay hypotheses; add them only after seeing them in your environment.
 - **Optional token cache:** `auth.token_cache_path` is the only optional key. Absent, nothing is written anywhere and the refresh token lives in memory only (one device code per run). Present, the refresh token is kept in that file so the next run renews **without** a device code or a new MFA prompt, including a run without a terminal. Refused on Windows (no POSIX permissions). Rules and risk: [TECH_GUIDE.md](TECH_GUIDE.md#optional-refresh-token-cache).
 - **Who approves the hosts:** the login host and the Graph host come from the YAML, but the YAML does not approve them. The operator does, outside the YAML, through the existing credential host gate: with `DATA_BOAR_CREDENTIAL_STRICT=1`, both hosts must be in `DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS` (for the global cloud, `DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS=login.microsoftonline.com,graph.microsoft.com`), at load time and again when the scan starts; a YAML `allowed_hosts` can only narrow that list. **Without strict mode the gate does not run** (the same #2103 semantics as every other connector): the reader then checks only the host format, so production should set strict mode.
@@ -1550,6 +1556,87 @@ targets:
 ```
 
 **Every key is required; there is no default.** Top-level `root_folder` / `root_folder_id` and `auth.token_cache_path` are **rejected** in app-only mode (use `users.root_folder`). `users.user_ids` replaces `users.group_id` when `users.source: list`. Private key files must be mode `0600` outside any Git tree. Operator runbook: [M365_GRAPH_APP_ONLY_RUNBOOK.md](ops/M365_GRAPH_APP_ONLY_RUNBOOK.md). Governance: [M365_GRAPH_GOVERNANCE.md](ops/M365_GRAPH_GOVERNANCE.md).
+
+### Microsoft Graph mail (`type: exchange_online`)
+
+Read-only scan of Exchange Online message bodies and attachments through Microsoft Graph. **Enterprise** tier (`connector_exchange_online`). Sign-in is **app-only with a certificate**: there is no EWS, password, client secret or device code. Tested only against a simulated Graph, **not validated** on a real tenant.
+
+```yaml
+targets:
+  - name: exchange-mail
+    type: exchange_online
+    auth:
+      mode: app_only
+      tenant: 00000000-0000-0000-0000-000000000000      # your own values from here on
+      client_id: 00000000-0000-0000-0000-000000000000
+      login_host: login.microsoftonline.com
+      scopes: https://graph.microsoft.com/.default
+      credential:
+        type: certificate
+        certificate_path: /etc/databoar/m365/app-cert.pem
+        private_key_path: /etc/databoar/m365/app-key.pem
+        private_key_passphrase_from_env: null
+        certificate_sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+        assertion_lifetime_seconds: 300
+    graph:
+      base_url: https://graph.microsoft.com/v1.0
+    download_host_suffixes: [".sharepoint.com"]
+    mailboxes:
+      source: group                                     # group | list
+      group_id: 00000000-0000-0000-0000-000000000000
+      include_disabled: false
+      max_mailboxes: 100
+    messages:
+      page_size: 100
+      max_pages_per_mailbox: 1000
+      max_attachment_bytes: 26214400
+    include_names: []
+    max_file_bytes: 26214400
+    http_timeout_seconds: 30
+    throttle_max_wait_seconds: 60
+```
+
+**Every key is required; there is no default.** `python main.py --config config.yaml --validate-config` checks that the keys are present and, in strict mode, that the login and Graph hosts are approved. Values, the certificate and the permissions are checked only when the scan runs.
+
+| Key | Rule |
+| --- | --- |
+| `auth.mode` | `app_only` only. `auth.token_cache_path` and `headers` are rejected. |
+| `auth.scopes` | Exactly `https://<graph host>/.default`. |
+| `auth.credential.*` | Absolute paths, the SHA-256 of the certificate in DER form (64 hex digits) and an assertion lifetime of 60 to 600 seconds. `private_key_passphrase_from_env` is a variable name or `null`. |
+| `download_host_suffixes` | At least one suffix. Mail is read from the Graph host only, so the value does not widen this scan. |
+| `mailboxes.source` | `group` with `group_id`, or `list` with `mailbox_ids`. Object GUIDs only, never e-mail addresses. |
+| `mailboxes.max_mailboxes` | 1 to 100000. A group with more users than this ends the target with `config_error`. |
+| `messages.page_size` | 1 to 1000 messages per page. |
+| `messages.max_pages_per_mailbox` | 1 to 1000000. Also caps the attachment and group member listings. |
+| `messages.max_attachment_bytes`, `max_file_bytes` | Up to 2 GiB each. The smaller one applies to each attachment. |
+| `include_names` | Exact attachment file names; `[]` means no filter. |
+| `http_timeout_seconds`, `throttle_max_wait_seconds` | 1 to 600 each. |
+
+**Application permissions, with admin consent:**
+
+- `Mail.Read`, for bodies and attachments. `Mail.ReadBasic.All` does not give access to the body.
+- `GroupMember.ReadBasic.All`, only with `mailboxes.source: group`.
+- `User.Read.All`, only with `mailboxes.include_disabled: false`.
+
+`Mail.Read` lets the app read every mailbox in the tenant; the `mailboxes` block limits the reader, not the token. To limit the app itself, the Exchange administrator can use [RBAC for Applications](https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac), which Data Boar has not tested. Permission details: [Microsoft Graph permissions reference](https://learn.microsoft.com/en-us/graph/permissions-reference). Certificate steps: [M365_GRAPH_APP_ONLY_RUNBOOK.md](ops/M365_GRAPH_APP_ONLY_RUNBOOK.md).
+
+**What is read:** the body of each message in the mailbox, with no folder or date filter, and attachments with an extension in `file_scan.extensions` or with no extension. Findings go to **Filesystem findings**, with path `mailbox:<id>/message:<id>` and file name `body` or the attachment name.
+
+**What is not read, and not recorded:** subject, sender and recipients; attachments with another extension or outside `include_names`; group members that are not users, including nested groups; accounts confirmed as disabled.
+
+**What is recorded in `scan_failures`:**
+
+| Reason | When |
+| --- | --- |
+| `limit_reached` | A listing hit `messages.max_pages_per_mailbox` before its end. |
+| `skipped` | An attachment is over the size limit, or was listed without name, id or size. |
+| `permission_denied` | Graph refused a mailbox, a listing or an attachment. Also the count of mailboxes skipped because the account could not be confirmed as enabled. |
+| `throttled`, `unreachable` | Graph kept throttling or failing, or the network failed. |
+| `scope_violation` | Graph returned an unexpected listing or next-page link. |
+| `auth_failed` | The token was refused. |
+| `config_error` | A key in the target is invalid, or the certificate or private key could not be used, for example a wrong SHA-256, or a key inside a Git tree. A host with etckeeper makes `/etc` a Git tree. |
+
+A failure in one mailbox, message or attachment does not stop the others. The target ends early on `auth_failed` or `config_error`, after three requests in a row with no usable answer, or when the group listing fails.
 
 ### Global options (excerpt)
 
@@ -1611,14 +1698,14 @@ sql_sampling:
 
 **Scan inside compressed files (`scan_compressed`, `max_inner_size`, `max_depth`, aggregate budgets):** Enabling **`scan_compressed: true`** may **significantly increase run time, disk I/O and temporary space**. Use it only when you need to inspect contents of archives; when first enabling it, consider a smaller target scope (e.g. one directory or a limited set of paths). The **`max_inner_size`** value is validated and clamped to 1 MB–500 MB; if invalid or omitted, a safe default (10 MB) is used so that very large inner members are skipped. A member whose declared size exceeds **`max_inner_size`** records **`archive_budget_exceeded`** even when its extension is not in **`extensions`** (content is not examined). **`max_depth`** (default **3**, range **0–10**) controls the maximum recursion depth for nested archives (archives within archives); `max_depth: 0` disables nested archive scanning entirely; `max_depth: 1` scans top-level members and allows one level of nested archives inside them, `max_depth: 2` allows two levels, etc. **Aggregate budgets** (anti zip-bomb / DoS) always apply when scanning archives: **`max_members`** (default **1000**), **`max_total_uncompressed`** (default **1 GiB** of declared sizes), and **`max_expansion_ratio`** (default **200** = cumulative declared uncompressed total ÷ **root archive file size**). Exceeding any limit records **`scan_failures`** with reason **`archive_budget_exceeded`** and stops further members in that archive (fail-closed; no silent skip). Nested archives inside **zip**, **tar** and **7z** are recursively scanned up to `max_depth`, with the same rules in the three formats. Nested-archive detection runs **before** the `extensions` content filter and does not consult `extensions` or `compressed_extensions`: a nested archive is opened even when its extension is in neither list. Nested archives are detected by **magic bytes** (`zip`, `7z`, `gz`, `bz2`, `xz`); a `gz`/`bz2`/`xz` member whose name ends in a tar-family suffix (`.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tar.xz`, `.txz`) is opened as a compressed tar, and a member named `*.tar` is opened as a tar (tar has no magic bytes). Members with a dedicated document reader (`.docx`, `.xlsx`, `.pptx`, `.odt`, `.pdf`, …) are handed to the document reader, with their data, only when their extension is in `extensions`, at any depth including the depth limit. A **zip** member that fails to decompress records **`archive_read_error`** in `scan_failures` and the scan continues with the next member. Zip members are inflated in small chunks and the real bytes are counted, because the declared size in the zip headers is not trusted: a member whose stream holds more than its declared size or more than `max_inner_size`, encrypted or not, records **`archive_budget_exceeded`** with the member name and the scan continues with the next member; a stream shorter than declared or with a wrong CRC records `archive_read_error` (`wrong_password` for an encrypted member read with a password). A `.gz`, `.bz2` or `.xz` member inside **zip**, **tar** or **7z** (for example `data.csv.gz`) is decompressed as one file named without the compression suffix and reported as `outer.zip|data.csv.gz|data.csv`; it is read only when that inner name's extension is in `extensions`, up to `max_inner_size` (a larger stream records `archive_budget_exceeded`), and the aggregate budgets count it like any other member. The inner name sets the scope only when the member name really ends in `.gz`, `.bz2` or `.xz`; a member detected as compressed by its magic bytes under another name (for example `report.csv`) is scoped and reported by that name. A compressed member whose name falls outside `extensions`, including another archive such as `x.zip.gz`, is not read and records `archive_read_error` naming the member. A ZIP-LZMA member with a malformed properties header records `archive_read_error` and the scan continues with the next member. A compressed tar (`.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tar.xz`, `.txz`), at the top level or nested, is decompressed to the end before its members are read; a truncated or corrupted stream records **`archive_read_error`**, a stream that inflates past what is left of `max_total_uncompressed` or of root size × `max_expansion_ratio` records **`archive_budget_exceeded`**, and in both cases none of its members are read. Nested-archive members at the depth limit are not reopened — a `scan_failures` entry with reason `archive_budget_exceeded` (`max_depth exceeded`) is recorded and the member is yielded as an opaque file. If the **filename extension** claims a supported archive type but **magic bytes** disagree, the file is **not** expanded. **Filesystem** records **`archive_type_mismatch`** in `scan_failures`; share connectors skip expansion without that failure. **`--content-type-check` does not override that**.
 
-**Password-protected files (`file_passwords`):** Some PDFs and Office files can be encrypted with a password. If you need to scan such files, set **`file_scan.file_passwords`** to a dict mapping extension keys (e.g. `".pdf"`, `".docx"`, `".pptx"`, `".xlsx"`, `".xlsm"`) or `"default"` to the password string. Keys are normalized to lowercase with a leading dot. Without a matching password, encrypted files are skipped (no content is extracted) and a `scan_failures` entry is recorded with reason **`encrypted_no_password`** (filesystem and NFS targets only; other targets skip without recording).
+**Password-protected files (`file_passwords`):** Some PDFs and Office files can be encrypted with a password. If you need to scan such files, set **`file_scan.file_passwords`** to a dict mapping extension keys (e.g. `".pdf"`, `".docx"`, `".pptx"`, `".xlsx"`, `".xlsm"`) or `"default"` to the password string. Keys are normalized to lowercase with a leading dot. Without a matching password, encrypted files are skipped (no content is extracted) and a `scan_failures` entry is recorded with reason **`encrypted_no_password`** (filesystem, NFS, SMB, WebDAV, SharePoint and Exchange Online targets; object storage records **`extract_failed`** with the reason in the details).
 
 Supported formats:
 - **PDF** (password-based decryption via `pypdf`)
 - **Office Open XML** (via `msoffcrypto`): `.docx`, `.pptx`, `.xlsx`, `.xlsm` (workbook-level encryption)
 - **Excel 97-2003 binary** (via `msoffcrypto` `Xls97File`): `.xls`
 
-Failure states recorded in `scan_failures` (filesystem and NFS targets only):
+Failure states recorded in `scan_failures` (same targets as above):
 - **`encrypted_no_password`** — file is encrypted but no password was provided in `file_passwords`
 - **`wrong_password`** — the supplied password is incorrect for the encrypted file
 - **`decrypt_error`** — other decryption failures (e.g. file corruption, truncated or unreadable package or manifest, unsupported encryption variant)
@@ -1640,7 +1727,7 @@ Use environment variables or a secrets manager for production so passwords are n
 
 **Extension `.doc` (optional `legacy-doc` extra):** Body sampling uses **`mammoth`** when you install **`pip install -e ".[legacy-doc]"`** (or `uv sync --extra legacy-doc`). Mammoth targets **ZIP-based OOXML** (same family as `.docx`); classic **Word 97-2003 binary** `.doc` yields an **empty** content sample and, since it cannot be read, is recorded in `scan_failures`. The same applies to other documents and data formats: unreadable content records `archive_read_error`, and a format with no installed reader records `missing_optional_dependency`. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) (*Legacy `.doc` files*).
 
-**Encrypted OpenDocument files (`.odt`, `.ods`, `.odp`):** password-protected ODF files using the **ODF 1.4 `encrypted-package`** form (AES-256-GCM + Argon2id, written by LibreOffice 24.8+) **are decrypted in memory** when the correct password is supplied in `file_passwords`. Older ODF encryption variants (ODF 1.2 per-entry AES-256-CBC / Blowfish CFB) remain **unsupported** and record **`decrypt_error`** in `scan_failures`. An encrypted ODF never yields a clean result: missing or wrong password, unsupported algorithm, KDF parameters out of bounds, oversized entry, or corrupt file all produce a scan failure. Decrypted bytes never touch disk. To scan older encrypted ODF files, remove the password before scanning. Filesystem and NFS targets record these failures.
+**Encrypted OpenDocument files (`.odt`, `.ods`, `.odp`):** password-protected ODF files using the **ODF 1.4 `encrypted-package`** form (AES-256-GCM + Argon2id, written by LibreOffice 24.8+) **are decrypted in memory** when the correct password is supplied in `file_passwords`. Older ODF encryption variants (ODF 1.2 per-entry AES-256-CBC / Blowfish CFB) remain **unsupported** and record **`decrypt_error`** in `scan_failures`. An encrypted ODF never yields a clean result: missing or wrong password, unsupported algorithm, KDF parameters out of bounds, oversized entry, or corrupt file all produce a scan failure. Decrypted bytes never touch disk. To scan older encrypted ODF files, remove the password before scanning. The targets listed under *Password-protected files* record these failures.
 
 **Jurisdiction hints (`report.jurisdiction_hints`, `--jurisdiction-hint`):** Optional **DPO / counsel**-oriented notes on the **Report info** sheet when **finding metadata** (column/table/file/path names, norm tags — not raw cell dumps) suggests possible relevance to **US-CA (CCPA/CPRA)**, **Colorado**-style privacy expectations, or **Japan (APPI)**. This is **heuristic only** (high false-positive/negative rate) and **not** a legal conclusion; prefer **counsel review** before relying on scope. Enable with **`report.jurisdiction_hints.enabled: true`**, CLI **`--jurisdiction-hint`**, dashboard checkbox, or **`POST /scan`** with **`"jurisdiction_hint": true`**. Sub-keys: **`us_ca`**, **`us_co`**, **`jp`** (booleans), and optional **`min_score_us_ca`**, **`min_score_us_co`**, **`min_score_jp`** (integers, defaults in code). Does **not** change sensitivity levels or findings.
 
@@ -1779,7 +1866,7 @@ api:
 #   mode: enforced                 # see LICENSING_SPEC.md — env / license_path / canonical databoar/license.jwt
 #   effective_tier: pro            # lab simulation only; JWT dbtier wins when enforced
 
-# Optional Enterprise: post-scan remediation plugin (L1 in-process). See PLUGIN_SDK.md.
+# Optional Enterprise: post-scan remediation plugin (in-process, isolation level 1). See PLUGIN_SDK.md.
 # Requires effective_tier: enterprise (or OPEN lab). Fail-graceful — never aborts the scan.
 # remediation:
 #   enabled: false
@@ -2051,7 +2138,7 @@ notifications:
     # allow_private_networks: true   # lab loopback only
 ```
 
-ServiceNow example: `provider: servicenow`, `base_url` to the instance, `auth_env` / `user_env` for Basic auth, POST `/api/now/table/incident` and PATCH work notes on duplicates. Transport: HTTPS required (plain `http` only on loopback), SSRF guard + pinned IP, no redirects, bounded retries. Dedupe links live in a sidecar SQLite file next to `sqlite_path` unless `dedupe_db_path` is set. **Wiring:** after each finished scan, `notify_scan_complete_sync` runs ITSM sync via `utils/notify._maybe_sync_itsm` (same post-scan path as `findings_push`; fail-soft; off by default).
+ServiceNow example: `provider: servicenow`, `base_url` to the instance, `auth_env` / `user_env` for Basic auth, POST `/api/now/table/incident` and PATCH work notes on duplicates. Transport: HTTPS required (plain `http` only on loopback), SSRF guard + pinned IP, no redirects, bounded retries. Dedupe links live in a sidecar SQLite file next to `sqlite_path` unless `dedupe_db_path` is set. A create with no clear answer is not sent again: the ticket is looked up by fingerprint first. If the search fails, no ticket is opened for that finding, and five failures in a row stop the sync. Findings above `max_findings` are left out, and the sync is marked `partial`. **Wiring:** after each finished scan, `notify_scan_complete_sync` runs ITSM sync via `utils/notify._maybe_sync_itsm` (same post-scan path as `findings_push`; fail-soft; off by default).
 
 ### 5.3 RoPA evidence export (Pro+)
 
@@ -2162,7 +2249,7 @@ An alternative is to use the PyPI-style index with `--extra-index-url`:
 pip install data-boar --extra-index-url https://databoar.com.br/simple/
 ```
 
-**Note:** This path is **partial** — `scikit-learn` and `scipy` do not yet have Haiku wheels and will need to be built from source.
+**Note:** `data-boar` itself comes from PyPI. The index lists Haiku wheels (`cp314`) for `scipy` and `scikit-learn`. This path was **not tested** end to end; the `--find-links` install above is the one with a recorded result.
 
 #### Running the demo
 

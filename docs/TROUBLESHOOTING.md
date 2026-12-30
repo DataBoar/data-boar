@@ -9,6 +9,7 @@ This page gives **short hints** for common problems. For **root-cause analysis a
 ## Where to see what went wrong
 
 - **Excel report — "Scan failures" sheet:** Each failed target has **Target**, **Reason** (e.g. `unreachable`, `auth_failed`, `timeout`), **Details** (exception message), and **Suggested next step** (a short hint from the application). Start here after a run.
+- **Masked values in Details:** `***REDACTED***` replaces passwords, tokens, credential headers and personal data shapes (CPF, CNPJ, email, card, phone) in failure details and logs. Seeing it does not mean that the credential is wrong. See [TECH_GUIDE.md](TECH_GUIDE.md#secret-redaction-in-logs-and-failures).
 - **Dashboard:** The "Scan failures" count and recent sessions; download the report for the session to open the Scan failures sheet.
 - **Audit log:** `audit_YYYYMMDD.log` (path in config or under report output). Download via **Reports → session → Download log** or API `GET /logs/{session_id}`. Contains connection and failure entries with target name and error text.
 - **API responses:** `POST /scan` and `/start` require `Content-Type: application/json` (**HTTP 415** without it, even for an empty body) and reject `Sec-Fetch-Site: cross-site` (**HTTP 403**). `/scan_database` is a JSON body endpoint and is not on that same-site gate. `POST /scan`, `/start`, and `/scan_database` return **409** (`Audit already in progress.`) when this process already **claimed** the single `AuditEngine` run slot **at request accept time**, not when the background thread later starts. **429** is a separate `rate_limit` cap. Session/report endpoints return 404 with a clear message when the session or report is missing. **HTTP 400** with an invalid/untrusted **`Host`** header is **`TrustedHostMiddleware`** (`api.trusted_hosts` / `api.host`) — not a missing API key; add the name clients actually send and **restart** `--web`.
@@ -30,6 +31,16 @@ The application maps failure **reasons** to a **Suggested next step** in the rep
 | **error** with **`#2007`** in Details      | Power BI / Dataverse token URL is not `https://login.microsoftonline.com` (or includes userinfo). Connector refuses the client-secret POST. Not a remote 401. | [TECH_GUIDE.md](TECH_GUIDE.md) (*Power BI*) · [Credentials](TROUBLESHOOTING_CREDENTIALS_AND_AUTH.md) |
 | **missing_optional_dependency**            | Optional extra absent from the venv (`nosql` for Mongo/Redis, `shares` for SMB/WebDAV). **Not** a TCP outage. Install with `uv pip install -e ".[<extra>]"` (or `uv sync --extra <extra>`). RC sentinel treats this as fail, not SKIP. | [TECH_GUIDE.md](TECH_GUIDE.md) (*Databases*) · [LAB_COMPLETAO_RUNBOOK.md](ops/LAB_COMPLETAO_RUNBOOK.md) |
 | **redis_value_not_sampled**                | Redis `TYPE` was not string/hash/list/set/zset/stream (counts in JSON **Details**). Not a TCP failure. Name scan still ran. Increase coverage by converting those types or accepting the gap. | [USAGE.md](USAGE.md) (*Redis*) · [TECH_GUIDE.md](TECH_GUIDE.md) |
+| **archive_read_error** | A file, or a member inside an archive, could not be read: corrupted, truncated, or not in the format its extension says. Its content was **not** scanned. Open it by hand, replace the damaged copy, and re-run. | [USAGE.md](USAGE.md) (*Global options*) |
+| **archive_budget_exceeded** | A size, count, ratio or depth limit stopped the read (zip-bomb protection). What was left out was **not** scanned. If the file is legitimate, raise the matching limit in `file_scan`: `max_inner_size`, `max_members`, `max_total_uncompressed`, `max_expansion_ratio`. | [USAGE.md](USAGE.md) (*Global options*) |
+| **archive_type_mismatch** | The extension says archive but the first bytes say something else, so the file was not opened as an archive. Check the real type and rename it. Recorded on `filesystem` and `nfs` targets only. | [USAGE.md](USAGE.md) (*Global options*) |
+| **encrypted_no_password** | The file or archive member is encrypted and no password was configured. Add it under `file_scan.file_passwords` (by extension or `default`). | [USAGE.md](USAGE.md) (*Password-protected files*) |
+| **wrong_password** | A password was configured, but it does not open this file. Check the entry for that extension in `file_scan.file_passwords`. | [USAGE.md](USAGE.md) (*Password-protected files*) |
+| **sampling_error** | A column or table could not be sampled (SQL error, permission or connection), or a Power BI or SQLite read stopped early. Details carries the table and column. That part was **not** evaluated. Check the read grant and the dialect. | [TECH_GUIDE.md](TECH_GUIDE.md) (*Databases*) |
+| **image_probe_error** | The check for images inside a database column failed. Text detection still ran on that column; only the presence of images was not evaluated. Check the read grant and the dialect. | [TECH_GUIDE.md](TECH_GUIDE.md) (*Databases*) |
+| **extract_failed** | Object storage only: the object was downloaded but could not be fully read. The reasons above appear in Details. Findings already made are kept, but the object does not count as scanned. | [USAGE.md](USAGE.md) (*Object storage*) |
+
+None of these reasons is a clean result: the item was not (fully) checked. For documents, **missing_optional_dependency** also means that the reader for that format is not installed, and on filesystem targets **permission_denied** means the process cannot read that path.
 
 ---
 
@@ -137,9 +148,9 @@ Use this when **any** of the following apply:
 
 **Hosted release (verified):** [wheelhouse-x86-64-v1-2026-07-29](https://github.com/DataBoar/data-boar-site/releases/tag/wheelhouse-x86-64-v1-2026-07-29) on `DataBoar/data-boar-site` — **54** `.whl` assets, `SHA256SUMS` attached. Full install/verification prose also ships in the release `README.md` asset.
 
-**`boar_fast_filter` is not on PyPI.** The published `data-boar` wheel is `py3-none-any` with **zero** compiled extensions — every PyPI-only install uses the pure-Python pre-filter fallback. The wheelhouse is today the **only** distribution channel for the Rust accelerator (`cp38-abi3`, one wheel per libc).
+**The real `boar_fast_filter` is not on PyPI.** The name `boar-fast-filter` is reserved there by a placeholder (0.0.1) that ships only a notice, so do not install it from PyPI. The published `data-boar` wheel is `py3-none-any` with **zero** compiled extensions — every PyPI-only install uses the pure-Python pre-filter fallback. The wheelhouse is today the **only** distribution channel for the Rust accelerator (`cp38-abi3`, one wheel per libc).
 
-#### Remote index (--extra-index-url)
+#### Remote index (--index-url)
 
 A PEP 503 **`simple/`** index for the hosted wheelhouse ships from **`DataBoar/data-boar-site`** ([PR #21](https://github.com/DataBoar/data-boar-site/pull/21); product tracking [#1445](https://github.com/DataBoar/data-boar/issues/1445)). Canonical URL:
 
@@ -149,13 +160,21 @@ A PEP 503 **`simple/`** index for the hosted wheelhouse ships from **`DataBoar/d
 
 ```bash
 # Resolve a wheelhouse package by normalized name (example: Rust accelerator)
-pip install --extra-index-url https://databoar.com.br/simple/ boar-fast-filter
+pip install --index-url https://databoar.com.br/simple/ boar-fast-filter
 
 # After pipx installed data-boar — inject from the remote index
-pipx runpip data-boar install --extra-index-url https://databoar.com.br/simple/ boar-fast-filter
+pipx runpip data-boar install --index-url https://databoar.com.br/simple/ boar-fast-filter
 ```
 
-**Tie-breaker:** `--extra-index-url` **merges** candidates with PyPI; it does **not** prefer the wheelhouse. When both publish the **same version and platform tag** (e.g. numpy `2.5.1` manylinux/musllinux), pip may still install the **PyPI** wheel (x86-64-v2+ / SIGILL on min-spec hosts). For the ML stack on musl or **x86-64-v1**, keep the two-step `--force-reinstall` / `--no-index` contract in the next subsection (local folder or downloaded wheels). PEP 440 local versions (`+x86v1`) remain a separate #1182 remainder — the index alone does not close that gap.
+`--index-url` replaces PyPI for that command, so use it only for packages this index hosts. `data-boar` is not hosted there. For the ML stack on musl or **x86-64-v1**, follow the two-step install below.
+
+**Decision (#2480):** install `boar-fast-filter` with `--index-url`, never with `--extra-index-url`, which mixes in PyPI candidates. The name is also reserved on PyPI: version `0.0.1` there is a notice package, not the accelerator.
+
+This index also hosts Data Boar's builds of third-party packages (`numpy`, `scipy`, `pandas`, `cryptography` and others), under the same names as on PyPI. What that means for you:
+
+- With `--index-url`, everything in that command comes from this index, so you are trusting Data Boar's builds.
+- With `--extra-index-url`, pip prefers neither index: a third-party package may come from either one. The Alpine command above works this way, because `data-boar` itself comes from PyPI.
+- When the origin matters, use the two-step install below with files checked against the release `SHA256SUMS`.
 
 Regenerate the HTML tree in the **site** repo (`scripts/build-wheelhouse-index.py`) after each wheelhouse release. The product tree does **not** host a duplicate builder.
 
@@ -163,7 +182,7 @@ Regenerate the HTML tree in the **site** repo (`scripts/build-wheelhouse-index.p
 
 Filenames match PyPI (`numpy-2.5.1-cp312-cp312-musllinux_1_2_x86_64.whl`, etc.), so pip can still pick the **upstream** wheel on step 1. The install is **two forced steps** after download (plus accelerator inject):
 
-- `--find-links` accepts a **local directory**, a **direct URL to a `.whl`**, or an **HTML page of links** — **not** a GitHub **release** page. With ~50 wheels, download to a folder first (or use the [remote index](#remote-index---extra-index-url) for name resolution, then still force-reinstall the ML stack as below).
+- `--find-links` accepts a **local directory**, a **direct URL to a `.whl`**, or an **HTML page of links** — **not** a GitHub **release** page. With ~50 wheels, download to a folder first (or use the [remote index](#remote-index---index-url) for name resolution, then still force-reinstall the ML stack as below).
 
 ```bash
 TAG=wheelhouse-x86-64-v1-2026-07-29

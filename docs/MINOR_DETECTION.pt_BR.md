@@ -103,7 +103,9 @@ O detector procura nomes de coluna (e conteúdo amostrado) que indiquem **DOB ou
 | Data de nascimento | date of birth, birth date, birthdate | data de nascimento, nascimento, data de nasc.  | DOB, DDN, DN, NASC, DTN |
 | Idade              | age, person age                      | idade, idade_atual, idade_pessoa, faixa etária | AGE, IDD                |
 
-**Formatos de data** no texto amostrado: `dd/mm/yyyy`, `yyyy-mm-dd`, `mm/dd/yyyy` (e variantes comuns). **Idade numérica**: inteiros na amostra (ex.: 0–120) quando o nome da coluna sugere idade.
+Nomes curtos (DOB, DDN, DN, DTN, AGE, IDD) só contam como palavra inteira no nome da coluna: `message` ou `dns` não casam.
+
+**Formatos de data** no texto amostrado: `dd/mm/yyyy`, `dd-mm-yyyy`, `dd.mm.yyyy`, `yyyy-mm-dd` (com ou sem hora), `mm/dd/yyyy` (e variantes comuns). **Idade numérica**: inteiros na amostra (ex.: 0–120) quando o nome da coluna sugere idade.
 
 Se o nome da coluna **não** sugerir DOB ou idade, um valor como `17` ou uma data na amostra **não** dispara sozinho o possível-menor (evita falsos positivos em colunas genéricas numéricas/de data).
 

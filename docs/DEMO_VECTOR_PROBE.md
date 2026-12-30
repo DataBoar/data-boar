@@ -12,7 +12,7 @@ One-page runbook for a **lab** walkthrough: synthetic Postgres/pgvector, the vec
 | **V2 score** | `v2_score`, `v2_rows_sampled`, `v2_nearest_row_ids`, `vector_probe_v2_status` on those rows |
 | S1 push (optional) | One POST to a loopback mock with `payload_template` body (`new_items`, `findings[]` metadata) |
 
-**V2 embeddings:** unless you set a real HTTPS `vector_probe.embedding_url` on a full scan config, the demo uses **`stub://8`** — deterministic unit vectors, **no customer model HTTP**. A high score is **evidence for review**, not proof of sensitive data in embeddings; a low score does not certify a “clean” column. See [USAGE.md — T1.5b](USAGE.md#t15b--vector-exposure-probe-opt-in-issue-2488) and `core/vector_exposure_probe.py`.
+**V2 embeddings:** unless you set a real HTTPS `vector_probe.embedding_url` on a full scan config, the demo uses **`stub://8`** — deterministic unit vectors, **no customer model HTTP**. A high score is **evidence for review**, not proof of sensitive data in embeddings; a low score does not certify a “clean” column. See [USAGE.md — T1.5b](USAGE.md#vector-exposure-probe-opt-in-issue-2488) and `core/vector_exposure_probe.py`.
 
 ---
 
@@ -198,7 +198,7 @@ Stop the mock with Ctrl+C. Remove the database container (`podman rm -f demo-pgv
 
 ## References
 
-- Vector probe config and disclaimer: [USAGE.md — T1.5b](USAGE.md#t15b--vector-exposure-probe-opt-in-issue-2488)
+- Vector probe config and disclaimer: [USAGE.md — T1.5b](USAGE.md#vector-exposure-probe-opt-in-issue-2488)
 - Findings push / `payload_template`: [USAGE.md §5.2](USAGE.md#52-findings-push-to-a-siem-or-webhook-pro)
 - Script entrypoint: `scripts/demo_vector_probe.py`
 - Fixture: `tests/fixtures/pgvector_synthetic/schema.sql`

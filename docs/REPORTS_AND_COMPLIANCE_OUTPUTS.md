@@ -30,7 +30,7 @@
    - **Executive summary** sheet (aggregated view).
    - **Database findings** / **Filesystem findings** / **Application findings** sheets (columnar detail: target, location, pattern, sensitivity, `norm_tag`, recommendation text where configured). Application/API/CRM findings are not listed under Filesystem. Empty filesystem sheets are omitted when the session has no FS findings.
    - **Report info** (session, version, optional jurisdiction-hint notes when enabled—heuristic, not legal conclusion).
-   - Optional sheets: **Trends**, **Cross-ref data – ident. risk**, **Suggested review (LOW)**, **Data source inventory**, **Scan failures**.
+   - Optional sheets: **Trends**, **Cross-ref data – ident. risk**, **Suggested review (LOW)**, **Data source inventory**, **Scan failures**. **Trends** compares only with earlier sessions of the same scan scope, or whose scope is unknown.
 3. **Heatmap** image is written alongside the workbook.
 4. **Executive Markdown + manifest** (`POC_SUMMARY_*.md`, `scan_manifest_*.yaml`) are best-effort: failure does not block the XLSX (see [USAGE.md](USAGE.md) section 5, [pt-BR](USAGE.pt_BR.md)).
 5. **Operators** combine Excel + heatmap + optional **audit trail JSON** and optional **desk-summary Markdown** for governance and audit **preparation**—still not a substitute for counsel or enterprise GRC workflow.

@@ -376,6 +376,8 @@ where CPF/CNPJ often hide), then samples objects with pagination and rate-limit 
 **discovery**. Without the schema scopes, custom fields (where CPF/CNPJ often live) are
 never listed, so they are never sampled — a silent coverage gap.
 
+**Read limit:** at most 100 pages of 100 objects are read per object type. If some property still lacks samples then, `scan_failures` gets `limit_reached`.
+
 > **Env var name must match exactly.** The connector reads
 > ``HUBSPOT_PRIVATE_APP_TOKEN`` by default (or the name you set in ``token_from_env`` /
 > ``auth.token_from_env``). A *similar but wrong* name (for example ``HUBSPOT_ACCESS_TOKEN``)

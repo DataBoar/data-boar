@@ -47,15 +47,15 @@ That posture supports **auditability**: the same config and inputs yield the sam
 ## Requirements and environment preparation
 
 - **Operating system**: Ubuntu 24.04 LTS / Debian 13 (recommended) or a recent Linux/macOS/Windows.
-- **Python**: **≥3.12** supported; **3.13 recommended** for local parity with the **published Docker image** (`python:3.13-slim`).
+- **Python**: **≥3.12** supported; **3.13 recommended** locally (blocking in CI). The published Docker image runs free-threaded CPython 3.14 (`python3.14t`).
 - **Package manager**: [uv](https://github.com/astral-sh/uv) (recommended) or `pip`.
 
 ### Python minor versions (local development vs Docker image)
 
-- **Declared:** `pyproject.toml` requires **Python ≥3.12**. **CI** runs **pytest** on **3.12 and 3.13** (see `.github/workflows/ci.yml`).
-- **Recommended locally:** Use **3.13** when your OS packages it (same interpreter family as **Docker Hub** / `latest`); **3.12** remains fully supported.
+- **Declared:** `pyproject.toml` requires **Python ≥3.12**. **CI** runs **pytest** on **3.12 and 3.13** (blocking) and on **3.14t** (signal only, does not block) (see `.github/workflows/ci.yml`).
+- **Recommended locally:** Use **3.13** when your OS packages it (it is not the interpreter of the Docker Hub image, which is 3.14t); **3.12** remains fully supported.
 - **Static analysis:** `sonar.python.version` in `sonar-project.properties` is **3.12** (single value for Sonar’s Python analyzer — not a cap on runtime).
-- **Dockerfile** uses **`python:3.13-slim`** — published container images run **CPython 3.13** end-to-end; bump discipline and matrix notes: `docs/plans/PYTHON_UPGRADE_PLAYBOOK.md` (also `PYTHON_UPGRADE_PLAYBOOK.pt_BR.md`).
+- **Dockerfile** builds on **`python:3.14-slim`** and ships a distroless image with free-threaded **CPython 3.14** (`cp314t`), with the GIL on unless the license is Enterprise; bump discipline and matrix notes: `docs/plans/PYTHON_UPGRADE_PLAYBOOK.md` (also `PYTHON_UPGRADE_PLAYBOOK.pt_BR.md`).
 
 ### Install Python and system libraries (Linux example)
 
@@ -72,7 +72,7 @@ sudo apt install -y python3.13 python3.13-venv python3.13-dev build-essential \
 - `libpq-dev`, `unixodbc-dev` and SSL/FFI headers help when using PostgreSQL, SQL Server, Oracle, or other SQLAlchemy drivers.
 - `default-libmysqlclient-dev` provides headers/libs for **mysqlclient** (MySQL/MariaDB); omit it if you use **pymysql** only and wheels cover your platform.
 
-**ThinkPad LAB-NODE-01 + LMDE 7 (Debian 13 base):** full operator checklist (updates, `ufw`, `fwupd`, optional Podman/Docker) — **[LMDE7_LAB-NODE-01_DEVELOPER_SETUP.pt_BR.md](ops/LMDE7_LAB-NODE-01_DEVELOPER_SETUP.pt_BR.md)** ([short EN summary](ops/LMDE7_LAB-NODE-01_DEVELOPER_SETUP.md)).
+**ThinkPad LAB-NODE-01 + LMDE 7 (Debian 13 base):** full operator checklist (updates, `ufw`, `fwupd`, optional Podman/Docker) — **[LMDE7_LAB-NODE-01_DEVELOPER_SETUP.pt_BR.md](ops/LMDE7_T14_DEVELOPER_SETUP.pt_BR.md)** ([short EN summary](ops/LMDE7_T14_DEVELOPER_SETUP.md)).
 
 **Other Linux distributions:** For **RHEL/Fedora/AlmaLinux** (`dnf`), **Arch/Manjaro** (`pacman`), **Gentoo** (`emerge`), **Void** (`xbps`), **Alpine** (`apk`), and other package managers, see **[OS_COMPATIBILITY_TESTING_MATRIX.md](ops/OS_COMPATIBILITY_TESTING_MATRIX.md)** for distro-specific package names and installation notes. **illumos** (OpenIndiana, etc.) / legacy **OpenSolaris** lineage is **exploratory** only — same matrix **Tier 4**; not a supported Linux target.
 
@@ -250,6 +250,12 @@ Own tap (not homebrew-core). Host Python from Homebrew; pip installs the PyPI sd
 brew tap DataBoar/databoar
 brew install data-boar
 data-boar --demo
+```
+
+The formula uses Homebrew's `python@3.13` and builds `cbor2` from source, so Homebrew also installs `rust` as a build dependency and the first install takes longer. Extras are not included; add them with the formula's own pip:
+
+```bash
+"$(brew --prefix data-boar)/libexec/bin/pip" install "data-boar[sql-community]"
 ```
 
 Operator notes (audit, extras, formula bump, pip-vs-`std_pip_args` pitfalls): [ops/HOMEBREW_TAP.md](ops/HOMEBREW_TAP.md) ([pt-BR](ops/HOMEBREW_TAP.pt_BR.md)).
@@ -472,8 +478,10 @@ When using the API (`--web`), the server loads config from **`CONFIG_PATH`** (en
 | -------- | ----------                          | -------------                                                                                                                                    |
 | `GET`    | `/health`                           | Liveness/readiness JSON for orchestrators; **not** gated by `require_api_key` (see [SECURITY.md](SECURITY.md)).                                  |
 | `GET`    | `/about/json`                       | Machine-readable name, version, author, and license fields for API consumers.                                                                      |
-| `POST`   | `/scan` or `/start`                 | Start full audit in background; returns `session_id`. Optional JSON body: `{ "tenant": "Acme Corp", "technician": "Alice" }` to tag the session. |
+| `POST`   | `/scan` or `/start`                 | Start full audit in background; returns `session_id`. Optional JSON body: `tenant`, `technician`, `scan_compressed`, `content_type_check`, `scan_for_stego`, `jurisdiction_hint`, `validate_crypto`, `scheduled` (Pro+). Details: [USAGE.md](USAGE.md). |
 | `POST`   | `/scan_database`                    | One-off scan of one database (JSON body); returns `session_id`                                                                                   |
+| `POST`   | `/scan-text`                        | Classes and counts only. Off by default: needs `api.scan_text: true` (**404** otherwise). **413** above 10 MB, **429** above `rate_limit.scan_text_per_minute` (30). |
+| `POST`   | `/scan_pdf`                         | Pro+ license gate for the executive PDF: **202** or **403**. No PDF is generated yet. |
 | `GET`    | `/status`                           | `running`, `current_session_id`, `findings_count`                                                                                                |
 | `GET`    | `/findings`                         | Latest session: unified JSON array of DB + filesystem findings (`source_type`, `norm_tag`, paths/columns, etc.).                                 |
 | `GET`    | `/findings/csv`                     | Latest session: UTF-8 CSV. String cells starting with `= + - @` or TAB/CR are prefixed with `'` (`excel_sanitize_cell`, CWE-1236 / #1723). JSON `/findings` is not formula-prefixed. |
@@ -726,7 +734,7 @@ Read-only **ListObjectsV2-style listing** and object **GET** for one bucket, the
 
 #### Azure Blob Storage (`driver: azure_blob`, Enterprise)
 
-Read-only listing (List Blobs) and download (Get Blob) of one container, with the same `file_scan` pipeline, limits and **Target coverage** reporting as the S3 drivers.
+Read-only listing (List Blobs) and download (Get Blob) of one container, with the same `file_scan` pipeline, limits and **Target coverage** reporting as the S3 drivers. A blob that is deleted or archived during the scan is recorded as a failure, and the other blobs go on.
 
 | Key | Meaning |
 | --- | --- |
@@ -736,15 +744,19 @@ Read-only listing (List Blobs) and download (Get Blob) of one container, with th
 | `endpoint_suffix` | Optional, closed list: `core.windows.net` (default), `core.usgovcloudapi.net`, `core.chinacloudapi.cn` |
 | `auth.sas_token_from_env` | Name of the environment variable holding the container SAS |
 
-**Credential:** container SAS with read and list only (`sp=rl`, `sr=c`), HTTPS only (`spr=https`), with an expiry date. Entra ID is not supported yet ([#2368](https://github.com/DataBoar/data-boar/issues/2368)). Shared Key (`account_key_from_env`) has a known signing defect and is rejected by Azure ([#2369](https://github.com/DataBoar/data-boar/issues/2369)).
+**Credential:** container SAS with read and list only (`sp=rl`, `sr=c`), HTTPS only (`spr=https`), with an expiry date. Entra ID is not supported yet ([#2368](https://github.com/DataBoar/data-boar/issues/2368)). Shared Key (`account_key_from_env`) is not verified against Azure ([#2369](https://github.com/DataBoar/data-boar/issues/2369)).
 
 **Status:** tested against the real Azure Blob Storage service on **2026-11-25** (session `882f4d7642da_20261125_172825`, see [#2312](https://github.com/DataBoar/data-boar/issues/2312#issuecomment-7177171006)), synthetic data only, with a container SAS. Sovereign-cloud suffixes are accepted by configuration; no test against them is recorded. Validate in your account before production. YAML example: [USAGE.md](USAGE.md).
 
 **Strong crypto / controls validation (`scan.validate_crypto`, `--validate-crypto`):** Opt-in flag (off by default). When enabled via config, CLI, dashboard checkbox, or API body **`validate_crypto: true`**, the engine enables strong-crypto validation for that run (CLI / API / dashboard override config). When off or absent, that path is skipped — no behaviour change. **Phase 2 + Phase 3:** connectors honor transport crypto options and probe after connect; SQL/Mongo/Redis also run Phase 3 name-pattern inference (count-by-category into **`inferred_controls_summary`** — heuristic only, human review required). Persist in **`crypto_controls_audit`**; Excel sheet **Crypto & controls** (allowlisted details only — no secrets, tokens, URLs, or raw identifier lists). See [USAGE.md](USAGE.md) (*Strong crypto / controls*).
 
+## Datadog Logs (`type: datadog`, Enterprise)
+
+Read-only connector for the Datadog Logs API v2 (`connectors/datadog_connector.py`). It reads only the `message` field of the events that match `query` in the configured time window, up to 5 pages, and accepts only official Datadog API hosts. Keys come from environment variables named in config; inline keys are refused. **Not tested against the real Datadog service:** the test suite uses a simulated API. Configuration, limits and what is not read: [USAGE.md](USAGE.md#targets-datadog-logs-read-only).
+
 ## Microsoft 365 via Graph
 
-**Status (read this first).** The `sharepoint_online` reader runs in **delegated** mode only. Automated tests use a **simulated** Microsoft Graph. Operator proof (Phase 0, [#2260](https://github.com/DataBoar/data-boar/issues/2260)) against a **personal** OneDrive through this connector is recorded in [m365_graph_onedrive_delegated_2260_2026-11-18.md](ops/evidence/m365_graph_onedrive_delegated_2260_2026-11-18.md). **SharePoint Online** site libraries and **work or school** tenants are **not** validated here. Operator runbook: [M365_GRAPH_DELEGATED_RUNBOOK.md](ops/M365_GRAPH_DELEGATED_RUNBOOK.md). Customer admin pilot: [M365_GRAPH_CUSTOMER_PILOT.md](ops/M365_GRAPH_CUSTOMER_PILOT.md). Configuration keys: [USAGE.md](USAGE.md).
+**Status (read this first).** The `sharepoint_online` reader runs in **delegated** mode; its app-only mode and the `exchange_online` mail reader, both covered below, are not validated on a real tenant. Automated tests use a **simulated** Microsoft Graph. Operator proof (Phase 0, [#2260](https://github.com/DataBoar/data-boar/issues/2260)) against a **personal** OneDrive through this connector is recorded in [m365_graph_onedrive_delegated_2260_2026-11-18.md](ops/evidence/m365_graph_onedrive_delegated_2260_2026-11-18.md). **SharePoint Online** site libraries and **work or school** tenants are **not** validated here. Operator runbook: [M365_GRAPH_DELEGATED_RUNBOOK.md](ops/M365_GRAPH_DELEGATED_RUNBOOK.md). Customer admin pilot: [M365_GRAPH_CUSTOMER_PILOT.md](ops/M365_GRAPH_CUSTOMER_PILOT.md). Configuration keys: [USAGE.md](USAGE.md).
 
 ### App registration in Microsoft Entra
 
@@ -844,6 +856,12 @@ The Windows check reads the ACL as security identifiers, not as display names, s
 ### App-only mode: implemented, not validated
 
 Unattended scans of a work tenant use **app-only** access with a **certificate** credential and application permissions (default `Files.Read.All`; `Sites.Selected` documented as a future, tenant-proven option — [selected permissions overview](https://learn.microsoft.com/en-us/graph/permissions-selected-overview)). Delivered in [#2262](https://github.com/DataBoar/data-boar/issues/2262) / T8.4: **`auth.mode: app_only`** with `drive: users`, simulated tests only — **not validated on any customer tenant** (proof P-1 through P-11). Operator runbook: [M365_GRAPH_APP_ONLY_RUNBOOK.md](ops/M365_GRAPH_APP_ONLY_RUNBOOK.md). Configuration keys: [USAGE.md](USAGE.md).
+
+### Exchange Online mail (`type: exchange_online`)
+
+Reads message bodies and attachments with the same app-only certificate sign-in as above (`connectors/m365_app_only_auth.py`). There is no delegated mode, EWS or password. Requests go through a read-only allowlist: the token request, then `GET` for group members, account state, messages and attachments. The token is renewed before it expires, and once more after an HTTP 401. Attachments go to a temporary file that is deleted after the read.
+
+Tested only against a simulated Graph, **not validated** on a customer tenant. Keys, permissions, limits and recorded failures: [USAGE.md](USAGE.md#microsoft-graph-mail-type-exchange_online).
 
 ### Governance (customer responsibility)
 
@@ -962,22 +980,25 @@ abi3 wheels for constrained hosts is tracked in **#782**.
 
 ## Man pages
 
-For systems that use the traditional `man` interface, two manual pages are provided:
+For systems that use the traditional `man` interface, three manual pages are provided:
 
 - **Section 1 (command):** [data_boar.1](data_boar.1) — describes the program, its options, the web API, and curl examples. View with `man data_boar` (or `man lgpd_crawler` if you installed the compatibility symlink).
 - **Section 5 (file formats):** [data_boar.5](data_boar.5) — describes the main config file topology and optional files (regex overrides, ML/DL pattern files, learned patterns), with examples. View with `man 5 data_boar` (or `man 5 lgpd_crawler` with compatibility symlink).
+- **Section 7 (conventions):** [data_boar.7](data_boar.7) — describes what all commands share: environment variables, how secrets are supplied, and how a variable relates to a config key. View with `man 7 data_boar`.
 
-On Linux/BSD, section 1 is for executable commands; section 5 is for configuration and file format conventions. Install the **Data Boar** man pages and, for backward compatibility, optional symlinks so `man lgpd_crawler` also works (see below).
+On Linux/BSD, section 1 is for executable commands; section 5 is for configuration and file format conventions; section 7 is for general conventions. Install the **Data Boar** man pages and, for backward compatibility, optional symlinks so `man lgpd_crawler` also works (see below).
 
-**Install both pages** (create the target directories first so the copy does not fail if they are missing). Right after creating the directories, run `chmod 755` on them so that all users can access the man pages; depending on your default umask, new directories may otherwise be 750 and only root could traverse them. After copying, run `chmod 644` on the installed files so that all users can read the pages (copied files may otherwise be 640).
+**Install the three pages** (create the target directories first so the copy does not fail if they are missing). Right after creating the directories, run `chmod 755` on them so that all users can access the man pages; depending on your default umask, new directories may otherwise be 750 and only root could traverse them. After copying, run `chmod 644` on the installed files so that all users can read the pages (copied files may otherwise be 640).
 
 ```bash
 sudo mkdir -p /usr/local/share/man/man1/
 sudo mkdir -p /usr/local/share/man/man5/
-sudo chmod 755 /usr/local/share/man/man1/ /usr/local/share/man/man5/
+sudo mkdir -p /usr/local/share/man/man7/
+sudo chmod 755 /usr/local/share/man/man1/ /usr/local/share/man/man5/ /usr/local/share/man/man7/
 sudo cp docs/data_boar.1 /usr/local/share/man/man1/
 sudo cp docs/data_boar.5 /usr/local/share/man/man5/
-sudo chmod 644 /usr/local/share/man/man1/data_boar.1 /usr/local/share/man/man5/data_boar.5
+sudo cp docs/data_boar.7 /usr/local/share/man/man7/
+sudo chmod 644 /usr/local/share/man/man1/data_boar.1 /usr/local/share/man/man5/data_boar.5 /usr/local/share/man/man7/data_boar.7
 # Optional: compatibility symlink for environments that still invoke `lgpd_crawler`
 sudo ln -sf data_boar.1 /usr/local/share/man/man1/lgpd_crawler.1
 sudo ln -sf data_boar.5 /usr/local/share/man/man5/lgpd_crawler.5
@@ -1022,7 +1043,7 @@ Prepare `/data/config.yaml` from `deploy/config.example.yaml` (see [deploy/DEPLO
 - **Run:** Mount config at `/data/config.yaml` (see `deploy/config.example.yaml`). Expose port 8088.
 - **Compose:** `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml up -d` (prepare `./data/config.yaml` first).
 - **Swarm:** `docker stack deploy -c deploy/docker-compose.yml -c deploy/docker-compose.override.yml data-boar-audit`.
-- **Kubernetes:** `kubectl apply -f deploy/kubernetes/` (see [deploy/kubernetes/README.md](deploy/kubernetes/README.md)).
+- **Kubernetes:** `kubectl apply -f deploy/kubernetes/` (see [deploy/kubernetes/README.md](../deploy/kubernetes/README.md)).
 
 Full steps (build, push, single container, Compose, Swarm, Kubernetes): **[deploy/DEPLOY.md](deploy/DEPLOY.md)** ([pt-BR](deploy/DEPLOY.pt_BR.md)). For MCP, build and push from source: [DOCKER_SETUP.md](DOCKER_SETUP.md) ([pt-BR](DOCKER_SETUP.pt_BR.md)).
 
@@ -1051,7 +1072,7 @@ Parallel Excel path: when `governance.enabled: true` and the license allows `gov
 
 The application explicitly references **LGPD**, **GDPR**, **CCPA**, **HIPAA**, and **GLBA** in built-in patterns and report labels. We provide **sample configuration and config-file examples** (e.g. [regex_overrides.example.yaml](regex_overrides.example.yaml), recommendation overrides in [USAGE.md](USAGE.md)) so you can extend to **UK GDPR**, **PIPEDA**, **POPIA**, **APPI**, **PCI-DSS**, or custom norms without code changes: set **`norm_tag`** in [regex overrides](SENSITIVITY_DETECTION.md#custom-regex-patterns-detecting-new-personalsensitive-values) or custom connectors to any framework label, and use **`report.recommendation_overrides`** in config to tailor recommendation text. We can **assist with tuning** (tailored configs or slight code changes) for further compatibility when you reach out. See **[COMPLIANCE_FRAMEWORKS.md](COMPLIANCE_FRAMEWORKS.md)** ([pt-BR](COMPLIANCE_FRAMEWORKS.pt_BR.md)) for the full list of supported regulations, sample files, and extensibility.
 
-**Enterprise remediation plugins (L1):** partners implement `RemediationPlugin` (`core/plugins/`) and register it under YAML `remediation:` — see **[PLUGIN_SDK.md](PLUGIN_SDK.md)** ([pt-BR](PLUGIN_SDK.pt_BR.md)). Distinct from **YAML pattern plugins** (custom regex/ML/DL terms via [PLUGIN_AUTHOR_GUIDE.md](PLUGIN_AUTHOR_GUIDE.md) and [ADR-0052](adr/ADR-0052-yaml-plugin-system-centralized-schema.md)).
+**Enterprise remediation plugins (isolation level 1):** partners implement `RemediationPlugin` (`core/plugins/`) and register it under YAML `remediation:` — see **[PLUGIN_SDK.md](PLUGIN_SDK.md)** ([pt-BR](PLUGIN_SDK.pt_BR.md)). Distinct from **YAML pattern plugins** (custom regex/ML/DL terms via [PLUGIN_AUTHOR_GUIDE.md](PLUGIN_AUTHOR_GUIDE.md) and [ADR-0052](adr/ADR-0052-yaml-plugin-system-centralized-schema.md)).
 
 **Forensic volatility triage (#687):** optional `volatility_class` on pattern plugin items (`HIGH` / `MEDIUM` / `LOW` / `STATIC`, ISO/IEC 27037:2012 §7) is author metadata in `config/plugin_schema.yaml` — not copied onto finding rows. When set, `scan_manifest_*.yaml` lists entries under `plugin_metadata.volatility_triage` (source file, section, pattern id, class). Operator live vs offline checklist and CISO validation posture: [Forensic scan posture](#forensic-scan-posture) and [Tool validation posture (CISO)](#tool-validation-posture-ciso) below. Full primer: [FORENSICS_AND_EVIDENCE_PRIMER.md](primers/FORENSICS_AND_EVIDENCE_PRIMER.md) ([pt-BR](primers/FORENSICS_AND_EVIDENCE_PRIMER.pt_BR.md)).
 
@@ -1068,6 +1089,17 @@ The application explicitly references **LGPD**, **GDPR**, **CCPA**, **HIPAA**, a
 - Keep credentials in config files or environment; avoid committing secrets.
 - **Behind a reverse proxy (nginx, Traefik, Caddy):** Set `X-Forwarded-Proto: https` for TLS-terminated traffic so HSTS and scheme detection work correctly.
 - **Reporting vulnerabilities:** See [SECURITY.md](../SECURITY.md). **Testing:** See [TESTING.md](TESTING.md). **Contributing:** See [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+### Secret redaction in logs and failures
+
+Before a failure detail or an exception text is stored or logged, `sanitize_log_text` / `clean_error` (`core/validation.py`) replace secrets with `***REDACTED***`:
+
+- the user and password part of a connection URL, including a password that contains an unescaped `@`;
+- `key=value` and quoted `"key": "value"` pairs for names such as `password`, `pass`, `token`, `api_key` and `client_secret`;
+- credential headers (`Authorization`, `Cookie`, `X-API-Key` and similar) and `Bearer` tokens;
+- personal data shapes: CPF, CNPJ, email, card number, Brazilian phone and US SSN.
+
+The key lists are closed. A secret under another name, or a very short `Bearer` value, may not be masked, so review a log before you share it.
 
 ## Documentation (see also)
 
@@ -1098,7 +1130,7 @@ The source is **exported, snapshotted, or otherwise stable** before the session 
 - Map the runbook to `volatility_class` **LOW** or **STATIC** for those pattern sources. **MEDIUM** fits slower-rotating logs that are not frozen but are not RAM-class either.
 - Offline still needs a **read-only** connector and an honest manifest. A copy sitting on disk is **not** a forensic image unless your DFIR process made it one.
 
-### Operator checklist (forensic-grade inventory session)
+### Operator checklist (evidence-ready inventory session)
 
 1. Record **source state** (live vs offline) in scan notes / ticket — the YAML will not infer it for you.
 2. If live: document **why offline was not feasible**.
@@ -1126,7 +1158,7 @@ These features ship in epic **#2410** and are described in the design **`docs/de
 
 **Scan integration:** after each PostgreSQL target finishes column sampling, `SQLConnector` calls `collect_postgres_posture` when `postgres_posture_allowed(config)` is true (Enterprise feature `postgres_exposure_lens`). Results land in `data_source_inventory`, the audit inventory protocol `postgresql_posture`, and the Excel worksheet **PostgreSQL exposure** — no separate YAML toggle beyond licensing / effective tier.
 
-### T1.3 — Posture / exposure lens (Enterprise)
+### Posture / exposure lens (Enterprise)
 
 The **posture lens** (`core/postgres_posture.py`) runs after a SQL scan and enriches `data_source_inventory.raw_details` with three sub‑payloads: **exposure** (tables with RLS flagged `public_readable`), **RAG** (tables with `vector` + `text` columns), and **Storage phase A** (Supabase bucket metadata). It is **read‑only on the PostgreSQL catalog**: it queries `pg_class`, `pg_policies`, `pg_proc`, and `information_schema.table_privileges` using the same read‑only driver the `SQLConnector` already holds — no credential amplification, no schema change, no migration.
 
@@ -1135,13 +1167,9 @@ The **posture lens** (`core/postgres_posture.py`) runs after a SQL scan and enri
 - **Fail‑soft contract:** every lens query lives in its own `try/except Exception`; a failure turns the status to `unavailable` with `error` set to the exception class name (never the cell message, per the #2370 pattern). The other two lenses continue unaffected.
 - **Catalog queries only:** the lens never reads user data — it reads only catalog metadata (`pg_class.relrowsecurity`, `pg_policies.qual`, `information_schema.table_privileges.grantee = 'PUBLIC'`). The `public_readable` flag means “row‑level security is off or the `PUBLIC` role holds a grant: any role with access reads every row. It is internet exposure only where an API layer (for example Supabase PostgREST) serves the table. This report is evidence, not a legal conclusion.” (fixed note in the report sheet).
 
-**Perguntas em aberto (para o PM; suposição adotada entre parênteses):**
+**Current behaviour:** the marker is called `public_readable` on every PostgreSQL target, Supabase or not. The posture step runs whenever the license allows it. On a resumed scan, tables finished before the interruption are not covered again, and the result says so (`partial_resume`).
 
-- **Q1** (cliente/produto) O marcador `public_readable` deve continuar com esse nome em Postgres não‑Supabase, ou o relatório deve mostrar o fato (“RLS off”, “PUBLIC grant”) em vez do rótulo? (Adotada: rótulo do T1.3 como está + nota fixa na aba. Se a resposta for “fato”, muda o módulo T1.3 e as colunas da aba: R2.)
-- **Q2** (produto) Com a licença permitindo, a postura roda sempre ou só com opt‑in no config? (Adotada: sempre que o tier permite, como pede o aceite da #2432. Se for opt‑in, acrescenta‑se uma chave de config lida em `postgres_posture_allowed` e um DT.)
-- **Q3** (técnica) Na retomada, cobrir as tabelas concluídas antes lendo os achados HIGH da sessão no banco? (Adotada: não; `partial_resume` declarado.)
-
-### T1.4 — Supabase Storage inventory (Enterprise)
+### Supabase Storage inventory (Enterprise)
 
 Phase A of Supabase Storage inventory (`core/postgres_storage_inventory.py`) reads `storage.buckets` metadata columns and a sample of `storage.objects` metadata — **never** object bodies. It is **fail‑soft by design**: a missing `storage` schema, a catalog error or an HTTP failure means “no row / empty page”, never a broken scan. Phase B (content via the Storage API) is out of scope for this acceptance suite.
 
@@ -1149,18 +1177,34 @@ Phase A of Supabase Storage inventory (`core/postgres_storage_inventory.py`) rea
 - **Buckets catalog query:** `_BUCKETS_QUERY` selects `id`, `name`, `public`, `file_size_limit`, and `allowed_mime_types` from `storage.buckets` (matches current Supabase schema; acceptance fixtures aligned on this branch). Phase B object-body collection via the Storage API remains outside posture phase A.
 - **Fail‑soft contract:** `_fetch_all` catches any exception and returns `[]`; `_require_supabase_host` raises `ValueError` if the host is not `*.supabase.co`; REST paths stream-read with byte caps (review #2415) and abort before buffering past the cap.
 
-### T1.5 — RAG / pgvector table detector (Enterprise)
+### RAG / pgvector table detector (Enterprise)
 
-The RAG detector (`core/rag_table_detector.py`) flags tables that have both a `vector` column (`udt_name = 'vector'`) and a text/varchar/bytea sibling column on the same table (the “embedding + content” pattern). It reuses `core/postgres_exposure_lens.py` from T1.3 for the RLS / permissive-policy signal. The detector is **call‑scoped**: every invocation without the `exposure_lens` parameter always uses the canonical default module, never the lens a previous call left behind (review #2416).
+The RAG detector (`core/rag_table_detector.py`) flags tables that have both a `vector` column (`udt_name = 'vector'`) and a text/varchar/bytea sibling column on the same table (the “embedding + content” pattern). It reuses `core/postgres_exposure_lens.py` for the RLS / permissive-policy signal. The detector is **call‑scoped**: every invocation without the `exposure_lens` parameter always uses the canonical default module, never the lens a previous call left behind (review #2416).
 
 - **Enterprise tier:** the feature is behind the `postgres_exposure_lens` Enterprise key; in mode `open` it runs by default; in restricted tiers it is gated by `effective_tier`.
 - **Positive case:** a table with columns `embedding vector(1536)` and `content text` is flagged as a RAG table; the detector also identifies the text column (the one that goes to `scan_column`), never the vector column.
 - **Negative cases:** a vector‑only table (no text sibling) is not flagged; a text‑only table (no vector column) is not flagged.
 - **Call‑scope dependency injection:** the detector accepts an `exposure_lens` parameter (or a constructor / module‑level setter) so the QA test can inject a stub; a call without the parameter always uses the canonical default module, never the lens left behind by a previous call.
 
-Open questions for the RAG detector align with **T1.3** (exposure lens Q1–Q3); posture opt‑in and partial‑resume defaults apply the same adopted answers unless a future DT narrows RAG‑only behaviour.
+### PostgreSQL variants (Redshift, Citus)
 
-### T1.5b — Vector exposure probe wiring (issue #2488)
+Set `variant` on a `postgresql` target:
+
+```yaml
+targets:
+  - name: warehouse
+    type: database
+    driver: postgresql
+    variant: redshift   # or: citus
+```
+
+`variant: redshift` and `variant: citus` both sample with `LIMIT` only. `SQLConnector._effective_sampling_dialect()` turns the key into the sampling dialect. Only the sampling changes: the SQLAlchemy driver stays `postgresql`, and `SET LOCAL statement_timeout` still applies on the pooled connection. There is no separate license gate for this key.
+
+### pgvector columns are not sampled
+
+Columns with `udt_name = 'vector'` are not sampled and produce no finding. If the type cannot be read from the catalog, the column is not skipped, unless its declared type is `vector`. An embedding is a list of numbers, not text, so sampling it would spend scan budget with nothing to detect. The check is `SQLConnector.skip_column_for_sampling()`; there is no YAML key and no separate license gate. After discovery, `_enrich_postgresql_udt_names()` reads `udt_name` from `information_schema.columns`, because SQLAlchemy may report a pgvector column with no type. If that query fails, discovery goes on without it.
+
+### Vector exposure probe wiring (issue #2488)
 
 Module: `core/vector_exposure_probe.py`. Config: `config/loader.py` → `normalize_config` → `vector_probe` (`enabled`, `embedding_url`, `max_sample_rows`, `time_budget_seconds`).
 

@@ -7,7 +7,7 @@ and final bilingual reports. All outputs are **metadata and scores only** — no
 
 **State:** no real work tenant was validated; all behavior verified against a simulated Graph only.
 
-**Related:** [DEMO_VECTOR_PROBE.md](DEMO_VECTOR_PROBE.md) (vector probe deep-dive) · [USAGE.md](USAGE.md) (full operator guide) · [docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.md](docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.md) (M365 permissions) · [docs/ops/SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.md](docs/ops/SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.md) (TLS + API key)
+**Related:** [DEMO_VECTOR_PROBE.md](DEMO_VECTOR_PROBE.md) (vector probe deep-dive) · [USAGE.md](USAGE.md) (full operator guide) · [docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.md](ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.md) (M365 permissions) · [docs/ops/SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.md](ops/SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.md) (TLS + API key)
 
 ---
 
@@ -313,7 +313,7 @@ uv run python main.py --config demo-m365.yaml --plan
 
 **Expected output:** `--plan` dry-run shows catalog discovery (sites, drives, lists) against the **simulated Graph** stub. No real HTTP calls are made.
 
-**State to read to partner:** "M365 simulated Graph only — **not tested against a real tenant**. All behavior verified against simulated Graph only. See [docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.md](docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.md) for permissions and consent guide."
+**State to read to partner:** "M365 simulated Graph only — **not tested against a real tenant**. All behavior verified against simulated Graph only. See [docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.md](ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.md) for permissions and consent guide."
 
 ---
 
@@ -357,14 +357,14 @@ rm -rf demo-corpus demo-out demo-logs demo-audit.db demo-rag.db demo-notify.db d
 
 ## References
 
-- Vector probe config and disclaimer: [USAGE.md — T1.5b](USAGE.md#t15b--vector-exposure-probe-opt-in-issue-2488)
+- Vector probe config and disclaimer: [USAGE.md — T1.5b](USAGE.md#vector-exposure-probe-opt-in-issue-2488)
 - Findings push / `payload_template`: [USAGE.md §5.2](USAGE.md#52-findings-push-to-a-siem-or-webhook-pro)
 - Slack/Jira/ServiceNow notifications: [USAGE.md §5](USAGE.md#notifications)
-- M365 permissions and consent: [docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.md](docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.md)
+- M365 permissions and consent: [docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.md](ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.md)
 - Script entrypoints: `scripts/demo_vector_probe.py`, `scripts/demo_headless.py`, `scripts/notify_webhook.py`, `core/itsm_outbound.py`
 - Fixtures: `tests/fixtures/pgvector_synthetic/schema.sql`, `tests/fixtures/pgvector_synthetic/`
-- M365 permissions guide: [docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.md](docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.md)
-- Governance Lens: [GOVERNANCE_LENS_QUICKSTART.md](GOVERNANCE_LENS_QUICKSTART.md)
+- M365 permissions guide: [docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.md](ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.md)
+- Governance Lens: [GOVERNANCE_LENS_QUICKSTART.md](ops/GOVERNANCE_LENS_QUICKSTART.md)
 
 ---
 
