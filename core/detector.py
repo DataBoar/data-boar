@@ -120,7 +120,13 @@ DEFAULT_PATTERNS = {
         r"\b(?=[A-Z0-9./-]*[A-Z])[A-Z0-9]{2}\.?[A-Z0-9]{3}\.?[A-Z0-9]{3}/?[A-Z0-9]{4}-?\d{2}\b",
         "LGPD Art. 5",
     ),
-    "EMAIL": (r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", "GDPR Art. 4(1)"),
+    # Anchored on the last run before "@" (word characters or punctuation). Same verdict as
+    # a full local part, without retrying from every word boundary (quadratic on "a-a-a-").
+    # The match may start inside the address, so do not use its span as the e-mail value.
+    "EMAIL": (
+        r"\b(?:[A-Za-z0-9_]+|[.%+-]+)@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",
+        "GDPR Art. 4(1)",
+    ),
     "CREDIT_CARD": (CREDIT_CARD_PATTERN, "PCI/GLBA"),
     # DDD/area code is required (#393): 8–9 digit IDs like 1234-5678 must not match.
     "PHONE_BR": (r"\b(?:\+55\s?)?\(?\d{2}\)?\s?\d{4,5}-?\d{4}\b", "LGPD Art. 5"),

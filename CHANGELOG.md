@@ -25,6 +25,7 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **SharePoint on-prem:** requests have timeouts, and downloads are streamed to disk with a per-file limit, `max_file_bytes` (default 2 GiB). A larger file is recorded as `skipped`.
 - **Power BI:** a dataset or table that fails is recorded, and the scan goes on with the next one.
 - **`--port` wins over `api.port`:** an explicit `--port` is now honoured, as the help says. Without it, `api.port` is used, then 8088. The container image no longer passes `--port`, so `api.port` keeps working there. If your own start command has a `--port` that differs from `api.port`, the port will change after upgrading.
+- **E-mail detection:** the built-in pattern no longer slows down sharply on long text made of separators.
 
 ## 1.8.1.post1 (2026-12-24)
 
