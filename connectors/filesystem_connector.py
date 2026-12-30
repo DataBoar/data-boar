@@ -189,7 +189,9 @@ def _read_password_protected_office(
             import pandas as pd
 
             try:
-                df = pd.read_excel(BytesIO(decrypted), nrows=20, header=None)
+                df = pd.read_excel(
+                    BytesIO(decrypted), nrows=20, header=None, dtype=object
+                )
             except ImportError:
                 if on_read_barrier is not None:
                     on_read_barrier(
@@ -202,12 +204,17 @@ def _read_password_protected_office(
                     detail = f"{path.name}: unreadable spreadsheet after decryption ({type(exc).__name__})"
                     on_read_barrier(SCAN_FAILURE_REASON_ARCHIVE_READ_ERROR, detail)
                 return ""
-            text = " ".join(df.astype(str).stack().tolist())
+            text = _spreadsheet_text(df)
             return text[:max_chars] if max_chars else text
     except Exception:
         return None
 
     return None
+
+
+def _spreadsheet_text(df: Any) -> str:
+    """Join the filled cells; empty ones stay NaN and would break the join (#2570)."""
+    return " ".join(df.stack().dropna().astype(str).tolist())
 
 
 def _starts_like_zip(path: Path) -> bool:
@@ -1692,11 +1699,14 @@ def _read_text_sample(
             )
             if result is not None:
                 return finalize(result)
+            if _barrier_recorded:
+                # Encrypted and not read: pandas would add a second, wrong failure (#2644).
+                return finalize("")
             # Fallback to plain xlsx
             import pandas as pd
 
             try:
-                df = pd.read_excel(path, nrows=20, header=None)
+                df = pd.read_excel(path, nrows=20, header=None, dtype=object)
             except ImportError:
                 if on_read_barrier is not None:
                     on_read_barrier(
@@ -1711,7 +1721,7 @@ def _read_text_sample(
                         f"{path.name}: unreadable spreadsheet ({type(exc).__name__})",
                     )
                 return finalize("")
-            return finalize(" ".join(df.astype(str).stack().tolist())[:max_chars])
+            return finalize(_spreadsheet_text(df)[:max_chars])
         if ext == ".xlsb":
             if not _starts_like_zip(path):
                 if on_read_barrier is not None:
@@ -1723,8 +1733,10 @@ def _read_text_sample(
             try:
                 import pandas as pd
 
-                df = pd.read_excel(path, engine="pyxlsb", nrows=20, header=None)
-                return finalize(" ".join(df.astype(str).stack().tolist())[:max_chars])
+                df = pd.read_excel(
+                    path, engine="pyxlsb", nrows=20, header=None, dtype=object
+                )
+                return finalize(_spreadsheet_text(df)[:max_chars])
             except ImportError:
                 if on_read_barrier is not None:
                     on_read_barrier(

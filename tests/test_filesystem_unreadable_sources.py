@@ -1,13 +1,16 @@
-"""Unreadable folders and SQLite files are recorded as scan failures."""
+"""Unreadable folders and SQLite files, and spreadsheets with empty cells (#2570, #2644)."""
 
 from __future__ import annotations
 
 import os
 import sqlite3
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 import pytest
+from msoffcrypto import OfficeFile
+from openpyxl import Workbook
 
 import connectors.filesystem_connector as fs
 from tests.m365_fake_graph import FakeDB, RegexScanner
@@ -120,3 +123,46 @@ def test_unreadable_sqlite_table_is_one_failure(
     assert "broken" in db.failures[0][2]
     assert CPF not in db.failures[0][2]
     assert [f["file_name"] for f in db.findings] == ["part.db | people.doc"]
+
+
+def _workbook() -> bytes:
+    book = Workbook()
+    sheet = book.active
+    assert sheet is not None
+    sheet.append(["nome", None, "doc", 52998224725])
+    sheet.append([None, "x", CPF])
+    sheet.append(["ana", 12345678909, None])
+    sheet.append([None, None, "fim", None])
+    out = BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+def _encrypted(password: str) -> bytes:
+    out = BytesIO()
+    OfficeFile(BytesIO(_workbook())).encrypt(password, out)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("password", [None, "senha-sintetica"])
+def test_spreadsheet_with_empty_cells_is_read(
+    tmp_path: Path, password: str | None
+) -> None:
+    data = _workbook() if password is None else _encrypted(password)
+    (tmp_path / "a.xlsx").write_bytes(data)
+    db, scanner = _scan(tmp_path, [".xlsx"], {".xlsx": password} if password else None)
+    assert db.failures == []
+    assert [f["pattern_detected"] for f in db.findings] == ["LGPD_CPF"]
+    assert scanner.contents == [f"nome doc 52998224725 x {CPF} ana 12345678909 fim"]
+
+
+@pytest.mark.parametrize(
+    ("password", "reason"),
+    [(None, "encrypted_no_password"), ("errada", "wrong_password")],
+)
+def test_encrypted_workbook_records_exactly_one_failure(
+    tmp_path: Path, password: str | None, reason: str
+) -> None:
+    (tmp_path / "a.xlsx").write_bytes(_encrypted("senha-sintetica"))
+    db, _ = _scan(tmp_path, [".xlsx"], {".xlsx": password} if password else None)
+    assert db.reasons() == [reason]
