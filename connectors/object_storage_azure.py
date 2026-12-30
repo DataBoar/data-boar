@@ -496,10 +496,12 @@ class AzureBlobDriver:
         )
         for blob in blob_nodes:
             name = _text(blob, "Name")
-            size_text = _nested_text(blob, "Properties/ContentLength")
+            size_text = _nested_text(blob, "Properties/Content-Length")
             size = (
                 int(size_text) if size_text and _SIZE_RE.fullmatch(size_text) else None
             )
+            if _nested_text(blob, "Properties/Content-Encoding"):
+                size = None  # decoded on download: the stored size would not match
             # Azure Blob properties
             if name:
                 entries.append(ObjectEntry(name, size))
@@ -525,6 +527,19 @@ class AzureBlobDriver:
             return ErrorClass(
                 "permission_denied", code, False, True, f"permission denied ({code})"
             )
+
+        # One blob deleted, archived or being rehydrated: the other blobs go on.
+        if during == "get":
+            if code == "BlobNotFound" or (status == 404 and code is None):
+                return ErrorClass("not_found", code, False, False, "blob not found")
+            if status == 409:
+                return ErrorClass(
+                    "download_failed",
+                    None,
+                    False,
+                    False,
+                    "blob cannot be read in its current state (HTTP 409)",
+                )
 
         if code in _NOT_FOUND_CODES:
             return ErrorClass("not_found", code, False, True, "resource not found")

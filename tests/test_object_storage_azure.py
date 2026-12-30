@@ -310,8 +310,8 @@ _AZURE_LIST = f'''<?xml version="1.0" encoding="utf-8"?>
 <EnumerationResults ServiceEndpoint="https://{ACCOUNT}.blob.{SUFFIX}/" ContainerName="{CONTAINER}">
   <Prefix>corpus/</Prefix>
   <Blobs>
-    <Blob><Name>corpus/a.txt</Name><Properties><ContentLength>51</ContentLength></Properties></Blob>
-    <Blob><Name>corpus/b.txt</Name><Properties><ContentLength>3</ContentLength></Properties></Blob>
+    <Blob><Name>corpus/a.txt</Name><Properties><Content-Length>51</Content-Length></Properties></Blob>
+    <Blob><Name>corpus/b.txt</Name><Properties><Content-Length>3</Content-Length></Properties></Blob>
   </Blobs>
   <NextMarker>next-token</NextMarker>
 </EnumerationResults>'''.encode()
@@ -346,8 +346,8 @@ def test_parse_list_malformed_raises_driver_protocol_error() -> None:
 def test_parse_list_oversized_size_becomes_none() -> None:
     big = "1" + "0" * 4999
     xml = _AZURE_LIST.replace(
-        b"<ContentLength>51</ContentLength>",
-        f"<ContentLength>{big}</ContentLength>".encode(),
+        b"<Content-Length>51</Content-Length>",
+        f"<Content-Length>{big}</Content-Length>".encode(),
     )
     page = AzureBlobDriver().parse_list(xml)
     assert page.entries[0] == ObjectEntry("corpus/a.txt", None)
