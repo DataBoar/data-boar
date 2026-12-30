@@ -2170,29 +2170,19 @@ class LocalDBManager:
             sessions = (
                 session.query(ScanSession).order_by(ScanSession.started_at.desc()).all()
             )
+
+            # One grouped query per table, whatever the number of sessions.
+            def counts(column: Any) -> dict[str, int]:
+                grouped = session.query(column, func.count()).group_by(column)
+                return {sid: total for sid, total in grouped}
+
+            db_counts = counts(DatabaseFinding.session_id)
+            fs_counts = counts(FilesystemFinding.session_id)
+            app_counts = counts(ApplicationFinding.session_id)
+            fail_counts = counts(ScanFailure.session_id)
             out = []
             for s in sessions:
                 sid_val = s.session_id
-                db_count = (
-                    session.query(DatabaseFinding)
-                    .filter(DatabaseFinding.session_id == sid_val)
-                    .count()
-                )
-                fs_count = (
-                    session.query(FilesystemFinding)
-                    .filter(FilesystemFinding.session_id == sid_val)
-                    .count()
-                )
-                app_count = (
-                    session.query(ApplicationFinding)
-                    .filter(ApplicationFinding.session_id == sid_val)
-                    .count()
-                )
-                fail_count = (
-                    session.query(ScanFailure)
-                    .filter(ScanFailure.session_id == sid_val)
-                    .count()
-                )
                 out.append(
                     {
                         "session_id": sid_val,
@@ -2207,10 +2197,10 @@ class LocalDBManager:
                         "technician_name": getattr(s, "technician_name", None),
                         "config_scope_hash": getattr(s, "config_scope_hash", None),
                         "jurisdiction_hint": bool(getattr(s, "jurisdiction_hint", 0)),
-                        "database_findings": db_count,
-                        "filesystem_findings": fs_count,
-                        "application_findings": app_count,
-                        "scan_failures": fail_count,
+                        "database_findings": db_counts.get(sid_val, 0),
+                        "filesystem_findings": fs_counts.get(sid_val, 0),
+                        "application_findings": app_counts.get(sid_val, 0),
+                        "scan_failures": fail_counts.get(sid_val, 0),
                     }
                 )
             return out
