@@ -2470,7 +2470,14 @@ async def scan_database(config: DatabaseConfig, background_tasks: BackgroundTask
         try:
             _guard_sql_connection_url(_build_url(target), target)
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            # The guard speaks to whoever edits a target; an API caller has none.
+            detail = str(exc).replace(
+                "add 'allow_private_networks: true' to this target",
+                "the operator sets api.allow_adhoc_private_networks: true and the "
+                "caller sends allow_private_networks: true in the request body, or "
+                "the operator sets it on the matching configured target",
+            )
+            raise HTTPException(status_code=400, detail=detail) from exc
         from core.session import new_session_id
         from core.validation import sanitize_tenant_technician
 

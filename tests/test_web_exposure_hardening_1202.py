@@ -264,6 +264,27 @@ def test_scan_database_operator_key_alone_does_not_open_private_networks(
     assert started == []
 
 
+@pytest.mark.parametrize("operator_key", [True, False])
+@pytest.mark.parametrize("host", ["127.0.0.1", "10.0.0.5"])
+def test_scan_database_private_host_refusal_names_what_the_caller_can_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str, operator_key: bool
+):
+    """An ad-hoc caller has no target to edit."""
+    resp, started = _post_scan_database(
+        tmp_path,
+        monkeypatch,
+        {**_LOOPBACK_BODY, "host": host},
+        {"allow_adhoc_targets": True, "allow_adhoc_private_networks": operator_key},
+    )
+    assert resp.status_code == 400
+    detail = resp.json()["detail"]
+    assert host in detail
+    assert "to this target" not in detail
+    assert "api.allow_adhoc_private_networks: true" in detail
+    assert "in the request body" in detail
+    assert started == []
+
+
 @pytest.mark.parametrize("asks", [True, False])
 def test_scan_database_matching_target_with_opt_in_is_honoured(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asks: bool
