@@ -41,6 +41,10 @@ from core.licensing.feature_gate import require_feature
 ITSM_FEATURE = "findings_siem_push"
 RESPONSE_READ_LIMIT = 64 * 1024
 _RETRY_STATUSES = frozenset({408, 425, 429})
+# A service that is down must not cost a full retry cycle per finding.
+_MAX_CONSECUTIVE_SEARCH_FAILURES = 5
+# Pause before looking for a ticket whose create got no clear answer.
+_UNCONFIRMED_CREATE_WAIT_SECONDS = 2.0
 _TOKEN_RE = re.compile(r"^[\x21-\x7e]{1,4096}$")
 _JIRA_ISSUE_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]+-\d+$")
 _SNOW_SYS_ID_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -69,6 +73,14 @@ class ItsmOutboundError(RuntimeError):
     """Fixed, redaction-safe ITSM failure description."""
 
 
+class _UnconfirmedRequestError(ItsmOutboundError):
+    """The request was sent, but nothing shows whether the service applied it."""
+
+
+class _ConnectError(Exception):
+    """No connection, so no request was sent. The argument is the reason."""
+
+
 @dataclass(frozen=True)
 class ItsmResult:
     status: str  # sent | skipped | failed
@@ -78,6 +90,7 @@ class ItsmResult:
     commented: int = 0
     skipped: int = 0
     failed: int = 0
+    truncated: int = 0  # findings left out by max_findings
 
     @property
     def ok(self) -> bool:
@@ -329,6 +342,14 @@ def _attempt(
     else:
         conn = _PinnedHTTPConnection(host, port, ips, timeout)
     try:
+        try:
+            conn.connect()
+        except TimeoutError as exc:
+            raise _ConnectError("timeout") from exc
+        except ssl.SSLError:
+            raise
+        except OSError as exc:
+            raise _ConnectError("connection error") from exc
         conn.request(method, path, body=body, headers=headers)
         resp = conn.getresponse()
         raw = resp.read(RESPONSE_READ_LIMIT)
@@ -347,12 +368,19 @@ def _call_with_retry(
     body: bytes,
     headers: dict[str, str],
     sleep: Callable[[float], None],
+    creates: bool = False,
 ) -> bytes:
+    """Send with bounded retries.
+
+    ``creates`` marks a request that must not be applied twice: when the outcome is
+    unknown it raises ``_UnconfirmedRequestError`` instead of sending it again.
+    """
     parsed = urlparse(base_url)
     max_attempts = int(settings["max_attempts"])
     error = "unknown error"
     for attempt in range(max_attempts):
         retryable = True
+        unconfirmed = False
         try:
             status, raw = _attempt(
                 settings,
@@ -363,12 +391,14 @@ def _call_with_retry(
                 body=body,
                 headers=headers,
             )
+        except _ConnectError as exc:
+            error = str(exc)
         except TimeoutError:
-            error = "timeout"
+            error, unconfirmed = "timeout", True
         except ssl.SSLError:
             error, retryable = "TLS error", False
         except (OSError, http.client.HTTPException):
-            error = "connection error"
+            error, unconfirmed = "connection error", True
         else:
             if 200 <= status < 300:
                 return raw
@@ -376,6 +406,9 @@ def _call_with_retry(
                 raise ItsmOutboundError("HTTP redirect not followed")
             error = f"HTTP {status}"
             retryable = status >= 500 or status in _RETRY_STATUSES
+            unconfirmed = status >= 500 or status == 408
+        if creates and unconfirmed:
+            raise _UnconfirmedRequestError(f"{error}, create not confirmed")
         if not retryable or attempt == max_attempts - 1:
             raise ItsmOutboundError(error)
         sleep(0.5 * (2**attempt))
@@ -547,6 +580,11 @@ def _api_path(base_url: str, suffix: str) -> str:
     return f"{prefix}{tail}" if prefix else tail
 
 
+def _is_jira_cloud(base_url: str) -> bool:
+    host = (urlparse(base_url).hostname or "").lower()
+    return host.endswith(".atlassian.net") or host == "api.atlassian.com"
+
+
 def _jira_find_by_fingerprint(
     settings: dict[str, Any],
     pinned: list[str],
@@ -563,16 +601,29 @@ def _jira_find_by_fingerprint(
         separators=(",", ":"),
     ).encode("utf-8")
     base_url = settings["base_url"]
-    raw = _call_with_retry(
-        settings,
-        base_url,
-        pinned,
-        method="POST",
-        path=_api_path(base_url, "/rest/api/3/search"),
-        body=body,
-        headers=_base_headers(settings),
-        sleep=sleep,
-    )
+
+    def search(suffix: str) -> bytes:
+        return _call_with_retry(
+            settings,
+            base_url,
+            pinned,
+            method="POST",
+            path=_api_path(base_url, suffix),
+            body=body,
+            headers=_base_headers(settings),
+            sleep=sleep,
+        )
+
+    if _is_jira_cloud(base_url):
+        raw = search("/rest/api/3/search/jql")
+    else:
+        try:
+            raw = search("/rest/api/3/search")
+        except ItsmOutboundError as exc:
+            # Cloud behind a custom domain: the old endpoint answers 410 Gone.
+            if not _itsm_error_is_http_status(exc, 410):
+                raise
+            raw = search("/rest/api/3/search/jql")
     doc = _parse_json_object(raw, context="jira search")
     issues = doc.get("issues")
     if not isinstance(issues, list) or not issues:
@@ -619,6 +670,7 @@ def _jira_create(
         body=body,
         headers=_base_headers(settings),
         sleep=sleep,
+        creates=True,
     )
     doc = _parse_json_object(raw, context="jira create")
     key = doc.get("key") or doc.get("id")
@@ -725,6 +777,7 @@ def _snow_create(
         body=body,
         headers=_base_headers(settings),
         sleep=sleep,
+        creates=True,
     )
     doc = _parse_json_object(raw, context="servicenow create")
     result = doc.get("result")
@@ -768,6 +821,48 @@ def _snow_comment(
     )
 
 
+def _find_ticket(
+    settings: dict[str, Any],
+    pinned: list[str],
+    fp: str,
+    sleep: Callable[[float], None],
+) -> str | None:
+    if settings["provider"] == "jira":
+        return _jira_find_by_fingerprint(settings, pinned, fp, sleep=sleep)
+    return _snow_find_by_fingerprint(settings, pinned, fp, sleep=sleep)
+
+
+def _create_ticket(
+    settings: dict[str, Any],
+    pinned: list[str],
+    *,
+    summary: str,
+    description: str,
+    rec: FindingRecord,
+    sleep: Callable[[float], None],
+) -> str:
+    """Create once. With no clear answer, look the ticket up instead of resending."""
+    create = _jira_create if settings["provider"] == "jira" else _snow_create
+    try:
+        return create(
+            settings,
+            pinned,
+            summary=summary,
+            description=description,
+            rec=rec,
+            sleep=sleep,
+        )
+    except _UnconfirmedRequestError:
+        sleep(_UNCONFIRMED_CREATE_WAIT_SECONDS)
+        try:
+            ticket_ref = _find_ticket(settings, pinned, rec.fingerprint(), sleep)
+        except ItsmOutboundError:
+            ticket_ref = None
+        if ticket_ref:
+            return ticket_ref
+        raise
+
+
 def _selected_findings(
     db_manager: Any, session_id: str, scope: str
 ) -> tuple[list[FindingRecord], str]:
@@ -809,21 +904,31 @@ def process_itsm_for_session(
         selected, _scope = _selected_findings(
             db_manager, session_id, settings["findings_scope"]
         )
-        cap = int(settings["max_findings"])
-        for rec in selected[:cap]:
+        in_scope = selected[: int(settings["max_findings"])]
+        truncated = len(selected) - len(in_scope)
+        search_failures = 0
+        for index, rec in enumerate(in_scope):
             fp = rec.fingerprint()
             summary, description = build_finding_summary(rec, session_id=session_id)
             ticket_ref = store.get(fp, dedupe_scope)
-            if not ticket_ref and channel == "jira":
-                ticket_ref = _jira_find_by_fingerprint(
-                    settings, pinned, fp, sleep=sleep
-                )
-                if ticket_ref:
-                    store.put(fp, dedupe_scope, ticket_ref)
-            elif not ticket_ref and channel == "servicenow":
-                ticket_ref = _snow_find_by_fingerprint(
-                    settings, pinned, fp, sleep=sleep
-                )
+            if not ticket_ref:
+                try:
+                    ticket_ref = _find_ticket(settings, pinned, fp, sleep)
+                except ItsmOutboundError as exc:
+                    # Creating without this check could open a duplicate ticket.
+                    failed += 1
+                    search_failures += 1
+                    _LOGGER.warning(
+                        "ITSM search failed: session=%s dest=%s reason=%s",
+                        session_id,
+                        dest,
+                        exc.args[0] if exc.args else "search failed",
+                    )
+                    if search_failures >= _MAX_CONSECUTIVE_SEARCH_FAILURES:
+                        failed += len(in_scope) - index - 1
+                        break
+                    continue
+                search_failures = 0
                 if ticket_ref:
                     store.put(fp, dedupe_scope, ticket_ref)
             if ticket_ref:
@@ -864,32 +969,16 @@ def process_itsm_for_session(
                         continue
             if not ticket_ref:
                 try:
-                    if channel == "jira":
-                        ticket_ref = _jira_find_by_fingerprint(
-                            settings, pinned, fp, sleep=sleep
+                    ticket_ref = _find_ticket(settings, pinned, fp, sleep)
+                    if not ticket_ref:
+                        ticket_ref = _create_ticket(
+                            settings,
+                            pinned,
+                            summary=summary,
+                            description=description,
+                            rec=rec,
+                            sleep=sleep,
                         )
-                        if not ticket_ref:
-                            ticket_ref = _jira_create(
-                                settings,
-                                pinned,
-                                summary=summary,
-                                description=description,
-                                rec=rec,
-                                sleep=sleep,
-                            )
-                    else:
-                        ticket_ref = _snow_find_by_fingerprint(
-                            settings, pinned, fp, sleep=sleep
-                        )
-                        if not ticket_ref:
-                            ticket_ref = _snow_create(
-                                settings,
-                                pinned,
-                                summary=summary,
-                                description=description,
-                                rec=rec,
-                                sleep=sleep,
-                            )
                     store.put(fp, dedupe_scope, ticket_ref)
                     created += 1
                 except ItsmOutboundError as exc:
@@ -925,10 +1014,13 @@ def process_itsm_for_session(
             channel,
             "all operations failed",
             failed=failed,
+            truncated=truncated,
         )
     detail = (
         f"created={created} commented={commented} skipped={skipped} failed={failed}"
     )
+    if truncated:
+        detail += f" truncated={truncated} (max_findings)"
     _LOGGER.info(
         "ITSM sync done: session=%s dest=%s provider=%s %s",
         session_id,
@@ -936,7 +1028,7 @@ def process_itsm_for_session(
         channel,
         detail,
     )
-    status = "sent" if failed == 0 else "partial"
+    status = "sent" if failed == 0 and truncated == 0 else "partial"
     return ItsmResult(
         status,
         channel,
@@ -945,6 +1037,7 @@ def process_itsm_for_session(
         commented=commented,
         skipped=skipped,
         failed=failed,
+        truncated=truncated,
     )
 
 

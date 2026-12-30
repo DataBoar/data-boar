@@ -29,6 +29,8 @@ JIRA_TOKEN_ENV = "API_TEST_JIRA_TOKEN"
 JIRA_USER_ENV = "API_TEST_JIRA_USER"
 SNOW_TOKEN_ENV = "API_TEST_SNOW_TOKEN"
 SNOW_USER_ENV = "API_TEST_SNOW_USER"
+# SESSION_NEW has 3 findings, so max_findings=1 leaves 2 out.
+TRUNCATED_BY_CAP = 2
 
 
 class _RecordingITSMServer:
@@ -431,9 +433,18 @@ def test_servicenow_comment_404_recreates_incident_once(db, tmp_path, monkeypatc
             findings_scope="all",
             max_findings=1,
         )
-        assert process_itsm_for_session(cfg, db, SESSION_NEW, sleep=no_sleep()).ok
+        res = process_itsm_for_session(cfg, db, SESSION_NEW, sleep=no_sleep())
+        assert (res.status, res.failed, res.truncated) == (
+            "partial",
+            0,
+            TRUNCATED_BY_CAP,
+        )
         res2 = process_itsm_for_session(cfg, db, SESSION_NEW, sleep=no_sleep())
-        assert res2.ok, res2.detail
+        assert (res2.status, res2.failed, res2.truncated) == (
+            "partial",
+            0,
+            TRUNCATED_BY_CAP,
+        )
         posts = [
             r
             for r in srv.requests
@@ -680,7 +691,11 @@ def test_jira_search_ignores_planted_issue_from_foreign_reporter(
             max_findings=1,
         )
         res = process_itsm_for_session(cfg, db, SESSION_NEW, sleep=no_sleep())
-        assert res.ok, res.detail
+        assert (res.status, res.failed, res.truncated) == (
+            "partial",
+            0,
+            TRUNCATED_BY_CAP,
+        )
         creates = [
             r
             for r in srv.requests
@@ -719,7 +734,11 @@ def test_snow_search_ignores_planted_incident_from_foreign_opener(
             "sys_created_by": "attacker",
         }
         res = process_itsm_for_session(cfg, db, SESSION_NEW, sleep=no_sleep())
-        assert res.ok, res.detail
+        assert (res.status, res.failed, res.truncated) == (
+            "partial",
+            0,
+            TRUNCATED_BY_CAP,
+        )
         posts = [
             r
             for r in srv.requests
@@ -742,9 +761,18 @@ def test_jira_comment_404_recreates_issue_once(db, tmp_path, monkeypatch):
             findings_scope="all",
             max_findings=1,
         )
-        assert process_itsm_for_session(cfg, db, SESSION_NEW, sleep=no_sleep()).ok
+        res = process_itsm_for_session(cfg, db, SESSION_NEW, sleep=no_sleep())
+        assert (res.status, res.failed, res.truncated) == (
+            "partial",
+            0,
+            TRUNCATED_BY_CAP,
+        )
         res2 = process_itsm_for_session(cfg, db, SESSION_NEW, sleep=no_sleep())
-        assert res2.ok, res2.detail
+        assert (res2.status, res2.failed, res2.truncated) == (
+            "partial",
+            0,
+            TRUNCATED_BY_CAP,
+        )
         creates = [
             r
             for r in srv.requests
