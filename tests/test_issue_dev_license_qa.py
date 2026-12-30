@@ -232,15 +232,21 @@ def _maestro_handler_licensing_matrix() -> Path | None:
 
 
 def test_maestro_handler_issues_60d_machine_bound():
-    """Handle-LicensingMatrix.ps1 passes --days 60 and --dbmfp auto (#719)."""
+    """The handler reads issued licenses, issues none, and still tests the machine binding.
+
+    Since DataBoar/maestro 51ce8e5 the positive license comes from the operator, so
+    ``--days 60`` / ``--dbmfp auto`` (#719) left the handler. The 60-day, machine-bound
+    default is checked on the issuer itself, above. CI refers to this test by name.
+    """
     path = _maestro_handler_licensing_matrix()
     if path is None:
         pytest.skip(
             "DataBoar/maestro clone not found (set MAESTRO_ROOT or sibling ../maestro)"
         )
     src = path.read_text(encoding="utf-8")
-    assert "--days 60" in src
-    assert "--dbmfp auto" in src
+    assert "issue_dev_license_jwt" not in src
+    assert '".keys/data-boar/dev-$Tier.lic"' in src
+    assert '-ExpectedReason "machine_fingerprint_mismatch"' in src
 
 
 PASSWORD_ENV = "DATA_BOAR_LICENSE_ISSUER_PRIVATE_KEY_PASSWORD"
