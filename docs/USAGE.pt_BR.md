@@ -431,6 +431,17 @@ curl -X POST http://localhost:8088/scan_database \
   }'
 ```
 
+Um corpo que não corresponde por completo a um alvo de banco configurado exige `api.allow_adhoc_targets: true` (padrão `false`; sem isso, **HTTP 403**). Outras duas regras protegem a rede e os arquivos do servidor:
+
+- **Hosts privados ou de loopback:** `"allow_private_networks": true` no corpo é apenas um pedido. Ele é aceito quando o alvo configurado correspondente tem `allow_private_networks: true`, ou quando o operador define `api.allow_adhoc_private_networks: true` (padrão `false`). Caso contrário, a resposta é **HTTP 400**.
+- **Drivers que abrem arquivo (`sqlite`, `duckdb`):** aceitos somente quando o corpo corresponde por completo a um alvo configurado. Caso contrário, a resposta é **HTTP 400**.
+
+```yaml
+api:
+  allow_adhoc_targets: true
+  allow_adhoc_private_networks: true   # só se a varredura pontual precisar alcançar hosts privados
+```
+
 ### Listar sessões anteriores
 
 ```bash

@@ -2249,6 +2249,10 @@ def _normalize_config_body(
     out["api"]["allow_adhoc_targets"] = bool(
         out["api"].get("allow_adhoc_targets", False)
     )
+    # Private or loopback hosts in ad-hoc targets need their own opt-in.
+    out["api"]["allow_adhoc_private_networks"] = bool(
+        out["api"].get("allow_adhoc_private_networks", False)
+    )
     # Trust forwarded proto headers only from explicitly trusted reverse proxies.
     tpc_raw = out["api"].get("trusted_proxy_cidrs")
     if isinstance(tpc_raw, list):

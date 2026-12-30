@@ -510,6 +510,17 @@ curl -X POST http://localhost:8088/scan_database \
 
 **Response (200):** Same as `/scan`: `{"status": "started", "session_id": "..."}`.
 
+A body that does not match a configured database target in full needs `api.allow_adhoc_targets: true` (default `false`, **HTTP 403** otherwise). Two more rules protect the network and the files of the server:
+
+- **Private or loopback hosts:** `"allow_private_networks": true` in the body is only a request. It is accepted when the matching configured target has `allow_private_networks: true`, or when the operator sets `api.allow_adhoc_private_networks: true` (default `false`). Otherwise the answer is **HTTP 400**.
+- **File-path drivers (`sqlite`, `duckdb`):** accepted only when the body matches a configured target in full. Otherwise the answer is **HTTP 400**.
+
+```yaml
+api:
+  allow_adhoc_targets: true
+  allow_adhoc_private_networks: true   # only if ad-hoc scans must reach private hosts
+```
+
 ### List past sessions (to choose a report)
 
 ```bash
