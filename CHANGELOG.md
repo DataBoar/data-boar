@@ -49,6 +49,7 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **Recommendations:** a card found together with an e-mail keeps the critical recommendation, and high-risk findings in files and applications count in the executive summary.
 - **Executive summary:** a scan with no findings but with content that could not be read shows incomplete coverage instead of green.
 - **Exports:** the executive summary written by the session export includes application findings.
+- **Report details:** CNPJ counts by format are correct, and a finding without a norm tag no longer takes an unrelated recommendation.
 
 ## 1.8.1.post1 (2026-12-24)
 

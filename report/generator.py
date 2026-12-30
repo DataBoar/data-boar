@@ -29,6 +29,7 @@ from openpyxl.worksheet.properties import PageSetupProperties
 from core.about import get_about_info
 from core.aggregated_identification import run_aggregation
 from core.database import failure_hint
+from core.recommendations import split_patterns
 from core.suggested_review import SUGGESTED_REVIEW_PATTERN
 from report.excel_sanitizer import excel_safe_dataframe
 from report.excel_sanitizer import excel_sanitize_cell
@@ -942,8 +943,11 @@ def _find_override_row(pat: str, norm: str, overrides: list[dict]) -> dict | Non
     entries **before** generic ones (e.g. ``UK GDPR`` before ``GDPR``), otherwise a broad
     pattern listed first will win and the specific row is never used.
 
-    Return a recommendation row dict built from that override, or None.
+    Return a recommendation row dict built from that override, or None. An empty ``norm``
+    never matches: it is a substring of every pattern.
     """
+    if not norm.strip():
+        return None
     for o in overrides:
         pattern_str = (o.get("norm_tag_pattern") or "").strip()
         if not pattern_str or (pattern_str not in norm and norm not in pattern_str):
@@ -1976,16 +1980,15 @@ def _build_report_info(
     cnpj_numeric_columns: set[tuple[str, str]] = set()
     cnpj_alnum_columns: set[tuple[str, str]] = set()
     for row in list(db_rows) + list(fs_rows) + list(app_rows or []):
-        pat = (row.get("pattern_detected") or "").upper()
-        if not pat:
+        pats = split_patterns(row.get("pattern_detected") or "")
+        if not pats:
             continue
         col_name = (row.get("column_name") or row.get("file_name") or "").strip()
         target = (row.get("target_name") or "").strip()
         key = (target, col_name)
-        if "LGPD_CNPJ_ALNUM" in pat:
+        if "LGPD_CNPJ_ALNUM" in pats:
             cnpj_alnum_columns.add(key)
-        if "LGPD_CNPJ" in pat:
-            # Note: this also matches LGPD_CNPJ_ALNUM; sets above keep classification by pattern presence.
+        if "LGPD_CNPJ" in pats:
             cnpj_numeric_columns.add(key)
 
     if cnpj_numeric_columns or cnpj_alnum_columns:
