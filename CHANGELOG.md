@@ -8,6 +8,27 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 
 ## Unreleased
 
+- **Archives that cannot be opened are reported (#2574):** a truncated or damaged ZIP, TAR or 7z container, on disk or nested, now records `archive_read_error` instead of ending in silence and looking clean. Expect new entries in `scan_failures` after upgrading.
+- **Log redaction (#2693):** the `pass` key of a target and the whole password of a connection URL, including an unescaped `@`, are masked.
+- **Report folder (#2668):** the report and the heatmap create `report.output_dir` when it does not exist, instead of answering 500.
+- **Config editor keeps each secret with its own entry:** on save, list items pair by `name` or `id`, never by position, so removing or reordering targets cannot move a secret to another one. A hidden value with no clear match (a renamed entry, an edited masked URL) refuses the save and names the field. Numeric secrets are now masked too.
+- **Ad hoc `POST /scan_database` (#2602, #2613), default change:** `allow_private_networks` in the body is accepted only when the matching configured target allows it or the operator sets the new `api.allow_adhoc_private_networks` (default `false`); otherwise the answer is 400. Ad hoc `sqlite` and `duckdb` targets, which open a file on the server, are refused.
+- **Audit log download:** `/logs` and `/logs/{session_id}` no longer block other API requests while the file is read.
+- **Passkey sign-in:** `/auth/webauthn/authentication/options` no longer answers 500 once a passkey is registered.
+- **WebAuthn limits:** pending challenges are limited per client and in total, with 429 and `Retry-After` when full. A non-ASCII API key on passkey registration returns 401 instead of 500.
+- **Ansible deployment (#2603, #2614), default change:** SSH host keys are checked, so each target must be in `known_hosts` before the first run (steps in the [README](deploy/ansible/README.md)). The POC database port is published on `127.0.0.1` unless `poc_db_bind_address` says otherwise, and the role now connects to the port it publishes.
+- **Orphan scan sessions (#2372):** on Linux, a session also records the identity of its process, so a recycled PID, such as PID 1 after a container restart, is not mistaken for the original scan.
+- **Session list:** it reads the counts with one grouped query per table instead of a set of queries for each session.
+- **Azure Blob Shared Key (#2369):** the signature now covers the storage account and the query parameters. Covered by unit tests only, not yet proven against the real service.
+- **WebDAV:** files are listed and scanned again, and a target `path` is no longer doubled. A folder that cannot be listed is now a scan failure.
+- **Unreadable folders and SQLite files:** they are recorded in `scan_failures` instead of being skipped in silence. A `.db` file that is not SQLite is reported too.
+- **Spreadsheets (#2570, #2644):** a sheet with empty cells is read in full, and an encrypted workbook that cannot be opened records one failure with the right reason.
+- **SQL and Snowflake:** a table whose columns cannot be read no longer hides the other tables; it is recorded as a scan failure.
+- **`--resume` retries tables that were not fully read:** a table with an unreadable column stays open, on SQL databases as on Snowflake, and `--resume` scans it again without duplicating findings. This also works in a completed session, where only the targets with such tables run; without one, `--resume` is still a no-op.
+- **Remote file connectors (#2618):** SMB, WebDAV, SharePoint, Exchange and object storage record files they could not read, under the remote name, and honour the `file_scan` limits.
+- **SharePoint on-prem:** requests have timeouts, and downloads are streamed to disk with a per-file limit, `max_file_bytes` (default 2 GiB). A larger file is recorded as `skipped`.
+- **Power BI:** a dataset or table that fails is recorded, and the scan goes on with the next one.
+- **`--port` wins over `api.port`:** an explicit `--port` is now honoured, as the help says. Without it, `api.port` is used, then 8088. The container image no longer passes `--port`, so `api.port` keeps working there. If your own start command has a `--port` that differs from `api.port`, the port will change after upgrading.
 - **Unread encrypted ODF no longer produces findings (#2646):** an ODF that could not be decrypted records only the scan failure.
 - **S3-compatible storage (#2519) and Docker demo (#2544):** USAGE documents self-hosted HTTPS and internal HTTP endpoints; the README demo command uses `--network host`.
 - **Secret redaction widened (#2611):** failure details and logs now mask credential headers (`Nome: valor`), JSON/dict-repr secret pairs (`"chave": "valor"`), and `Bearer <token>` tokens (length+char-class backstop to 5.29 value-based masking). Closed name/key lists from code grep; no ReDoS.
