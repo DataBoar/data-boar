@@ -1433,12 +1433,22 @@ class SensitivityDetector:
             dl_patterns_path, dl_terms_inline, encoding=enc, errors=err
         )
         self._dl_classifier: DLClassifier | None = None
+        # Why the configured DL step will not run; None when it runs or was not
+        # requested. The engine records it for the report (#2553).
+        self.dl_not_run_reason: str | None = None
         if dl_terms and _dl_available():
             from core.dl_backend import DLClassifier
 
             self._dl_classifier = DLClassifier(dl_terms)
             if not self._dl_classifier.is_ready:
+                self.dl_not_run_reason = self._dl_classifier.not_ready_reason
                 self._dl_classifier = None
+        elif dl_terms:
+            self.dl_not_run_reason = (
+                "package_missing" if warn_if_numpy_unsafe() else "cpu_unsupported"
+            )
+        elif dl_patterns_path and not Path(dl_patterns_path).exists():
+            self.dl_not_run_reason = "terms_file_missing"
 
         # Sensitive term strings for optional fuzzy column match (ML + DL training labels).
         sens_for_fuzzy: list[str] = []

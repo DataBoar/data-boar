@@ -10,10 +10,14 @@ Same structure as ML terms; can share the same config file or use a separate dl_
 
 from __future__ import annotations
 
+import logging
 import math
+import os
 from typing import Any
 
 from core.cpu_preflight import warn_if_numpy_unsafe
+
+_logger = logging.getLogger(__name__)
 
 # Optional: sentence-transformers (pulls torch + numpy). Fail gracefully if not
 # installed. CPU pre-flight must run first — SIGILL is not ImportError (#929).
@@ -41,6 +45,12 @@ if warn_if_numpy_unsafe():
 
 # Default small model: 384-dim, ~80MB; good balance of speed and semantic quality
 DEFAULT_EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+
+
+def _download_allowed() -> bool:
+    """A model that is not in the local cache needs this explicit opt-in (#2553)."""
+    flag = os.environ.get("DATA_BOAR_DL_ALLOW_DOWNLOAD", "")
+    return flag.strip().lower() in {"1", "true", "yes", "on"}
 
 
 def is_available() -> bool:
@@ -82,18 +92,34 @@ class DLClassifier:
     ):
         """
         terms: list of (text, 1|0) or list of { text, label } (1 = sensitive, 0 = non_sensitive).
-        embedding_model: name for SentenceTransformer; default all-MiniLM-L6-v2.
+        embedding_model: name in the local cache or a local directory; default
+        all-MiniLM-L6-v2. Downloaded only when DATA_BOAR_DL_ALLOW_DOWNLOAD=1.
         """
         self._model = None
         self._embedder = None
         self._ready = False
         self._sensitive_prototype: list[float] | None = None
+        self.not_ready_reason: str | None = None
         norm = _normalize_terms(terms)
         if not norm or not is_available():
             return
         embedding_model = embedding_model or DEFAULT_EMBEDDING_MODEL
         try:
-            self._embedder = _SentenceTransformer(embedding_model)
+            self._embedder = _SentenceTransformer(
+                embedding_model, local_files_only=not _download_allowed()
+            )
+        except Exception as model_err:
+            # Keep DL backend optional: model init failures disable readiness.
+            self.not_ready_reason = "model_unavailable"
+            _logger.warning(
+                "DL step is off for this scan: model %s could not be loaded (%s). "
+                "Put it in the local cache, or set DATA_BOAR_DL_ALLOW_DOWNLOAD=1 to "
+                "allow the download.",
+                embedding_model,
+                type(model_err).__name__,
+            )
+            return
+        try:
             texts = [t[0] for t in norm]
             labels = [t[1] for t in norm]
             X = self._embedder.encode(texts, convert_to_numpy=True)
@@ -101,9 +127,13 @@ class DLClassifier:
             self._model.fit(X, labels)
             self._sensitive_prototype = self._build_sensitive_prototype(X, labels)
             self._ready = True
-        except Exception as model_err:
-            # Keep DL backend optional: model init failures disable readiness.
-            _ = str(model_err)
+        except Exception as train_err:
+            self.not_ready_reason = "training_failed"
+            _logger.warning(
+                "DL step is off for this scan: the configured terms could not train "
+                "the classifier (%s). Give both sensitive and non_sensitive terms.",
+                type(train_err).__name__,
+            )
 
     @staticmethod
     def _build_sensitive_prototype(

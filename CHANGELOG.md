@@ -52,6 +52,7 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **Report details:** CNPJ counts by format are correct, and a finding without a norm tag no longer takes an unrelated recommendation.
 - **Trends:** the comparison uses only sessions with the same scan scope.
 - **Possible-minor cross-reference:** RG, SSN and CID match whole words only.
+- **Optional deep-learning step (#2553), default change:** the model is no longer downloaded by itself. Put it in the local cache, or set `DATA_BOAR_DL_ALLOW_DOWNLOAD=1`. When the step was configured but did not run, the report says so, with the reason.
 
 ## 1.8.1.post1 (2026-12-24)
 

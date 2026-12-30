@@ -22,7 +22,11 @@ from sqlalchemy import (
     UniqueConstraint,
     create_engine,
     desc,
+    exists,
     func,
+    insert,
+    literal,
+    select,
     text,
 )
 from sqlalchemy.engine import CursorResult
@@ -454,6 +458,11 @@ class AggregatedIdentificationRisk(Base):
     explanation: Mapped[str | None] = mapped_column(Text)
     sensitivity_level: Mapped[str | None] = mapped_column(String(20))
     created_at: Mapped[datetime | None] = mapped_column(DateTime, default=_utc_now)
+
+
+# ``source_type`` of a row about the scan engine itself, not about a scanned source.
+_ENGINE_SOURCE_TYPE = "engine"
+_DL_STEP_PRODUCT = "deep_learning_step"
 
 
 class DataSourceInventory(Base):
@@ -2166,6 +2175,64 @@ class LocalDBManager:
         finally:
             sess.close()
 
+    def record_dl_not_run(self, reason: str) -> None:
+        """Record once per session that the configured DL step did not run (#2553).
+
+        Kept apart from the scanned sources: ``get_data_source_inventory`` skips it.
+        One statement, so parallel targets cannot store it twice.
+        """
+        sid = self._current_session_id
+        if not sid:
+            return
+        already = exists().where(
+            DataSourceInventory.session_id == sid,
+            DataSourceInventory.source_type == _ENGINE_SOURCE_TYPE,
+            DataSourceInventory.product == _DL_STEP_PRODUCT,
+        )
+        session = self._session_factory()
+        try:
+            session.execute(
+                insert(DataSourceInventory).from_select(
+                    [
+                        "session_id",
+                        "target_name",
+                        "source_type",
+                        "product",
+                        "raw_details",
+                    ],
+                    select(
+                        literal(sid),
+                        literal(""),
+                        literal(_ENGINE_SOURCE_TYPE),
+                        literal(_DL_STEP_PRODUCT),
+                        literal(reason),
+                    ).where(~already),
+                )
+            )
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def get_dl_not_run_reason(self, session_id: str) -> str | None:
+        """Reason code stored by ``record_dl_not_run`` for the session, or None."""
+        session = self._session_factory()
+        try:
+            row = (
+                session.query(DataSourceInventory.raw_details)
+                .filter(
+                    DataSourceInventory.session_id == session_id,
+                    DataSourceInventory.source_type == _ENGINE_SOURCE_TYPE,
+                    DataSourceInventory.product == _DL_STEP_PRODUCT,
+                )
+                .first()
+            )
+            return row[0] if row else None
+        finally:
+            session.close()
+
     def get_data_source_inventory(self, session_id: str | None = None) -> list[dict]:
         """Return inventory rows for session_id or current session."""
         sid = session_id or self._current_session_id
@@ -2175,7 +2242,10 @@ class LocalDBManager:
         try:
             rows = (
                 sess.query(DataSourceInventory)
-                .filter(DataSourceInventory.session_id == sid)
+                .filter(
+                    DataSourceInventory.session_id == sid,
+                    DataSourceInventory.source_type != _ENGINE_SOURCE_TYPE,
+                )
                 .all()
             )
             return [

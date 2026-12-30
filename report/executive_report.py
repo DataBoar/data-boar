@@ -28,6 +28,7 @@ from typing import Any
 
 from core.advisor import group_findings_by_risk
 from core.recommendations import split_patterns
+from report.dl_status import dl_not_run_text_pt
 from report.recommendation_engine import sort_apg_rows, top_n_recommendations
 from report.safe_prefix import safe_session_prefix
 
@@ -116,6 +117,7 @@ def generate_executive_report(
     tables_n = manifest["scope_snapshot"]["unique_database_tables_with_findings"]
     dur = manifest["scan_window"].get("duration_minutes")
     audit = manifest.get("audit_trail", {})
+    deep_learning = manifest.get("deep_learning") or {}
     bullets = audit.get("dba_facing_summary_pt") or []
     dur_txt = (
         f"{dur} minutos"
@@ -151,6 +153,14 @@ def generate_executive_report(
         f"{fc['filesystem_findings']} em arquivos · "
         f"{app_count} em aplicações/API/CRM · "
         f"{fc['scan_failures']} falhas de alvo",
+        *(
+            [
+                "- **Etapa de deep learning não executada:** "
+                + dl_not_run_text_pt(str(deep_learning.get("reason")))
+            ]
+            if deep_learning
+            else []
+        ),
         "",
         "## 2. Achados por nível de sensibilidade (apenas padrões e contagens)",
         "",

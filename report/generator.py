@@ -33,6 +33,7 @@ from core.aggregated_identification import run_aggregation
 from core.database import failure_hint
 from core.recommendations import split_patterns
 from core.suggested_review import SUGGESTED_REVIEW_PATTERN
+from report.dl_status import DL_NOT_RUN_FIELD, dl_not_run_reason, dl_not_run_text
 from report.excel_sanitizer import excel_safe_dataframe
 from report.excel_sanitizer import excel_sanitize_cell
 from report.scan_evidence import write_scan_evidence_artifacts
@@ -2099,6 +2100,8 @@ def generate_report(
     meta = _get_session_metadata(db_manager, session_id)
     current_started_at = meta["started_at"]
     about = get_about_info()
+    dl_reason = dl_not_run_reason(db_manager, session_id)
+    meta["dl_not_run_reason"] = dl_reason  # also read by the scan manifest
     report_info = _build_report_info(
         session_id,
         meta,
@@ -2109,6 +2112,10 @@ def generate_report(
         config=config,
         app_rows=app_rows_for_sheets,
     )
+    if dl_reason:
+        report_info.append(
+            {"Field": DL_NOT_RUN_FIELD, "Value": dl_not_run_text(dl_reason)}
+        )
     # S2a wave-2c / M-TRUST-02: Excel trust watermark + untrusted detail stubs.
     from report.trust_tint import resolve_excel_trust_tint, trust_tint_report_info_rows
 

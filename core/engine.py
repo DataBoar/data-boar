@@ -570,6 +570,18 @@ class AuditEngine:
         target_name_for_progress = str(target.get("name") or "unknown")
         self._scan_progress.begin_target(target_index, target_name_for_progress)
         try:
+            # #2553: here, not at the end, so every scan path records it, also when
+            # the scan is interrupted. The database keeps one record per session.
+            detector = getattr(self.scanner, "detector", None)
+            dl_reason = getattr(detector, "dl_not_run_reason", None)
+            if dl_reason:
+                self.db_manager.record_dl_not_run(dl_reason)
+        except Exception as e:
+            # Metadata for the report; an error must not block the scan.
+            logging.getLogger(__name__).warning(
+                "Failed to record that the DL step did not run: %s", type(e).__name__
+            )
+        try:
             self._run_target_inner(target)
         finally:
             self._scan_progress.end_target(target_name_for_progress)
