@@ -190,8 +190,11 @@ def _sign_shared_key(
     for k, v in xms_headers:
         canonicalized_headers += f"{k}:{v}\n"
 
-    # Canonicalized resource
-    canonicalized_resource = f"/{canonical_uri.lstrip('/')}"
+    # Canonicalized resource: account, encoded path, then each query parameter
+    # (lowercase name, decoded value) on its own line, sorted by name.
+    canonicalized_resource = f"/{account_name}/{canonical_uri.lstrip('/')}"
+    for name, value in sorted((k.lower(), v) for k, v in query):
+        canonicalized_resource += f"\n{name}:{value}"
 
     string_to_sign = "\n".join(
         [
@@ -207,8 +210,8 @@ def _sign_shared_key(
             "",  # If-None-Match
             "",  # If-Unmodified-Since
             "",  # Range
-            canonicalized_headers,
-            canonicalized_resource,
+            # Each header line already ends with a newline.
+            canonicalized_headers + canonicalized_resource,
         ]
     )
 
