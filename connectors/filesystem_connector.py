@@ -2058,6 +2058,26 @@ def _scan_sqlite_file_as_db(
     return findings
 
 
+def remote_read_barrier(
+    save: Callable[[str, str], None],
+    display: str,
+    temp_path: str | Path,
+    reasons: set[str],
+) -> Callable[[str, str], None]:
+    """Read barrier for a downloaded copy: details name the remote file, not the temp one.
+
+    *reasons* collects what was recorded, for ``_is_unread_encrypted_odf``.
+    """
+    temp = Path(temp_path)
+
+    def _barrier(reason: str, detail: str) -> None:
+        reasons.add(reason)
+        tail = detail.replace(str(temp), "").replace(temp.name, "").lstrip(": ")
+        save(reason, f"{display}: {tail}" if tail else display)
+
+    return _barrier
+
+
 class FilesystemConnector:
     """
     Scan a directory recursively (or not), filter by extensions, check os.access(R_OK) before read,

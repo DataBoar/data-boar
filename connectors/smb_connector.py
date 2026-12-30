@@ -25,8 +25,10 @@ from core.archives import (
 
 from connectors.filesystem_connector import (
     SUPPORTED_EXTENSIONS,
+    _is_unread_encrypted_odf,
     _read_text_sample,
     _scan_sqlite_file_as_db,
+    remote_read_barrier,
     scan_archive_at_path,
 )
 from core.content_type import (
@@ -267,6 +269,10 @@ class SMBConnector:
         except Exception as e:
             self.db_manager.save_failure(target_name, "unreachable", str(e))
             return
+
+        def _save_read_failure(reason: str, detail: str) -> None:
+            self.db_manager.save_failure(target_name, reason, detail)
+
         for dirpath, _dirnames, filenames in walker:
             for filename in filenames:
                 ext = Path(filename).suffix.lower()
@@ -288,11 +294,18 @@ class SMBConnector:
                     continue
                 if self.scan_sqlite_as_db and ext in SQLITE_EXTENSIONS:
                     fd, temp_path = tempfile.mkstemp(suffix=ext)
+                    reasons: set[str] = set()
+                    on_read_barrier = remote_read_barrier(
+                        _save_read_failure, unc_file, temp_path, reasons
+                    )
                     try:
                         os.write(fd, content)
                         os.close(fd)
                         for finding in _scan_sqlite_file_as_db(
-                            Path(temp_path), self.scanner, self.sample_limit
+                            Path(temp_path),
+                            self.scanner,
+                            self.sample_limit,
+                            on_read_barrier=on_read_barrier,
                         ):
                             self.db_manager.save_finding(
                                 "filesystem",
@@ -353,6 +366,10 @@ class SMBConnector:
                             pass
                     continue
                 fd, temp_path = tempfile.mkstemp(suffix=ext)
+                reasons: set[str] = set()
+                on_read_barrier = remote_read_barrier(
+                    _save_read_failure, unc_file, temp_path, reasons
+                )
                 try:
                     os.write(fd, content)
                     os.close(fd)
@@ -374,7 +391,14 @@ class SMBConnector:
                         ocr_max_dimension=self.ocr_max_dimension,
                         ocr_lang=self.ocr_lang,
                         scan_for_stego=self.scan_for_stego,
+                        on_read_barrier=on_read_barrier,
+                        max_inner_size=self.max_inner_size,
+                        max_members=self.max_members,
+                        max_total_uncompressed=self.max_total_uncompressed,
+                        max_expansion_ratio=self.max_expansion_ratio,
                     )
+                    if _is_unread_encrypted_odf(effective_ext, text, reasons):
+                        continue
                     res = self.scanner.scan_file_content(text, Path(unc_file))
                     if res is None:
                         continue

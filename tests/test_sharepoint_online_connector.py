@@ -1559,7 +1559,9 @@ def test_D2206_1_49_extraction_reuses_the_file_connector(make_fake, monkeypatch)
 
     sqlite_calls: list[Path] = []
 
-    def fake_sqlite(path: Path, _scanner: Any, _limit: int) -> list[dict[str, Any]]:
+    def fake_sqlite(
+        path: Path, _scanner: Any, _limit: int, **_kw: Any
+    ) -> list[dict[str, Any]]:
         sqlite_calls.append(path)
         return [
             {

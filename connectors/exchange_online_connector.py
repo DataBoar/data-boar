@@ -22,7 +22,11 @@ import httpx
 
 from connectors import m365_app_only_auth
 from connectors import url_guard
-from connectors.filesystem_connector import SUPPORTED_EXTENSIONS, _read_text_sample
+from connectors.filesystem_connector import (
+    SUPPORTED_EXTENSIONS,
+    _read_text_sample,
+    remote_read_barrier,
+)
 from core.about import get_http_user_agent
 from core.connector_registry import missing_required_keys, register
 
@@ -486,6 +490,11 @@ class ExchangeOnlineConnector:
         ext = extensions or SUPPORTED_EXTENSIONS
         self.extensions = {e if e.startswith(".") else f".{e}" for e in ext}
         self.file_passwords = file_passwords or {}
+        fs_opts = target_config.get("file_scan") or {}
+        self.max_inner_size = fs_opts.get("max_inner_size")
+        self.max_members = fs_opts.get("max_members")
+        self.max_total_uncompressed = fs_opts.get("max_total_uncompressed")
+        self.max_expansion_ratio = fs_opts.get("max_expansion_ratio")
         self._name = str(target_config.get("name") or "exchange_online")
         self._transport = _transport
         self._sleep = _sleep
@@ -884,6 +893,13 @@ class ExchangeOnlineConnector:
                 ext or ".txt",
                 self.file_sample_max_chars,
                 self.file_passwords,
+                on_read_barrier=remote_read_barrier(
+                    self._save_failure, f"{location}/{name}", temp_path, set()
+                ),
+                max_inner_size=self.max_inner_size,
+                max_members=self.max_members,
+                max_total_uncompressed=self.max_total_uncompressed,
+                max_expansion_ratio=self.max_expansion_ratio,
             )
             if text:
                 self._scan_text(text, location, name)

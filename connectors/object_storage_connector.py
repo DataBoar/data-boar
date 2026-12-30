@@ -39,6 +39,7 @@ import httpx
 from connectors import url_guard
 from connectors.filesystem_connector import (
     SUPPORTED_EXTENSIONS,
+    _is_unread_encrypted_odf,
     _read_text_sample,
     _scan_sqlite_file_as_db,
     scan_archive_at_path,
@@ -988,7 +989,7 @@ class ObjectStorageConnector:
             self._stats.bytes_downloaded += os.path.getsize(local)
             try:
                 self._extract(local, key, ext)
-            except KeyboardInterrupt:
+            except (KeyboardInterrupt, _ObjectFailed):
                 raise
             except (
                 Exception
@@ -1101,9 +1102,18 @@ class ObjectStorageConnector:
                 ),
             )
             return
+        # Reasons only: details carry names, which need report_object_names (DEC-11).
+        reasons: set[str] = set()
+
+        def on_read_barrier(reason: str, _detail: str) -> None:
+            reasons.add(reason)
+
         if self.scan_sqlite_as_db and ext in SQLITE_EXTENSIONS:
             for finding in _scan_sqlite_file_as_db(
-                Path(temp_path), self.scanner, self.sample_limit
+                Path(temp_path),
+                self.scanner,
+                self.sample_limit,
+                on_read_barrier=on_read_barrier,
             ):
                 self.db_manager.save_finding(
                     "filesystem",
@@ -1116,6 +1126,7 @@ class ObjectStorageConnector:
                     norm_tag=finding["norm_tag"],
                     ml_confidence=finding["ml_confidence"],
                 )
+            self._raise_if_unread(reasons)
             return
         effective_ext = choose_effective_pdf_extension(
             ext, self.use_content_type, Path(temp_path)
@@ -1133,8 +1144,15 @@ class ObjectStorageConnector:
             ocr_max_dimension=self.ocr_max_dimension,
             ocr_lang=self.ocr_lang,
             scan_for_stego=self.scan_for_stego,
+            on_read_barrier=on_read_barrier,
+            max_inner_size=self.max_inner_size,
+            max_members=self.max_members,
+            max_total_uncompressed=self.max_total_uncompressed,
+            max_expansion_ratio=self.max_expansion_ratio,
         )
-        res = self.scanner.scan_file_content(text, Path(file_name))
+        res = None
+        if not _is_unread_encrypted_odf(effective_ext, text, reasons):
+            res = self.scanner.scan_file_content(text, Path(file_name))
         if res is not None:
             self.db_manager.save_finding(
                 "filesystem",
@@ -1146,6 +1164,16 @@ class ObjectStorageConnector:
                 pattern_detected=res["pattern_detected"],
                 norm_tag=res.get("norm_tag", ""),
                 ml_confidence=res.get("ml_confidence", 0),
+            )
+        self._raise_if_unread(reasons)
+
+    @staticmethod
+    def _raise_if_unread(reasons: set[str]) -> None:
+        """Findings are kept, but an object read in part does not count as scanned."""
+        if reasons:
+            raise _ObjectFailed(
+                "extract_failed",
+                f"content not fully read ({', '.join(sorted(reasons))})",
             )
 
     # --------------------------------------------------------------- outputs

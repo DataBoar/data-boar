@@ -50,8 +50,10 @@ import httpx
 from connectors import url_guard
 from connectors.filesystem_connector import (
     SUPPORTED_EXTENSIONS,
+    _is_unread_encrypted_odf,
     _read_text_sample,
     _scan_sqlite_file_as_db,
+    remote_read_barrier,
     scan_archive_at_path,
 )
 from core.about import get_http_user_agent
@@ -2389,9 +2391,16 @@ class SharePointOnlineConnector:
                 ),
             )
             return
+        reasons: set[str] = set()
+        on_read_barrier = remote_read_barrier(
+            self._save_failure, display, temp_path, reasons
+        )
         if self.scan_sqlite_as_db and ext in SQLITE_EXTENSIONS:
             for finding in _scan_sqlite_file_as_db(
-                Path(temp_path), self.scanner, self.sample_limit
+                Path(temp_path),
+                self.scanner,
+                self.sample_limit,
+                on_read_barrier=on_read_barrier,
             ):
                 self.db_manager.save_finding(
                     "filesystem",
@@ -2421,7 +2430,14 @@ class SharePointOnlineConnector:
             ocr_max_dimension=self.ocr_max_dimension,
             ocr_lang=self.ocr_lang,
             scan_for_stego=self.scan_for_stego,
+            on_read_barrier=on_read_barrier,
+            max_inner_size=self.max_inner_size,
+            max_members=self.max_members,
+            max_total_uncompressed=self.max_total_uncompressed,
+            max_expansion_ratio=self.max_expansion_ratio,
         )
+        if _is_unread_encrypted_odf(effective_ext, text, reasons):
+            return
         res = self.scanner.scan_file_content(text, Path(item.name))
         if res is not None:
             self.db_manager.save_finding(
