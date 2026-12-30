@@ -176,9 +176,9 @@ file_scan:
 **Diagnosis checklist:**
 
 1. Is the file format supported? Run `7_extensions/` corpus.
-2. Is OCR enabled for images? `ocr.enabled: true`
+2. Is OCR enabled for images? `file_scan.scan_image_ocr: true`
 3. Is the PII format recognized? Run `1_happy/` corpus - CPF `123.456.789-09` should be found.
-4. Is the data inside an archive? `file_scan.scan_archives: true`
+4. Is the data inside an archive? `file_scan.scan_compressed: true`
 5. Is encoding non-UTF-8? Check latin-1, windows-1252 handling.
 
 ---

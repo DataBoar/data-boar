@@ -31,7 +31,7 @@ Usage:
   uv run python scripts/populate_poc_database.py --dry-run
 
 After populating, run Data Boar:
-  uv run python main.py --config config-poc-db.yaml --scan --report
+  uv run python main.py --config config-poc-db.yaml
 
 See docs/TESTING_POC_GUIDE.md for evaluation checklist and metrics template.
 """
@@ -726,28 +726,33 @@ def write_scan_config(cfg: DBConfig, output_path: str = "config-poc-db.yaml") ->
     config = {
         "targets": [
             {
-                "type": cfg.db_type if cfg.db_type != "mariadb" else "mysql",
+                "name": "poc-db",
+                "type": "database",
+                "driver": (
+                    "postgresql+psycopg2"
+                    if cfg.db_type == "postgres"
+                    else "mysql+pymysql"
+                ),
                 "host": cfg.host,
                 "port": cfg.port,
                 "database": cfg.database,
                 "user": cfg.user,
-                "password": cfg.password,
+                "pass": cfg.password,
+                # The POC database runs on this machine or in the lab.
+                "allow_private_networks": True,
             }
         ],
-        "scan": {
-            "max_rows_sample": 1000,
-            "detect_blobs": True,
-            "decode_base64": True,
-        },
+        "file_scan": {"sample_limit": 1000},
+        "detection": {"image_blob": {"enabled": True}},
         "report": {
             "output_dir": "./reports-poc-db",
-            "formats": ["xlsx", "html"],
+            "formats": ["xlsx"],
         },
     }
     with open(output_path, "w") as f:
         _yaml.dump(config, f, allow_unicode=True, default_flow_style=False)
     print(f"  Scan config written: {output_path}")
-    print(f"  Run: uv run python main.py --config {output_path} --scan --report")
+    print(f"  Run: uv run python main.py --config {output_path}")
 
 
 # ---------------------------------------------------------------------------
@@ -881,7 +886,7 @@ def main() -> None:
     print(
         "  1. uv run python scripts/populate_poc_database.py --write-config (if not done)"
     )
-    print("  2. uv run python main.py --config config-poc-db.yaml --scan --report")
+    print("  2. uv run python main.py --config config-poc-db.yaml")
     print("  3. Fill in docs/private/plans/POC_METRICS_TEMPLATE.pt_BR.md")
     print("  4. Run Scenario 9 configs for error message QA\n")
 

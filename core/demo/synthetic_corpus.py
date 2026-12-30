@@ -32,6 +32,7 @@ import argparse
 import csv
 import io
 import json
+import shlex
 import sqlite3
 import tarfile
 import textwrap
@@ -331,7 +332,7 @@ def gen_scenario_3(base: Path) -> None:
     _w(out / "EXPECTED.txt", EXPECTED["3_catastrophic"])
     _w(
         out / "PASSWORD_HINT.txt",
-        "Senha: poc-test-123\nConfiguracao: zip_password no config.yaml\n",
+        "Senha: poc-test-123\nConfiguracao: file_scan.file_passwords: {'.zip': 'poc-test-123'} no config.yaml\n",
     )
     print(f"  v  Scenario 3 (catastrophic) -> {out}")
 
@@ -691,10 +692,9 @@ def gen_stress_load(base: Path) -> None:
         out / "STRESS_TEST_COMMANDS.sh",
         "#!/bin/bash\n"
         "# Medir tempo e memoria do scan de stress\n"
+        "# No config.yaml, targets[0].path = tests/synthetic_corpus/8_stress_load\n"
         "/usr/bin/time -v uv run python main.py \\\n"
-        "    --config config.yaml \\\n"
-        "    --scan --target tests/synthetic_corpus/8_stress_load \\\n"
-        "    --report 2> stress_metrics.txt\n"
+        "    --config config.yaml 2> stress_metrics.txt\n"
         "echo 'Metricas em stress_metrics.txt'\n"
         "grep -E 'Maximum resident|Elapsed|Exit code' stress_metrics.txt\n",
     )
@@ -723,12 +723,14 @@ def gen_config_errors(base: Path) -> None:
             "config": {
                 "targets": [
                     {
-                        "type": "postgresql",
+                        "name": "poc-db",
+                        "type": "database",
+                        "driver": "postgresql+psycopg2",
                         "host": "nonexistent-db.local",
                         "port": 5432,
                         "database": "testdb",
                         "user": "admin",
-                        "password": "secret",
+                        "pass": "secret",
                     }
                 ],
                 "report": {"output_dir": "./reports"},
@@ -743,12 +745,14 @@ def gen_config_errors(base: Path) -> None:
             "config": {
                 "targets": [
                     {
-                        "type": "postgresql",
+                        "name": "poc-db",
+                        "type": "database",
+                        "driver": "postgresql+psycopg2",
                         "host": "localhost",
                         "port": 5432,
                         "database": "testdb",
                         "user": "wrong_user",
-                        "password": "wrong_pass",
+                        "pass": "wrong_pass",
                     }
                 ],
                 "report": {"output_dir": "./reports"},
@@ -780,8 +784,8 @@ def gen_config_errors(base: Path) -> None:
                 "report": {"output_dir": "./reports"},
             },
             "expected_error": "unknown connector type 'oracle_xyz_invalid'",
-            "troubleshoot": "Tipos validos: postgresql, mysql, mssql, oracle, mongodb, redis, "
-            "filesystem. Verifique a documentacao em docs/USAGE.md.",
+            "troubleshoot": "Tipos validos: database (com driver postgresql, mysql, mssql, oracle, "
+            "mongodb ou redis), filesystem e outros. Verifique a documentacao em docs/USAGE.md.",
         },
         {
             "name": "malformed_yaml",
@@ -878,12 +882,13 @@ def gen_config_errors(base: Path) -> None:
         )
 
         name_val = cfg["name"]
-        cfg_file = cfg_path.name
-        scan_tgt = "./tests/synthetic_corpus/1_happy"
+        cfg_file = shlex.quote(str(cfg_path))
         test_script_lines += [
             f'echo "--- Testing: {name_val} ---"',
-            f"uv run python main.py --config {cfg_file} --scan --target {scan_tgt} 2>&1 | head -20",
-            "RC=$?; if [ $RC -ne 0 ]; then"
+            # The exit code is the scan's, not the one of ``head``.
+            f"OUT=$(uv run python main.py --config {cfg_file} 2>&1); RC=$?",
+            'head -20 <<< "$OUT"',
+            "if [ $RC -ne 0 ]; then"
             f' echo "EXPECTED FAILURE (rc=$RC): {name_val} -- OK"; PASS=$((PASS+1));'
             f' else echo "UNEXPECTED SUCCESS: {name_val} -- REVIEW"; FAIL=$((FAIL+1)); fi',
             "",

@@ -53,6 +53,7 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **Trends:** the comparison uses only sessions with the same scan scope.
 - **Possible-minor cross-reference:** RG, SSN and CID match whole words only.
 - **Optional deep-learning step (#2553), default change:** the model is no longer downloaded by itself. Put it in the local cache, or set `DATA_BOAR_DL_ALLOW_DOWNLOAD=1`. When the step was configured but did not run, the report says so, with the reason.
+- **POC generators (#2682):** the printed commands and configuration keys exist, and the troubleshooting matrix names the right keys.
 
 ## 1.8.1.post1 (2026-12-24)
 
