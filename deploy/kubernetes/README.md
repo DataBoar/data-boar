@@ -2,7 +2,7 @@
 
 These manifests run the **image default**: web API and frontend. No `command`/`args` override. The app listens on the pod's `127.0.0.1:8088` and a Caddy sidecar publishes it on port **8080**. **Not tested** on a real cluster.
 
-> **Warning:** port 8080 has **no password and no API key**. Anyone who can reach the Service sees the findings and can start scans. No password is added here by design: authentication will come with RBAC/OAuth ([#86](https://github.com/DataBoar/data-boar/issues/86), not available yet). Share it only on a network you trust.
+> **Warning:** port 8080 has **no password and no API key**. Anyone who can reach the Service sees the findings and can start scans. No password is added here by design: authentication is left to the product: optional RBAC (Pro+) and WebAuthn exist but these manifests do not enable them, and SSO/OIDC is not available yet ([#2211](https://github.com/DataBoar/data-boar/issues/2211)). Share it only on a network you trust.
 
 ## Prerequisites
 

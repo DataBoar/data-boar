@@ -50,7 +50,7 @@ spec:
             limits:
               memory: "1Gi"
         # Containers of a pod share 127.0.0.1: the proxy reaches the app; the Service reaches the proxy.
-        # No password here by design (RBAC/OAuth, #86): whoever reaches port 8080 sees the findings.
+        # No password here by design (left to RBAC/SSO, #2211): whoever reaches port 8080 sees the findings.
         - name: proxy
           image: caddy:2
           args: ["caddy", "reverse-proxy", "--from", ":8080", "--to", "127.0.0.1:8088"]

@@ -255,7 +255,7 @@ api:
   trusted_hosts: [192.168.1.50, databoar.example]
 ```
 
-Whoever reaches that port sees the findings; authentication will come with RBAC/OAuth (#86, not available yet).
+Whoever reaches that port sees the findings; authentication is left to the product (optional RBAC and WebAuthn; SSO/OIDC not available yet, #2211).
 
 ## 4. Run with Docker Compose
 
@@ -413,7 +413,7 @@ docker stack rm data-boar-audit
 
 ## 6. Deploy with Kubernetes
 
-> **Warning:** the manifests publish the proxy on port 8080 **without a password or API key**. Anyone who can reach the Service in the cluster sees the findings and can start scans. No password is added here by design: authentication will come with RBAC/OAuth (#86, not available yet). Share it only on a network you trust. **Not tested** on a real cluster.
+> **Warning:** the manifests publish the proxy on port 8080 **without a password or API key**. Anyone who can reach the Service in the cluster sees the findings and can start scans. No password is added here by design: authentication is left to the product: optional RBAC (Pro+) and WebAuthn are not enabled by these manifests, and SSO/OIDC is not available yet (#2211). Share it only on a network you trust. **Not tested** on a real cluster.
 
 Kubernetes is an alternative to Docker Swarm for running the app in a cluster. The same image runs with default command (web API + frontend). Manifests are in `deploy/kubernetes/`.
 
@@ -434,15 +434,15 @@ export IMAGE=fabioleitao/data_boar:latest
 kubectl apply -f deploy/kubernetes/configmap.yaml -f deploy/kubernetes/deployment.yaml -f deploy/kubernetes/service.yaml
 ```
 
-This creates the Deployment, Service (ClusterIP on 8088), and ConfigMap. For full details (NodePort, LoadBalancer, Ingress, persistence) see **deploy/kubernetes/README.md**.
+This creates the Deployment, Service (ClusterIP on 8080, the proxy), and ConfigMap. For full details (NodePort, LoadBalancer, Ingress, persistence) see **deploy/kubernetes/README.md**.
 
 ### 6.3 Access
 
-Expose the service via NodePort, LoadBalancer, or Ingress to port 8088. Then:
+Expose the service via NodePort, LoadBalancer, or Ingress to port 8080. The host name or IP in the URL must be listed in `api.trusted_hosts`, or requests answer **400 `Invalid host header`**. Then:
 
-- **Dashboard:** <http://\<external\>:8088/>
-- **API docs:** <http://\<external\>:8088/docs>
-- **Health:** <http://\<external\>:8088/health>
+- **Dashboard:** <http://\<external\>:8080/>
+- **API docs:** <http://\<external\>:8080/docs>
+- **Health:** <http://\<external\>:8080/health>
 
 ### 6.4 CLI one-shot (Job)
 
@@ -580,7 +580,7 @@ Operational lessons from lab deployments (LAB-NODE-02, LMDE 7) will be documente
    ```
 
 2. `cd deploy/ansible`, create your inventory (`cp inventory/hosts.ini.example inventory/hosts.ini`) and add your server IP and SSH user.
-   **Before applying:** a `config.yaml` must already exist at `data_boar_dir` (default `/opt/data_boar`) on the remote server — the role does not copy one. For Swarm, the service mounts nothing into `/data`, so the container does not see a file on the node: add a mount of your config to `/data/config.yaml` before you use it. **Not tested.**
+   **Before applying:** the role does not provide a `config.yaml`, and `/data` in the container is not `data_boar_dir`: the Compose path mounts a named volume, and the app exits with `Config not found` while that volume has no `config.yaml` (see §2 to put it there). The Swarm path mounts nothing into `/data`: add a mount for your config first. **Not tested.**
 3. Dry-run, then apply:
 
    ```bash

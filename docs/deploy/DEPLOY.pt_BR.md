@@ -150,7 +150,7 @@ api:
   trusted_hosts: [192.168.1.50, databoar.example]
 ```
 
-Quem chegar nessa porta vê os achados; a autenticação virá com RBAC/OAuth (#86, ainda não disponível).
+Quem chegar nessa porta vê os achados; a autenticação fica com o produto (RBAC e WebAuthn opcionais; SSO/OIDC ainda não disponível, #2211).
 
 ## 4. Executar com Docker Compose
 
@@ -210,7 +210,7 @@ Remover: `docker stack rm data-boar-audit`.
 
 ## 6. Kubernetes
 
-> **Atenção:** os manifestos publicam o proxy na porta 8080 **sem senha nem chave de API**. Quem alcançar o Service no cluster vê os achados e pode iniciar scans. Não há senha aqui por decisão de projeto: a autenticação virá com RBAC/OAuth (#86, ainda não disponível). Compartilhe só em rede de confiança. **Não testado** em cluster real.
+> **Atenção:** os manifestos publicam o proxy na porta 8080 **sem senha nem chave de API**. Quem alcançar o Service no cluster vê os achados e pode iniciar scans. Não há senha aqui por decisão de projeto: a autenticação fica com o produto: o RBAC opcional (Pro+) e o WebAuthn não são ligados por estes manifestos, e o SSO/OIDC ainda não está disponível (#2211). Compartilhe só em rede de confiança. **Não testado** em cluster real.
 
 Manifests em `deploy/kubernetes/`. Defina a imagem em `deploy/kubernetes/deployment.yaml`. Aplique:
 
@@ -342,7 +342,7 @@ Licoes operacionais de implantacoes de lab (LAB-NODE-02, LMDE 7) serao documenta
    ```
 
 2. `cd deploy/ansible`, crie seu inventory (`cp inventory/hosts.ini.example inventory/hosts.ini`) e adicione o IP do servidor e o usuário SSH.
-   **Antes de aplicar:** um `config.yaml` deve já existir em `data_boar_dir` (padrão `/opt/data_boar`) no servidor remoto — a role não copia um. No Swarm, o serviço não monta nada em `/data`, então o contêiner não enxerga um arquivo do nó: acrescente um mount do seu config em `/data/config.yaml` antes de usar. **Não testado.**
+   **Antes de aplicar:** a role não fornece um `config.yaml`, e o `/data` do contêiner não é o `data_boar_dir`: o caminho Compose monta um volume nomeado, e o app sai com `Config not found` enquanto esse volume não tiver um `config.yaml` (veja a seção 2 para colocá-lo lá). O caminho Swarm não monta nada em `/data`: acrescente antes um mount do seu config. **Não testado.**
 3. Dry-run, depois aplique:
 
    ```bash
