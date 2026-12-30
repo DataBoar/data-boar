@@ -41,6 +41,8 @@ from core.suggested_review import (
 )
 
 REDIS_SCAN_FAILURE_VALUE_NOT_SAMPLED = "redis_value_not_sampled"
+# Strings are read by byte range: a UTF-8 character takes up to 4 bytes.
+_VALUE_PREVIEW_CHARS = 500
 
 
 class RedisConnector:
@@ -89,6 +91,7 @@ class RedisConnector:
         )
         if err:
             raise ValueError(err)
+        user = self.config.get("user") or self.config.get("username")
         password = self.config.get("pass") or self.config.get("password")
         connect_s = max(1, int(self.config.get("connect_timeout_seconds", 25)))
         read_s = max(1, int(self.config.get("read_timeout_seconds", 90)))
@@ -104,8 +107,10 @@ class RedisConnector:
             client_kwargs: dict[str, Any] = {
                 "host": host,
                 "port": port,
+                "username": user or None,
                 "password": password or None,
                 "decode_responses": True,
+                "encoding_errors": "replace",
                 "socket_connect_timeout": connect_s,
                 "socket_timeout": read_s,
             }
@@ -127,8 +132,11 @@ class RedisConnector:
             "connection_class": connection_class,
             "host": host,
             "port": port,
+            "username": user or None,
             "password": password or None,
             "decode_responses": True,
+            # A byte-range read may cut a character, and values may be binary.
+            "encoding_errors": "replace",
             "socket_connect_timeout": connect_s,
             "socket_timeout": read_s,
         }
@@ -199,7 +207,9 @@ class RedisConnector:
                         try:
                             key_type = str(self._client.type(key) or "unknown")
                             if key_type == "string":
-                                raw_val = self._client.get(key)
+                                raw_val = self._client.getrange(
+                                    key, 0, _VALUE_PREVIEW_CHARS * 4 - 1
+                                )
                             elif key_type == "hash":
                                 raw_val = self._sample_hash_value(key)
                             elif key_type == "list":
@@ -230,7 +240,7 @@ class RedisConnector:
                             raw_val = None
                         if raw_val:
                             values_sampled += 1
-                            val_preview = str(raw_val)[:500]
+                            val_preview = str(raw_val)[:_VALUE_PREVIEW_CHARS]
                             vres = self.scanner.scan_column(f"{key}:value", val_preview)
                             vres = augment_low_id_like_for_persist(
                                 vres, val_preview, self.detection_config
