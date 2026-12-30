@@ -820,13 +820,13 @@ def main() -> None:
         action="store_true",
         help=(
             "Start the REST API/dashboard instead of running a single audit. "
-            "Uses api.port from the config when present, otherwise falls back to --port (default 8088)."
+            "Listens on --port when given, else on api.port from the config, else on 8088."
         ),
     )
     parser.add_argument(
         "--port",
         type=int,
-        default=8088,
+        default=None,
         help=(
             "API port when --web is enabled. "
             "If api.port is set in the config file it takes precedence, unless you explicitly pass --port here. "
@@ -1420,6 +1420,8 @@ def main() -> None:
             sys.exit(2)
         from core.demo.runtime import prepare_demo_workspace, print_demo_banner
 
+        if args.port is None:
+            args.port = 8088
         demo_dir, config_path, _preloaded = prepare_demo_workspace(
             port=args.port,
             register_cleanup=True,
@@ -2303,7 +2305,8 @@ def main() -> None:
         except ValueError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             sys.exit(2)
-        port = api_cfg.get("port", args.port)
+        # An explicit --port wins; config loading already defaults api.port to 8088.
+        port = api_cfg.get("port", 8088) if args.port is None else args.port
         workers = int(api_cfg.get("workers", 1))
         host = resolve_api_host(config, cli_host=args.host)
         try:
