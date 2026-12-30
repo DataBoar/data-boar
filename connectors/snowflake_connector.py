@@ -25,9 +25,11 @@ from connectors.sample_value_dedup import (
     resolve_fetch_row_budget,
 )
 from connectors.sql_connector import (
+    SCAN_FAILURE_REASON_SAMPLING_ERROR,
     _get_skip_schemas,
     _resolve_sample_statement_timeout_ms,
     _should_skip_schema,
+    format_column_sample_failure_details,
 )
 from connectors.sql_sampling import (
     column_sample_sql_for_cursor,
@@ -227,8 +229,6 @@ class SnowflakeConnector:
             return join_distinct_sample(
                 (row[0] for row in rows if row), distinct_cap=lim
             )
-        except Exception:
-            return ""
         finally:
             try:
                 cur.close()
@@ -258,10 +258,14 @@ class SnowflakeConnector:
             if progress is not None and getattr(progress, "enabled", False):
                 progress.set_tables_total(len(tables), target_name=target_name)
             completed_tables: set[tuple[str, str]] = set()
+            partial_tables: set[tuple[str, str]] = set()
             from core.database import LocalDBManager
 
             if isinstance(self.db_manager, LocalDBManager):
                 completed_tables = self.db_manager.list_completed_sql_tables(
+                    target_name
+                )
+                partial_tables = self.db_manager.list_in_progress_sql_tables(
                     target_name
                 )
             for table_index, t in enumerate(tables, start=1):
@@ -279,15 +283,43 @@ class SnowflakeConnector:
                     )
                 if isinstance(self.db_manager, LocalDBManager):
                     self.db_manager.mark_sql_table_in_progress(
-                        target_name, schema, table
+                        target_name,
+                        schema,
+                        table,
+                        replace=table_key in partial_tables,
                     )
-                columns = self._get_columns(schema, table)
+                try:
+                    columns = self._get_columns(schema, table)
+                except Exception as e:
+                    # Type only: a driver message can carry cell content (#2370).
+                    self.db_manager.save_failure(
+                        target_name,
+                        SCAN_FAILURE_REASON_SAMPLING_ERROR,
+                        f"{table_label}: columns not read ({type(e).__name__})",
+                    )
+                    continue
+                table_failed = False
                 for col in columns:
                     if self._inter_query_delay_s > 0:
                         time.sleep(self._inter_query_delay_s)
                     cname = col["name"]
                     ctype = col["type"]
-                    sample = self._sample_column(schema, table, cname)
+                    try:
+                        sample = self._sample_column(schema, table, cname)
+                    except Exception as e:
+                        table_failed = True
+                        self.db_manager.save_failure(
+                            target_name,
+                            SCAN_FAILURE_REASON_SAMPLING_ERROR,
+                            format_column_sample_failure_details(
+                                schema=schema,
+                                table=table,
+                                column_name=cname,
+                                dialect="snowflake",
+                                exc=e,
+                            ),
+                        )
+                        continue
                     res = self.scanner.scan_column(
                         cname, sample, connector_data_type=ctype
                     )
@@ -330,7 +362,8 @@ class SnowflakeConnector:
                         )
                     except Exception:
                         pass
-                if isinstance(self.db_manager, LocalDBManager):
+                # A failed table stays in_progress, so resume retries it.
+                if not table_failed and isinstance(self.db_manager, LocalDBManager):
                     self.db_manager.mark_sql_table_completed(target_name, schema, table)
         except Exception as e:
             self.db_manager.save_failure(target_name, "error", str(e))

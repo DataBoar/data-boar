@@ -188,34 +188,48 @@ def _should_skip_schema(
     return key in skip_schemas
 
 
-def _tables_from_schema(inspector: Any, schema: str) -> list[dict[str, Any]]:
-    """Return list of {schema, table, columns} for the given schema; empty list on error."""
-    out = []
+def _tables_from_schema(
+    inspector: Any, schema: str | None, failures: list[str] | None = None
+) -> list[dict[str, Any]]:
+    """Return list of {schema, table, columns}; what cannot be read goes to *failures*."""
+    out: list[dict[str, Any]] = []
+    unread = failures if failures is not None else []
+    prefix = f"{schema}." if schema else ""
+    kwargs = {"schema": schema} if schema else {}
     try:
-        for table in inspector.get_table_names(schema=schema):
+        tables = inspector.get_table_names(**kwargs)
+    except Exception as exc:
+        unread.append(
+            f"{schema or 'database'}: table list not read ({type(exc).__name__})"
+        )
+        return out
+    for table in tables:
+        try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", category=SAWarning)
-                columns = inspector.get_columns(table, schema=schema)
-            out.append(
-                {
-                    "schema": schema or "",
-                    "table": table,
-                    "columns": [
-                        {
-                            "name": c["name"],
-                            "type": str(c["type"]),
-                            **(
-                                {"udt_name": str(c["udt_name"])}
-                                if c.get("udt_name") is not None
-                                else {}
-                            ),
-                        }
-                        for c in columns
-                    ],
-                }
-            )
-    except Exception:
-        pass
+                columns = inspector.get_columns(table, **kwargs)
+        except Exception as exc:
+            # Type only: a driver message can carry cell content (#2370).
+            unread.append(f"{prefix}{table}: columns not read ({type(exc).__name__})")
+            continue
+        out.append(
+            {
+                "schema": schema or "",
+                "table": table,
+                "columns": [
+                    {
+                        "name": c["name"],
+                        "type": str(c["type"]),
+                        **(
+                            {"udt_name": str(c["udt_name"])}
+                            if c.get("udt_name") is not None
+                            else {}
+                        ),
+                    }
+                    for c in columns
+                ],
+            }
+        )
     return out
 
 
@@ -256,35 +270,13 @@ def _enrich_postgresql_udt_names(engine: Any, tables: list[dict[str, Any]]) -> N
         pass
 
 
-def _discover_fallback_no_schemas(inspector: Any) -> list[dict[str, Any]]:
+def _discover_fallback_no_schemas(
+    inspector: Any, failures: list[str] | None = None
+) -> list[dict[str, Any]]:
     """When no schemas (e.g. SQLite), get tables without schema."""
-    out = []
     if not hasattr(inspector, "get_table_names"):
-        return out
-    try:
-        for table in inspector.get_table_names():
-            columns = inspector.get_columns(table)
-            out.append(
-                {
-                    "schema": "",
-                    "table": table,
-                    "columns": [
-                        {
-                            "name": c["name"],
-                            "type": str(c["type"]),
-                            **(
-                                {"udt_name": str(c["udt_name"])}
-                                if c.get("udt_name") is not None
-                                else {}
-                            ),
-                        }
-                        for c in columns
-                    ],
-                }
-            )
-    except Exception:
-        pass
-    return out
+        return []
+    return _tables_from_schema(inspector, None, failures)
 
 
 def _resolve_driver(target_driver: str | None) -> tuple[str, str]:
@@ -799,6 +791,7 @@ class SQLConnector:
         self._stop = threading.Event()
         # (schema, table) left in_progress by an interrupted run of this session.
         self._resume_partial: set[tuple[str, str]] = set()
+        self._discovery_failures: list[str] = []
         self._table_row_cache: dict[tuple[str, str], int | None] = {}
         self._sample_statement_timeout_ms = _resolve_sample_statement_timeout_ms(
             self.config
@@ -898,12 +891,16 @@ class SQLConnector:
         dialect = self.engine.dialect.name if self.engine else ""
         skip_schemas = _get_skip_schemas(dialect)
         result = []
+        failures: list[str] = []
         for schema in inspector.get_schema_names():
             if _should_skip_schema(schema, dialect, skip_schemas):
                 continue
-            result.extend(_tables_from_schema(inspector, schema))
+            result.extend(_tables_from_schema(inspector, schema, failures))
         if not result:
-            result = _discover_fallback_no_schemas(inspector)
+            fallback_failures: list[str] = []
+            result = _discover_fallback_no_schemas(inspector, fallback_failures)
+            failures = failures or fallback_failures
+        self._discovery_failures = failures
         if self.engine and (dialect or "").lower() in ("postgresql", "postgres"):
             _enrich_postgresql_udt_names(self.engine, result)
         return result
@@ -1669,6 +1666,10 @@ class SQLConnector:
             self._save_inventory_snapshot(target_name, engine_name)
             self._save_crypto_controls_audit(target_name)
             discovered = self.discover()
+            for detail in self._discovery_failures:
+                self.db_manager.save_failure(
+                    target_name, SCAN_FAILURE_REASON_SAMPLING_ERROR, detail
+                )
             progress = self._scan_progress
             if progress is not None and getattr(progress, "enabled", False):
                 progress.set_tables_total(len(discovered), target_name=target_name)
