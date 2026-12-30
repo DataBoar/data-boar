@@ -95,7 +95,7 @@ formats, and other rich-media paths in [docs/SUBSCRIPTION_TIERS.md](docs/SUBSCRI
 can detect personal data in artefacts that may belong to individuals other than the operator.
 
 You must have a **legal basis** under LGPD Art. 7 (or GDPR Art. 6) before scanning data
-that belongs to third parties. Data Boar's licence agreement (EULA) requires you to represent
+that belongs to third parties. Data Boar's [Terms of Use §5](TERMS_OF_USE.md) (surveillance-adjacent features) require you to represent
 that you hold such legal basis as a condition of use.
 
 ## 6. Children's data

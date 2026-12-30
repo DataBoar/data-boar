@@ -93,7 +93,7 @@ legados de escritório e outros caminhos de mídia rica em [docs/SUBSCRIPTION_TI
 podem detectar dados pessoais em artefatos de terceiros além do operador.
 
 Você precisa de **base legal** nos termos do art. 7 da LGPD (ou art. 6 do GDPR) antes de varrer dados
-de terceiros. O contrato de licença do Data Boar (EULA) exige que você declare
+de terceiros. Os [Termos de Uso §5](TERMS_OF_USE.pt_BR.md) do Data Boar (funcionalidades próximas a vigilância) exigem que você declare
 ter essa base como condição de uso.
 
 ## 6. Dados de menores
