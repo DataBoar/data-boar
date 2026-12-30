@@ -792,8 +792,9 @@ if json is not None:
 
 
 def _load_yaml_mapping(
-    path: Path, *, kind: str = "sql_sampling fragment"
+    path: Path, *, kind: str = "sql_sampling fragment", allow_list: bool = False
 ) -> dict[str, Any]:
+    """Root mapping of a YAML or JSON file; with *allow_list*, a list root gives {}."""
     text = read_text_auto_encoding(path)
     suffix = path.suffix.lower()
     try:
@@ -810,7 +811,7 @@ def _load_yaml_mapping(
         # walks ``__cause__`` into HTTP config-save banners (#1550).
         fmt = "JSON" if suffix == ".json" else "YAML"
         raise ValueError(f"{kind} is not valid {fmt}: {path.name}") from None
-    if loaded is None:
+    if loaded is None or (allow_list and isinstance(loaded, list)):
         return {}
     if not isinstance(loaded, dict):
         raise ValueError(f"{kind} must be a mapping: {path.name}")
@@ -1000,11 +1001,29 @@ def _merge_recommendation_override_rows(
 
 
 def _recommendation_overrides_from_sample_file(path: Path) -> list[dict[str, Any]]:
-    root = _load_yaml_mapping(path, kind="compliance sample")
+    # A plain list of patterns is a valid pattern file: it has no overrides.
+    root = _load_yaml_mapping(path, kind="compliance sample", allow_list=True)
     raw = root.get("recommendation_overrides")
     if not isinstance(raw, list):
         return []
     return [dict(row) for row in raw if isinstance(row, dict)]
+
+
+def _warn_missing_pattern_files(out: dict[str, Any]) -> None:
+    """The scan runs without a pattern file it cannot find: say so on load."""
+    for key, label in (
+        ("patterns_plugin_file", "patterns_plugin_file"),
+        ("regex_overrides_files", "regex_overrides_file(s)"),
+        ("ml_patterns_files", "ml_patterns_file(s)"),
+        ("dl_patterns_file", "dl_patterns_file"),
+    ):
+        for path in _as_nonempty_str_list(out.get(key)):
+            if not os.path.isfile(path):
+                _logger.warning(
+                    "%s: pattern file not found: %s. Its patterns are not applied.",
+                    label,
+                    path,
+                )
 
 
 def _compose_pattern_file_lists(
@@ -1778,10 +1797,10 @@ def _normalize_config_body(
 
     # Targets: prefer 'targets'; fallback: build from 'databases' + file_scan
     if "targets" in data:
-        out["targets"] = list(data["targets"])
+        out["targets"] = list(data["targets"] or [])
     else:
         out["targets"] = []
-        for db in data.get("databases", []):
+        for db in data.get("databases") or []:
             out["targets"].append(
                 {
                     "name": db.get("name", "unknown"),
@@ -1794,8 +1813,8 @@ def _normalize_config_body(
                     "database": db.get("database", ""),
                 }
             )
-        fs = data.get("file_scan", {})
-        for directory in fs.get("directories", []):
+        fs = data.get("file_scan") or {}
+        for directory in fs.get("directories") or []:
             out["targets"].append(
                 {
                     "name": Path(directory).name or "filesystem",
@@ -2130,7 +2149,7 @@ def _normalize_config_body(
     }
 
     # Report
-    out["report"] = data.get("report", {})
+    out["report"] = data.get("report") or {}
     if "output_dir" not in out["report"]:
         out["report"]["output_dir"] = "."
     raw_formats = out["report"].get("formats")
@@ -2194,7 +2213,7 @@ def _normalize_config_body(
     }
 
     # API
-    out["api"] = data.get("api", {})
+    out["api"] = data.get("api") or {}
     if "port" not in out["api"]:
         out["api"]["port"] = 8088
     if "workers" not in out["api"]:
@@ -2332,6 +2351,7 @@ def _normalize_config_body(
         out,
         config_path=Path(config_path) if config_path is not None else None,
     )
+    _warn_missing_pattern_files(out)
 
     # Encoding for pattern files (regex_overrides_file, ml_patterns_file, dl_patterns_file). Default utf-8.
     # Use utf-8, utf-8-sig, cp1252, latin_1, or iso-8859-1 for legacy/multilingual environments.
@@ -2552,7 +2572,7 @@ def _normalize_config_body(
             t[_name] = _val
 
     # Parallel/sequential
-    out["scan"] = data.get("scan", {})
+    out["scan"] = data.get("scan") or {}
     if "max_workers" not in out["scan"]:
         out["scan"]["max_workers"] = 1  # 1 = sequential; >1 = parallel
     # Clamp max_workers to a safe range to avoid accidental huge parallelism

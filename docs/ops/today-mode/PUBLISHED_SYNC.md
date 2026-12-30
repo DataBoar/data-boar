@@ -13,7 +13,7 @@
 | Field | Value |
 | ----- | ----- |
 | **Verified** | **2026-12-25** |
-| **`pyproject.toml` on `main`** | **`1.8.1.post2`** (`maturity_build=241`) — prepared, not yet published. Map: [`docs/releases/1.8.1.post2.md`](../../releases/1.8.1.post2.md). |
+| **`pyproject.toml` on `main`** | **`1.8.1.post2`** (`maturity_build=242`) — prepared, not yet published. Map: [`docs/releases/1.8.1.post2.md`](../../releases/1.8.1.post2.md). |
 | **PyPI** (published) | [**data-boar `1.8.1.post1`**](https://pypi.org/project/data-boar/1.8.1.post1/) — fixed, ships the signed integrity manifest (wheel uploaded **2026-12-24T22:50:19Z** sha256 `bd44ec1a105204f969a896146228a7ef6e8aa4550ec5cd97659945d32e117ad6`). The defective `1.8.1` wheel (uploaded 2026-12-23T23:42:10Z) remains on PyPI as a superseded release; never reupload to it. |
 | **GitHub Release Latest** (published) | [**v1.8.1.post1**](https://github.com/DataBoar/data-boar/releases/tag/v1.8.1.post1) — title **Data Boar 1.8.1.post1** (not pre-release), published **2026-12-24T22:21:45Z**. |
 | **Docker Hub** (published) | **`fabioleitao/data_boar:1.8.1.post1`** + **`latest`** = `sha256:18e17ac45ae05090f1b473f4ddb7d1e3ffb81ed09a04129bc1fa4dd110c0bb83` (linux/amd64, pushed **2026-12-24T23:59:47Z**). |
