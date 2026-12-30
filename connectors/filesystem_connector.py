@@ -50,6 +50,7 @@ from core.archives import (
     read_zip_member_bounded,
     path_has_compressed_extension,
 )
+from core.database import storable_text
 
 
 _OOXML_DECRYPT_EXTS = frozenset({".docx", ".pptx", ".xlsx", ".xlsm"})
@@ -2571,7 +2572,8 @@ class _FileCheckpointer:
     def already_done(self, file_path: Path) -> bool:
         if not self._done:
             return False
-        key = self._done.get(str(file_path))
+        path = storable_text(str(file_path))  # the form the checkpoint is stored in
+        key = self._done.get(path)
         if key is None:
             return False
         if _stat_key(file_path) == tuple(key):
@@ -2584,7 +2586,7 @@ class _FileCheckpointer:
             sink.replay(self._db)
             return
         ops, logs = sink.split()
-        path = str(file_path)
+        path = storable_text(str(file_path))
         mtime_ns, size = sink.ckey
         self._items.append(((ops), (path, mtime_ns, size), path in self._changed))
         self._logs.extend(logs)
@@ -2641,8 +2643,10 @@ def _emit_log_finding(
         log_finding(
             "filesystem",
             audit_name,
-            format_filesystem_finding_location_for_audit_log(
-                root, file_path, audit_name, display_name
+            storable_text(
+                format_filesystem_finding_location_for_audit_log(
+                    root, file_path, audit_name, display_name
+                )
             ),
             sensitivity_level,
             pattern_detected,
@@ -2865,7 +2869,7 @@ def scan_archive_at_path(
                     log_finding(
                         "filesystem",
                         log_label,
-                        log_loc,
+                        storable_text(log_loc),
                         res["sensitivity_level"],
                         res["pattern_detected"],
                     )

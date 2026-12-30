@@ -42,6 +42,24 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def storable_text(value: str) -> str:
+    """*value* as text that SQLite accepts.
+
+    A file name that is not valid UTF-8 reaches Python with lone surrogates; its raw
+    bytes are written as ``\\xNN``. Valid text is returned unchanged, so paths
+    stored by earlier sessions still match.
+    """
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        try:
+            raw = value.encode("utf-8", "surrogateescape")
+        except UnicodeEncodeError:  # a surrogate that is not a file name byte
+            raw = value.encode("utf-8", "backslashreplace")
+        return raw.decode("utf-8", "backslashreplace")
+    return value
+
+
 def _as_sql_bytes(value: bytes | bytearray | memoryview | None) -> bytes:
     """A BLOB read back from the database. A NULL in a NOT NULL column (a corrupt
     row) fails loudly with ``TypeError``, like ``bytes(None)``; it never becomes
@@ -1287,6 +1305,7 @@ class LocalDBManager:
                             pass  # non-fatal, as in upsert_object_state callers
                 if checkpoint is not None:
                     abs_path, mtime_ns, size = checkpoint
+                    abs_path = storable_text(abs_path)
                     rec = (
                         session.query(ScanFileCheckpoint)
                         .filter_by(
@@ -1320,6 +1339,7 @@ class LocalDBManager:
         session: Any, sid: str, target_name: str, abs_path: str
     ) -> None:
         """Drop this session's filesystem findings for one file (and its members)."""
+        abs_path = storable_text(abs_path)
         parent, name = os.path.dirname(abs_path), os.path.basename(abs_path)
         # File names often contain LIKE wildcards ("_", "%"): match them literally.
         esc = name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -1573,7 +1593,13 @@ class LocalDBManager:
         else:
             return None
         kwargs["session_id"] = sid
-        return model(**{k: v for k, v in kwargs.items() if hasattr(model, k)})
+        return model(
+            **{
+                k: storable_text(v) if isinstance(v, str) else v
+                for k, v in kwargs.items()
+                if hasattr(model, k)
+            }
+        )
 
     def upsert_object_state(
         self,
@@ -1622,6 +1648,7 @@ class LocalDBManager:
         content_fingerprint: str | None,
         sensitivity_level: str | None,
     ) -> None:
+        abs_path = storable_text(abs_path)
         existing = (
             session.query(ScanObjectState)
             .filter_by(target_name=target_name, abs_path=abs_path)
@@ -1660,7 +1687,7 @@ class LocalDBManager:
         try:
             row = (
                 session.query(ScanObjectState)
-                .filter_by(target_name=target_name, abs_path=abs_path)
+                .filter_by(target_name=target_name, abs_path=storable_text(abs_path))
                 .first()
             )
             if row is None:
@@ -1703,7 +1730,9 @@ class LocalDBManager:
         from core.validation import sanitize_log_text
 
         # Same redaction for log line and SQLite (drivers/httpx may embed SQL or bodies in str(e)).
-        stored_details = sanitize_log_text((details or "").strip())[:10000]
+        stored_details = sanitize_log_text(storable_text((details or "").strip()))[
+            :10000
+        ]
         # Best-effort logging: mirror failures into the unified audit log so operators
         # can see which target was skipped and why.
         try:
