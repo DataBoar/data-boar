@@ -266,9 +266,16 @@ def validate_outbound_url(
     return err
 
 
+def strict_opt_in(raw: Any) -> bool:
+    """True only for an explicit yes: quoted "false" or any other text stays off."""
+    if isinstance(raw, str):
+        return raw.strip().lower() in {"1", "true", "yes", "on"}
+    return raw is True or (type(raw) is int and raw == 1)
+
+
 def target_allows_private(target_config: dict[str, Any]) -> bool:
     """Read the per-target opt-in flag (#832)."""
-    return bool(target_config.get(OPT_IN_KEY, False))
+    return strict_opt_in(target_config.get(OPT_IN_KEY, False))
 
 
 def host_pins_from_url(url: str, ips: list[IpAddr]) -> dict[str, list[str]]:

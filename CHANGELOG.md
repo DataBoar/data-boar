@@ -42,6 +42,8 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **EPUB and Office files:** packages with repeated member names are examined entry by entry.
 - **Legacy encrypted ODF (#2646):** the failure message now describes the actual layout.
 - **Failure hints:** the hint for `limit_reached` covers Microsoft 365, MongoDB, HubSpot and Datadog, not only object storage.
+- **Network opt-ins:** `allow_private_networks`, the ad hoc scan options and `api.allow_insecure_http` need an explicit yes. A quoted "false" used to turn them on.
+- **Strict credential hosts:** `DATA_BOAR_CREDENTIAL_STRICT=1` now covers the login and Graph hosts of Exchange Online, as it does for SharePoint Online.
 
 ## 1.8.1.post1 (2026-12-24)
 

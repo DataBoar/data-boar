@@ -21,6 +21,7 @@ from urllib.parse import urlparse
 import yaml
 
 from config.scan_defaults import clamp_file_sample_max_chars
+from connectors.url_guard import OPT_IN_KEY, strict_opt_in
 from utils.audit_log_display import assign_unique_audit_log_names
 from utils.file_encoding import read_text_auto_encoding
 
@@ -59,6 +60,8 @@ def _warn_if_env_from_key_unset_or_empty(
 CREDENTIAL_ENV_PREFIXES = ("DATA_BOAR_", "REST_API_", "API_")
 _CREDENTIAL_ENV_TAG = "#1977"
 _REST_TARGET_TYPES = frozenset({"api", "rest", "rest_api", "http", "https"})
+# Login and Graph hosts come from the target YAML (2206.1, #2261).
+_M365_GRAPH_KINDS = frozenset({"sharepoint_online", "exchange_online"})
 
 # Connectors that fall back to a default env name when the YAML names none.
 _DEFAULT_ENV_CREDENTIALS: dict[str, tuple[tuple[str, str], ...]] = {
@@ -282,7 +285,7 @@ def _credential_destination_groups(cfg: dict[str, Any]) -> list[set[str]] | None
         return None
     if kind == "datadog":
         return None
-    if kind == "sharepoint_online":
+    if kind in _M365_GRAPH_KINDS:
         # Login and Graph hosts come from the target YAML (2206.1, #2261); the
         # operator list approves them (see _vendor_fixed_destination_groups).
         return None
@@ -473,7 +476,7 @@ def _vendor_fixed_destination_groups(cfg: dict[str, Any]) -> list[set[str]]:
         return [{_operator_host_key(raw)}]
     if kind == "powerbi" and not str(auth.get("token_url") or "").strip():
         return [{"login.microsoftonline.com"}]
-    if kind == "sharepoint_online":
+    if kind in _M365_GRAPH_KINDS:
         # Two distinct destinations, both from the YAML: the bearer token goes to
         # the Graph host and the device code exchange to the login host. An
         # absent host is an empty group, so strict mode fails closed.
@@ -1524,7 +1527,7 @@ def normalize_findings_push(raw: Any) -> dict[str, Any]:
         ),
         "timeout_seconds": _push_int(raw, "timeout_seconds", 15, 1, 120),
         "max_attempts": _push_int(raw, "max_attempts", 3, 1, 5),
-        "allow_private_networks": bool(raw.get("allow_private_networks", False)),
+        "allow_private_networks": strict_opt_in(raw.get("allow_private_networks")),
         "payload_template": payload_template,
         **hec,
     }
@@ -1673,7 +1676,7 @@ def normalize_itsm(raw: Any) -> dict[str, Any]:
         "max_findings": _itsm_int(raw, "max_findings", 100, 1, 10_000),
         "timeout_seconds": _itsm_int(raw, "timeout_seconds", 15, 1, 120),
         "max_attempts": _itsm_int(raw, "max_attempts", 3, 1, 5),
-        "allow_private_networks": bool(raw.get("allow_private_networks", False)),
+        "allow_private_networks": strict_opt_in(raw.get("allow_private_networks")),
         "dedupe_db_path": dedupe_db_path,
         "dedupe_secret_env": dedupe_secret_env,
     }
@@ -2014,15 +2017,17 @@ def _normalize_config_body(
     for t in out.get("targets") or []:
         if not isinstance(t, dict):
             continue
+        if OPT_IN_KEY in t:
+            t[OPT_IN_KEY] = strict_opt_in(t[OPT_IN_KEY])
         if _credential_target_kind(t) == "object_storage":
             # Driver-generic branch (#2306, section 3): runs before the generic branches
             # and never copies a credential value into the target dict.
             _gate_object_storage_credentials(t)
             continue
-        if _credential_target_kind(t) == "sharepoint_online":
+        if (m365_kind := _credential_target_kind(t)) in _M365_GRAPH_KINDS:
             # No env secret, but a runtime bearer token: the operator host list
             # approves the YAML login and Graph hosts (#2103 semantics, 2206.1).
-            assert_explicit_destination_allowlisted(t, "sharepoint_online target")
+            assert_explicit_destination_allowlisted(t, f"{m365_kind} target")
             # Design T8.4 §2: the key passphrase name goes through the same gate
             # as other non-REST names; the value is read by the connector only
             # when it opens the key, never copied into the config.
@@ -2246,11 +2251,11 @@ def _normalize_config_body(
         "api_key_roles": list(rb_raw.get("api_key_roles") or _default_rbac_roles),
     }
     # Safe-by-default for POST /scan_database: ad-hoc targets are opt-in.
-    out["api"]["allow_adhoc_targets"] = bool(
+    out["api"]["allow_adhoc_targets"] = strict_opt_in(
         out["api"].get("allow_adhoc_targets", False)
     )
     # Private or loopback hosts in ad-hoc targets need their own opt-in.
-    out["api"]["allow_adhoc_private_networks"] = bool(
+    out["api"]["allow_adhoc_private_networks"] = strict_opt_in(
         out["api"].get("allow_adhoc_private_networks", False)
     )
     # Trust forwarded proto headers only from explicitly trusted reverse proxies.
@@ -2806,7 +2811,7 @@ def _normalize_config_body(
         ).strip(),
         "on_conflict": conflict,
         "include_sample_content": bool(sink_raw.get("include_sample_content", False)),
-        "allow_private_networks": bool(sink_raw.get("allow_private_networks", False)),
+        "allow_private_networks": strict_opt_in(sink_raw.get("allow_private_networks")),
     }
     for env_key in ("user_from_env", "pass_from_env"):
         sink_env_name = _nonempty_env_name(out["findings_sink"].get(env_key))
