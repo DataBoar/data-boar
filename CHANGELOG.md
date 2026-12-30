@@ -31,6 +31,7 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **Plugin files:** the regex and term sections of a unified file are loaded, and an empty section is accepted.
 - **Exchange Online:** every page of a mailbox is read, following the paging links Microsoft documents. A mailbox, message or attachment that fails is recorded and does not end the others, the token is renewed during long scans, and attachments are streamed with a size limit. Tested against a simulated tenant only.
 - **Microsoft 365 app-only credentials:** an unreadable certificate or key is a `config_error`, and a key under a `.git` entry that cannot be read is refused.
+- **SharePoint Online:** folders below `max_depth` and listings without content are recorded as scan failures.
 
 ## 1.8.1.post1 (2026-12-24)
 
