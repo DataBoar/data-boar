@@ -34,7 +34,7 @@ gh release list --repo DataBoar/data-boar --limit 5
 uv run pytest tests/test_published_sync.py -q
 ```
 
-Docker Hub: confirma **`1.8.0`** e **`latest`** em [hub.docker.com/r/fabioleitao/data_boar/tags](https://hub.docker.com/r/fabioleitao/data_boar/tags) ou na API do registry; **descrição longa** alinhada a **[`docs/ops/DOCKER_HUB_REPOSITORY_DESCRIPTION.md`](../DOCKER_HUB_REPOSITORY_DESCRIPTION.md)**. **GitHub:** existe Release **`v1.8.0`**. **PyPI:** [página do projeto](https://pypi.org/project/data-boar/) mostra **`1.8.0`** como latest.
+Docker Hub: confirma **`1.8.1.post1`** e **`latest`** em [hub.docker.com/r/fabioleitao/data_boar/tags](https://hub.docker.com/r/fabioleitao/data_boar/tags) ou na API do registry; **descrição longa** alinhada a **[`docs/ops/DOCKER_HUB_REPOSITORY_DESCRIPTION.md`](../DOCKER_HUB_REPOSITORY_DESCRIPTION.md)**. **GitHub:** existe Release **`v1.8.1.post1`** (Latest). **PyPI:** [página do projeto](https://pypi.org/project/data-boar/) mostra **`1.8.1.post1`** como latest.
 
 ---
 

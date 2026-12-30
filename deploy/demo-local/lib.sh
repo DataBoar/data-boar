@@ -90,9 +90,9 @@ config_env_names() { # config
 
 # The pinned image 1.8.1.post1 already has "fix(smb): pass the target port to
 # walk, scandir and open_file" (0f9e931f), so nothing is mounted. An image without
-# it (1.8.0 or older) always dials 445 and cannot scan the harness SMB share on a
-# high port: for those, container mode mounts the repo's fixed connector over the
-# image file (read-only). Set
+# that fix always dials 445 and cannot scan the harness SMB share on a high port:
+# for those, container mode mounts the repo's fixed connector over the image file
+# (read-only). Set
 # DEMO_LOCAL_NO_SMB_PATCH=1 to run the unpatched image.
 smb_patch_args() {
   [ -z "${DEMO_LOCAL_NO_SMB_PATCH:-}" ] || return 0
