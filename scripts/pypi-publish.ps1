@@ -22,7 +22,7 @@
 
 .EXAMPLE
     .\scripts\pypi-publish.ps1 -Target testpypi
-    .\scripts\pypi-publish.ps1 -Target pypi -Ref v1.8.1.post1
+    .\scripts\pypi-publish.ps1 -Target pypi -Ref v1.8.1.post2
 #>
 param(
     [ValidateSet("testpypi", "pypi")]

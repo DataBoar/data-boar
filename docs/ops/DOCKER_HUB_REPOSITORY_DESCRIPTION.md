@@ -22,7 +22,7 @@ Data Boar — enterprise data discovery and risk governance (LGPD, GDPR, CCPA).
 
 ## Full description (Docker Hub — Markdown)
 
-The **1.8.1.post1** image is already on Hub (`latest` and `1.8.1.post1`, same digest, **2026-12-24**). Copy the block below into **Repository → Edit** on Docker Hub when you refresh the public page.
+The **1.8.1.post2** image is already on Hub (`latest` and `1.8.1.post2`, same digest, **2026-12-31**). Copy the block below into **Repository → Edit** on Docker Hub when you refresh the public page.
 
 ```markdown
 ## Data Boar
@@ -42,11 +42,11 @@ The **1.8.1.post1** image is already on Hub (`latest` and `1.8.1.post1`, same di
 
 **`boar_fast_filter`** is a Rust accelerator (PyO3) that is **embedded in this image**. It is a pre-filter for three high-volume patterns: **CPF, e-mail and payment-card numbers**. In a pinned, reproducible microbenchmark on **200,000 rows** (same payload, identical hit counts: 100,000 on both sides) it ran **4.69×** faster than the Python pre-filter ([`tests/benchmarks/rust_prefilter_hotspot.json`](https://github.com/DataBoar/data-boar/blob/main/tests/benchmarks/rust_prefilter_hotspot.json), 2026-06-30). That number measures **the filter stage in isolation**; it is **not** an end-to-end scan speedup. The other detectors, including CNPJ, remain in Python.
 
-### Current Hub image (release `1.8.1.post1`)
+### Current Hub image (release `1.8.1.post2`)
 
-**`latest`** and **`1.8.1.post1`** resolve to the **same digest** (Linux/amd64, pushed **2026-12-24**):
+**`latest`** and **`1.8.1.post2`** resolve to the **same digest** (Linux/amd64, pushed **2026-12-31**):
 
-`sha256:18e17ac45ae05090f1b473f4ddb7d1e3ffb81ed09a04129bc1fa4dd110c0bb83` (Linux/amd64).
+`sha256:74fb60891aa39468c55556eba50942d6482b0a64db22e98217e50e4697fbf378` (Linux/amd64).
 
 **One published image, free-threaded CPython (`cp314t`).** **No-GIL at runtime is Enterprise-only**: the container entrypoint sets `PYTHON_GIL=1` for every other license tier. Do not force `PYTHON_GIL=0`.
 
@@ -54,7 +54,7 @@ The **1.8.1.post1** image is already on Hub (`latest` and `1.8.1.post1`, same di
 
 **Runtime shape:** multi-stage build → **`python:3.14-slim`** + free-threaded CPython 3.14 (installed with `uv`) → **`gcr.io/distroless/cc-debian13:nonroot`** (uid **65532**, no shell / no apt). SQLAlchemy is pure-Python here (no C extension), so importing it does not re-enable the GIL.
 
-**Release:** [GitHub Release v1.8.1.post1](https://github.com/DataBoar/data-boar/releases/tag/v1.8.1.post1) · PyPI [`data-boar 1.8.1.post1`](https://pypi.org/project/data-boar/1.8.1.post1/). Confirm **`pyproject.toml`** and **[GitHub Releases](https://github.com/DataBoar/data-boar/releases)** for the exact pairing.
+**Release:** [GitHub Release v1.8.1.post2](https://github.com/DataBoar/data-boar/releases/tag/v1.8.1.post2) · PyPI [`data-boar 1.8.1.post2`](https://pypi.org/project/data-boar/1.8.1.post2/). Confirm **`pyproject.toml`** and **[GitHub Releases](https://github.com/DataBoar/data-boar/releases)** for the exact pairing.
 
 ### Copyright and maintainer
 
@@ -66,9 +66,10 @@ The **1.8.1.post1** image is already on Hub (`latest` and `1.8.1.post1`, same di
 
 | Tag | Role |
 | --- | ---- |
-| **`fabioleitao/data_boar:latest`** | Newest published build (same digest as **`1.8.1.post1`**) |
-| **`fabioleitao/data_boar:1.8.1.post1`** | Current immutable release image (free-threaded **`cp314t`** / distroless / **x86-64-v2+**) |
-| **`fabioleitao/data_boar:1.8.0`** | Previous stable GA image (2026-11-01, historical) |
+| **`fabioleitao/data_boar:latest`** | Newest published build (same digest as **`1.8.1.post2`**) |
+| **`fabioleitao/data_boar:1.8.1.post2`** | Current immutable release image (free-threaded **`cp314t`** / distroless / **x86-64-v2+**) |
+| **`fabioleitao/data_boar:1.8.1.post1`** | Previous release image (2026-12-24, historical) |
+| **`fabioleitao/data_boar:1.8.0`** | GA image of the 1.8.0 line (2026-11-01, historical) |
 | **`fabioleitao/data_boar:1.7.4.post12`** | Previous image: GIL, runs on any x86-64 (**popcnt=0**); pin it for older CPUs |
 | **`fabioleitao/data_boar:1.7.4`** | June 2026 GA image (historical) |
 

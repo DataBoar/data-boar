@@ -18,7 +18,7 @@ Thank you for considering contributing. This document covers local setup, workfl
   uvx data-boar --demo
   ```
 
-  The last published PyPI and Hub artifact is **`1.8.1.post1`** (**2026-12-24**); `main` carries **`1.8.1.post2`**, prepared and not yet published. **`1.8.1.post1`** fixes **`1.8.1`** (**2026-12-23**, defective: no signed integrity manifest). The previous stable is **`1.8.0`** (**2026-11-01**). For contributors, or to run this working tree, use a **git clone** with **`uv sync`** or **`pip install -e .`**. The tree still contains the historical **`lgpd_crawler`** Python package for imports and continuity — that is implementation layout, not the product name. Rename context: **[ADR 0014](docs/adr/ADR-0014-rename-repo-and-package-python3-lgpd-crawler-to-data-boar.md)**.
+  The last published PyPI and Hub artifact is **`1.8.1.post2`** (**2026-12-31**), the version that `main` carries. Before it, **`1.8.1.post1`** (**2026-12-24**) fixed **`1.8.1`** (**2026-12-23**, defective: no signed integrity manifest). The previous stable is **`1.8.0`** (**2026-11-01**). For contributors, or to run this working tree, use a **git clone** with **`uv sync`** or **`pip install -e .`**. The tree still contains the historical **`lgpd_crawler`** Python package for imports and continuity — that is implementation layout, not the product name. Rename context: **[ADR 0014](docs/adr/ADR-0014-rename-repo-and-package-python3-lgpd-crawler-to-data-boar.md)**.
 
 **SQL connectors (optional extras):** Core **`pip install data-boar`** includes **filesystem + SQLite** scanning only — no PostgreSQL/MySQL/MariaDB/MSSQL/Oracle C-extension wheels. Install per engine:
 
