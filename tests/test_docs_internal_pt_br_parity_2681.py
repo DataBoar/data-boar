@@ -22,6 +22,7 @@ PAIRS = [
     "ops/SONARQUBE_HOME_LAB",
     "plans/PLAN_SHELL_SCRIPT_HARDENING",
     "ops/inspirations/README",
+    "private.example/homelab/CREDENTIALS_AND_LAB_SECRETS",
 ]
 # The Hub page keeps its English text inside a code fence, and the supply-chain
 # note has extra pt-BR headings, so only the length is comparable.
