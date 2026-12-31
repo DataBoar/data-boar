@@ -19,7 +19,7 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **WebDAV:** files are listed and scanned again, and a target `path` is no longer doubled. A folder that cannot be listed is now a scan failure.
 - **Unreadable folders and SQLite files:** they are recorded in `scan_failures` instead of being skipped in silence. A `.db` file that is not SQLite is reported too.
 - **Spreadsheets (#2570, #2644):** a sheet with empty cells is read in full, and an encrypted workbook that cannot be opened records one failure with the right reason.
-- **SQL and Snowflake:** a table whose columns cannot be read no longer hides the other tables; it is recorded as a scan failure.
+- **SQL and Snowflake:** a table whose columns cannot be read no longer hides the other tables; it is recorded as a scan failure. On Snowflake, a column whose values cannot be read is still judged by its name.
 - **`--resume` retries tables that were not fully read:** a table whose column list or column values could not be read stays open, on SQL databases as on Snowflake, and `--resume` scans it again without duplicating findings. This also works in a completed session, where only the targets with such tables run; without one, `--resume` is still a no-op.
 - **Remote file connectors (#2618):** SMB, WebDAV, SharePoint, Exchange and object storage record files they could not read, under the remote name, and honour the `file_scan` limits.
 - **SharePoint on-prem:** requests have timeouts, and downloads are streamed to disk with a per-file limit, `max_file_bytes` (default 2 GiB). A larger file is recorded as `skipped`.
@@ -59,6 +59,10 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **`POST /scan_database`:** the refusal of a private host told the caller to edit a target that an ad-hoc request does not have. It now names `api.allow_adhoc_private_networks` and the request field.
 - **`--resume` of a completed session:** when it was interrupted, the next resume ran every target again and could duplicate findings. It now runs only what is still missing. A target without a `name` is resumed too.
 - **ITSM sync:** one search per finding before opening its ticket, instead of two.
+- **Licence tier during `POST /scan_database`:** the scan keeps the tier it started with until it ends, as the other scan routes do.
+- **Enterprise without the GIL:** a `PYTHON_GIL` value inherited from the parent process no longer turns the GIL back on for an Enterprise licence.
+- **Startup refusal without an API key (#2692):** the message says why the start was refused and gives both ways out, with the commands.
+- **Deployment files (#2692), default change:** Docker Compose, Ansible and OpenTofu keep the app on `127.0.0.1` through the host network instead of publishing port 8088. On Kubernetes, a proxy container serves port 8080, without a password: restrict who can reach it.
 
 ## 1.8.1.post1 (2026-12-24)
 
