@@ -202,11 +202,11 @@ docker login
 docker push fabioleitao/data_boar:latest
 ```
 
-Opcional: enviar uma tag de versão (ex.: 1.8.1):
+Opcional: enviar uma tag de versão (ex.: 1.8.1.post1):
 
 ```powershell
-docker tag data_boar:latest fabioleitao/data_boar:1.8.1
-docker push fabioleitao/data_boar:1.8.1
+docker tag data_boar:latest fabioleitao/data_boar:1.8.1.post1
+docker push fabioleitao/data_boar:1.8.1.post1
 ```
 
 Login não interativo com token:

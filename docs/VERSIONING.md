@@ -73,7 +73,7 @@ Suffixes (`-beta`, `-rc`, `-rc-N`) are required on `main` while a **release gate
 | **#970** | Premature stable bump/tag without release gate — corrected by **ADR-0072** + gate **#406**; **`1.7.4` is not VOID** |
 | **Post-GA public fix numbering** | **Resolved** (#977) — **`1.7.4`** fix-line used **`.postN`** + octet; **`.postN` does not carry** onto the next public line (e.g. **`1.8.1`**) |
 
-Ladder (historic `1.7.4`): `1.7.4-beta` → `1.7.4-rc` → `1.7.4-rc-2` → **`1.7.4`** (GA, PR **#1024**) → **`.postN`** fix-line. Historic `1.8.0`: **`1.8.0-beta`** → **`1.8.0-rc`** → **`1.8.0`** (GA **2026-11-01**). Now: **`1.8.1`** on `main` (presentation version, #2240).
+Ladder (historic `1.7.4`): `1.7.4-beta` → `1.7.4-rc` → `1.7.4-rc-2` → **`1.7.4`** (GA, PR **#1024**) → **`.postN`** fix-line. Historic `1.8.0`: **`1.8.0-beta`** → **`1.8.0-rc`** → **`1.8.0`** (GA **2026-11-01**). Historic `1.8.1`: **`1.8.1`** (2026-12-23, presentation version, #2240) → **`1.8.1.post1`** (2026-12-24, last published). Now: **`1.8.1.post2`** on `main` (prepared, not published).
 
 ### Release-line roadmap (intent — not naive semver increment)
 
@@ -81,7 +81,7 @@ Ladder (historic `1.7.4`): `1.7.4-beta` → `1.7.4-rc` → `1.7.4-rc-2` → **`1
 | --- | --- |
 | **`1.7.4` line** | Open-core maturity + commercial JWT protection |
 | **`1.8.x`** | Augmented corporate capacities (re-ID, sidecars, plugins/Clojure — **new architecture**, not a 1.7 minor) |
-| **`1.7.5`** | **Does not exist** — agents must not invent it (#772). Next **dev** line after the **`1.8.0`** publish ritual: milestone **`v1.8.1`**. |
+| **`1.7.5`** | **Does not exist** — agents must not invent it (#772). Next **dev** line after the **`1.8.1`** line: milestone **`v1.8.2`**. |
 | **`1.8.1`** | Presentation version of **2026-11-16 14h** (#2240): only what the live demo uses. Not a release by itself — tag, GitHub Release and Docker Hub still go through the release ritual. Former **`v1.8.1`–`v1.8.4`** milestones are now **`v1.8.2`–`v1.8.5`**. |
 | **`1.9.x`** | Horizon (compliance-domain expansion — triage per #772) |
 

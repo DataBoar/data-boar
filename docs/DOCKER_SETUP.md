@@ -204,11 +204,11 @@ docker login
 docker push fabioleitao/data_boar:latest
 ```
 
-Optional: push a version tag (e.g. 1.8.1):
+Optional: push a version tag (e.g. 1.8.1.post1):
 
 ```powershell
-docker tag data_boar:latest fabioleitao/data_boar:1.8.1
-docker push fabioleitao/data_boar:1.8.1
+docker tag data_boar:latest fabioleitao/data_boar:1.8.1.post1
+docker push fabioleitao/data_boar:1.8.1.post1
 ```
 
 Non-interactive login with token:

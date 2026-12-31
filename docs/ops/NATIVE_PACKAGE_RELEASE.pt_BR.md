@@ -28,7 +28,7 @@ O payload atual do CI é **x86-64 glibc** (smokes debian / Rocky). musl / arm64 
 ## Verificação offline
 
 ```bash
-TAG=v1.8.0   # use a tag real da release — não invente
+TAG=v1.8.1.post1   # use a tag real da release — não invente
 mkdir -p ~/data-boar-native && cd ~/data-boar-native
 gh release download "$TAG" --repo DataBoar/data-boar \
   --pattern 'data-boar*' --pattern 'SHA256SUMS*' --pattern 'release-manifest.json'
