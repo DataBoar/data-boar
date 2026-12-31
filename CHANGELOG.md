@@ -62,7 +62,8 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **Licence tier during `POST /scan_database`:** the scan keeps the tier it started with until it ends, as the other scan routes do.
 - **Enterprise without the GIL:** a `PYTHON_GIL` value inherited from the parent process no longer turns the GIL back on for an Enterprise licence.
 - **Startup refusal without an API key (#2692):** the message says why the start was refused and gives both ways out, with the commands.
-- **Deployment files (#2692), default change:** Docker Compose, Ansible and OpenTofu keep the app on `127.0.0.1` through the host network instead of publishing port 8088. On Kubernetes, a proxy container serves port 8080, without a password: restrict who can reach it.
+- **Deployment files (#2692), default change:** Docker Compose, Ansible and OpenTofu keep the app on `127.0.0.1` through the host network instead of publishing port 8088. On Kubernetes, a proxy container serves port 8080, without a password: restrict who can reach it. After upgrading, other machines no longer reach the dashboard on port 8088.
+- **Native packages (CVE-2026-119170):** the `.deb`, `.rpm`, `.apk` and pacman packages carry CPython 3.14.11 instead of 3.14.10, which had this high-severity flaw. The `1.8.1.post1` container image already had the fix; its native packages did not.
 
 ## 1.8.1.post1 (2026-12-24)
 
