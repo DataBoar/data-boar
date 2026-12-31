@@ -68,12 +68,12 @@ Sufixos (`-beta`, `-rc`, `-rc-N`) são obrigatórios em `main` enquanto um issue
 
 | Rótulo | Status |
 | --- | --- |
-| **Working tree `main`** | **`1.8.1.post2`** no `pyproject.toml` — preparada, ainda não publicada; correções de confiabilidade, disponibilidade e segurança (`maturity_build = 256`; ver [docs/releases/1.8.1.post2.md](releases/1.8.1.post2.md)). Última tag **`v1.8.1.post1`**. |
+| **Working tree `main`** | **`1.8.1.post2`** no `pyproject.toml` — preparada, ainda não publicada; correções de confiabilidade, disponibilidade e segurança (`maturity_build = 263`; ver [docs/releases/1.8.1.post2.md](releases/1.8.1.post2.md)). Última tag **`v1.8.1.post1`**. |
 | **Canais publicados** | **`1.8.1.post1`** / **`v1.8.1.post1`** no PyPI + Hub + GitHub Release (**2026-12-24**); **`1.8.1`** / **`v1.8.1`** no PyPI (**2026-12-23**, com defeito: sem o manifesto assinado) + GitHub Release; **`1.8.0`** / **`v1.8.0`** no PyPI + Hub + GitHub Release (**2026-11-01**). Histórico: **`1.7.4.post12`**, **`1.7.4`**, **`1.7.3`**. |
 | **#970** | Bump/tag stable prematuro sem release gate — corrigido por **ADR-0072** + gate **#406**; **`1.7.4` não é VOID** |
 | **Numeração pública pós-GA** | **Resolvido** (#977) — fix-line **`1.7.4`** usou **`.postN`** + octeto; **`.postN` não carrega** para a próxima linha pública (ex. **`1.8.1`**) |
 
-Escada (histórico `1.7.4`): `1.7.4-beta` → `1.7.4-rc` → `1.7.4-rc-2` → **`1.7.4`** (GA, PR **#1024**) → **`.postN`**. Histórico `1.8.0`: **`1.8.0-beta`** → **`1.8.0-rc`** → **`1.8.0`** (GA **2026-11-01**). Agora: **`1.8.1`** no `main` (versão da apresentação, #2240).
+Escada (histórico `1.7.4`): `1.7.4-beta` → `1.7.4-rc` → `1.7.4-rc-2` → **`1.7.4`** (GA, PR **#1024**) → **`.postN`**. Histórico `1.8.0`: **`1.8.0-beta`** → **`1.8.0-rc`** → **`1.8.0`** (GA **2026-11-01**). Histórico `1.8.1`: **`1.8.1`** (23/12/2026, versão da apresentação, #2240) → **`1.8.1.post1`** (24/12/2026, última publicada). Agora: **`1.8.1.post2`** no `main` (preparada, não publicada).
 
 ### Roadmap de linha (intenção — sem incremento ingênuo)
 
@@ -81,7 +81,7 @@ Escada (histórico `1.7.4`): `1.7.4-beta` → `1.7.4-rc` → `1.7.4-rc-2` → **
 | --- | --- |
 | **Linha `1.7.4`** | Maturidade open-core + proteção comercial JWT |
 | **`1.8.x`** | Capacidades corporativas aumentadas (re-ID, sidecars, plugins/Clojure — **nova arquitetura**) |
-| **`1.7.5`** | **Não existe** — agentes não inventam (#772). Próxima linha **dev** depois do ritual de publicação da **`1.8.0`**: milestone **`v1.8.1`**. |
+| **`1.7.5`** | **Não existe** — agentes não inventam (#772). Próxima linha **dev** depois da linha **`1.8.1`**: milestone **`v1.8.2`**. |
 | **`1.8.1`** | Versão da apresentação de **16/11/2026 14h** (#2240): só o que a demo ao vivo usa. Não é release por si só — tag, GitHub Release e Docker Hub seguem o ritual de release. Os antigos milestones **`v1.8.1`–`v1.8.4`** passaram a **`v1.8.2`–`v1.8.5`**. |
 | **`1.9.x`** | Horizonte (expansão compliance — triagem #772) |
 

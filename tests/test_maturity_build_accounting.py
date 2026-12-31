@@ -37,7 +37,7 @@ LINE_180_GA_MATURITY_BUILD = 200
 LINE_181_POST1_FIX_COUNT = 1
 LINE_181_POST1_MATURITY_BUILD = LINE_180_GA_MATURITY_BUILD + LINE_181_POST1_FIX_COUNT
 # Fixes on main after post1, one per row of docs/releases/1.8.1.post2.md.
-LINE_181_POST2_FIX_COUNT = 55
+LINE_181_POST2_FIX_COUNT = 62
 LINE_181_POST2_MATURITY_BUILD = LINE_181_POST1_MATURITY_BUILD + LINE_181_POST2_FIX_COUNT
 
 
@@ -70,8 +70,13 @@ def test_pyproject_maturity_build_matches_181_post2_fixes() -> None:
     assert version == "1.8.1.post2"
     assert LINE_181_POST1_MATURITY_BUILD == 201
     assert maturity == LINE_181_POST2_MATURITY_BUILD
-    assert maturity == 256
-    assert maturity != POST12_MATURITY_BUILD  # must not carry .263 across lines
+    assert maturity == 263
+    # Same number as 1.7.4.post12 by count, not by carry-over: this line restarts
+    # at its own GA anchor, and each step has a row and a commit in the note.
+    assert LINE_180_GA_MATURITY_BUILD == 200
+    assert maturity - LINE_180_GA_MATURITY_BUILD == (
+        LINE_181_POST1_FIX_COUNT + LINE_181_POST2_FIX_COUNT
+    )
     assert maturity != LINE_180_RC_MATURITY_BUILD  # GA band reset, not rc+1
     assert maturity > LINE_180_BETA_MATURITY_BUILD
     assert maturity > LINE_180_RC_MATURITY_BUILD
@@ -86,3 +91,16 @@ def test_post2_map_has_one_row_per_fix() -> None:
     assert [int(r) for r in rows] == list(
         range(first, LINE_181_POST2_MATURITY_BUILD + 1)
     )
+
+
+def test_post2_appendix_names_a_commit_for_every_fix() -> None:
+    """The octet is earned: no fix is counted without a commit behind it."""
+    note = Path(__file__).resolve().parents[1] / "docs/releases/1.8.1.post2.md"
+    appendix = note.read_text("utf-8").split("## Appendix", 1)[1]
+    rows = re.findall(r"(?m)^\| (`\.\d+`.*?) \| `[0-9a-f]{9}` \| .+ \|$", appendix)
+    octets: set[int] = set()
+    for row in rows:  # "`.224` to `.226`" is an inclusive range
+        ends = [int(o) for o in re.findall(r"`\.(\d+)`", row)]
+        octets.update(range(ends[0], ends[-1] + 1))
+    first = LINE_181_POST1_MATURITY_BUILD + 1
+    assert octets == set(range(first, LINE_181_POST2_MATURITY_BUILD + 1))

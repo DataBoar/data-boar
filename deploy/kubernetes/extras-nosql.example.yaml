@@ -50,7 +50,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: data-boar
-          # Pin a released tag or digest (1.8.1 or later) before production use.
+          # Pin a released tag or digest (1.8.1.post1 or later) before production use.
           image: fabioleitao/data_boar:latest
           securityContext:
             allowPrivilegeEscalation: false
