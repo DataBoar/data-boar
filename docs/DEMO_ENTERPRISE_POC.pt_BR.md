@@ -8,7 +8,7 @@ não conclusão jurídica nem de higiene.
 
 **Estado:** nenhum tenant real foi validado; todo comportamento verificado apenas contra Graph simulado.
 
-**Relacionado:** [DEMO_VECTOR_PROBE.pt_BR.md](DEMO_VECTOR_PROBE.pt_BR.md) (sonda vetorial em detalhe) · [USAGE.pt_BR.md](USAGE.pt_BR.md) (guia completo do operador) · [docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.pt_BR.md](docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.pt_BR.md) (permissões M365) · [docs/ops/SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.pt_BR.md](docs/ops/SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.pt_BR.md) (TLS + chave de API)
+**Relacionado:** [DEMO_VECTOR_PROBE.pt_BR.md](DEMO_VECTOR_PROBE.pt_BR.md) (sonda vetorial em detalhe) · [USAGE.pt_BR.md](USAGE.pt_BR.md) (guia completo do operador) · [docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.pt_BR.md](ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.pt_BR.md) (permissões M365) · [docs/ops/SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.pt_BR.md](ops/SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.pt_BR.md) (TLS + chave de API)
 
 ---
 
@@ -314,7 +314,7 @@ uv run python main.py --config demo-m365.yaml --plan
 
 **Saída esperada:** `--plan` dry-run mostra descoberta de catálogo (sites, drives, lists) contra o **Graph simulado** stub. Nenhuma chamada HTTP real é feita.
 
-**Estado para ler para o parceiro:** "M365 Graph **somente simulado** — **não testado contra tenant real**. Todo comportamento verificado apenas contra Graph simulado. Ver [docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.pt_BR.md](docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.pt_BR.md) para guia de permissões e consentimento."
+**Estado para ler para o parceiro:** "M365 Graph **somente simulado** — **não testado contra tenant real**. Todo comportamento verificado apenas contra Graph simulado. Ver [docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.pt_BR.md](ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.pt_BR.md) para guia de permissões e consentimento."
 
 ---
 
@@ -358,14 +358,14 @@ rm -rf demo-corpus demo-out demo-logs demo-audit.db demo-rag.db demo-notify.db d
 
 ## Referências
 
-- Config e disclaimer da sonda: [USAGE.pt_BR.md — T1.5b](USAGE.pt_BR.md#t15b--sonda-de-exposição-vetorial-opt-in-issue-2488)
+- Config e disclaimer da sonda: [USAGE.pt_BR.md — T1.5b](USAGE.pt_BR.md#sonda-de-exposição-em-vetores-opt-in-issue-2488)
 - Push / `payload_template`: [USAGE.pt_BR.md §5.2](USAGE.pt_BR.md#push-de-achados-siem)
 - Slack/Jira/ServiceNow notificações: [USAGE.pt_BR.md §5](USAGE.pt_BR.md#notificações)
-- M365 permissões e consentimento: [docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.pt_BR.md](docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.pt_BR.md)
+- M365 permissões e consentimento: [docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.pt_BR.md](ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.pt_BR.md)
 - Scripts: `scripts/demo_vector_probe.py`, `scripts/demo_headless.py`, `scripts/notify_webhook.py`, `core/itsm_outbound.py`
 - Fixtures: `tests/fixtures/pgvector_synthetic/schema.sql`, `tests/fixtures/pgvector_synthetic/`
-- Guia de permissões M365: [docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.pt_BR.md](docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.pt_BR.md)
-- Governance Lens: [GOVERNANCE_LENS_QUICKSTART.pt_BR.md](GOVERNANCE_LENS_QUICKSTART.pt_BR.md)
+- Guia de permissões M365: [docs/ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.pt_BR.md](ops/M365_GRAPH_PERMISSIONS_AND_CONSENT.pt_BR.md)
+- Governance Lens: [GOVERNANCE_LENS_QUICKSTART.pt_BR.md](ops/GOVERNANCE_LENS_QUICKSTART.pt_BR.md)
 
 ---
 

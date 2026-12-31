@@ -23,6 +23,7 @@ from connectors.sql_sampling import (
 )
 from config.plugin_validator import collect_plugin_volatility_metadata
 from core.sampling import SamplingProvider
+from report.dl_status import dl_not_run_text
 from report.evidence_collector import EvidenceCollector
 from report.executive_report import generate_executive_report
 from report.recommendation_engine import RecommendationEngine, apg_row_for_pattern
@@ -351,6 +352,12 @@ def _build_manifest(
             "certificate or a guarantee of zero production impact. Confirm with your DBA/SRE."
         ),
     }
+    if meta.get("dl_not_run_reason"):
+        manifest["deep_learning"] = {
+            "ran": False,
+            "reason": meta["dl_not_run_reason"],
+            "detail": dl_not_run_text(meta["dl_not_run_reason"]),
+        }
     volatility_triage = collect_plugin_volatility_metadata(config)
     if volatility_triage:
         manifest["plugin_metadata"] = {"volatility_triage": volatility_triage}

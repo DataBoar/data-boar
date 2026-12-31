@@ -48,4 +48,4 @@ Treat the CSV like **internal infrastructure inventory** (permissions, no public
 
 ## Later: GLPI or other exports
 
-Vendor-specific columns will map to the same canonical schema in a future adapter; the workflow stays **export → CSV-shaped cleanup → `scope_import_csv.py`**.
+For a GLPI Computer export, `scripts/scope_import_glpi.py export.csv` writes the canonical CSV. GLPI has no path or database column: fill those in, then run `scope_import_csv.py`. Other vendors have no adapter yet: clean the export into the CSV format above.

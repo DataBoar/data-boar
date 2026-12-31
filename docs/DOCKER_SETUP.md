@@ -8,7 +8,7 @@ Run these steps in a terminal where **Docker** is available (e.g. PowerShell or 
 
 ## Data persistence (`/data` volume)
 
-The default image sets **`CONFIG_PATH=/data/config.yaml`**. Session **SQLite**, **Excel reports**, **heatmaps**, and **audit logs** are written to paths taken from that configuration (typically under `/data` when paths are relative to the config file). **Without a bind mount**, those files live in the container layer and are **lost** when the container is removed. Always use **`-v <host_dir>:/data`** with the same host directory for config and outputs (the examples below use `${PWD}/data:/data`). Compose overrides should mount the same host path — see [deploy/DEPLOY.md](deploy/DEPLOY.md).
+The default image sets **`CONFIG_PATH=/data/config.yaml`**. Session **SQLite**, **Excel reports**, and **heatmaps** are written to the paths in that configuration, and relative paths are resolved against the process working directory (**`/app`** in the image, not the config file's folder). To keep them in the mounted volume, set `sqlite_path` and `report.output_dir` to absolute paths under `/data` (as in `deploy/config.example.yaml`). Audit logs under `api.audit_logs.directory` are the exception: a relative value resolves against the config file's folder. Without that key, audit logs go to the working directory (`/app`). **Without a bind mount**, those files live in the container layer and are **lost** when the container is removed. Always use **`-v <host_dir>:/data`** with the same host directory for config and outputs (the examples below use `${PWD}/data:/data`). Compose overrides should mount the same host path — see [deploy/DEPLOY.md](deploy/DEPLOY.md).
 
 **Upgrading your local image:** To refresh Docker Desktop with the current version from the repository, pull the image and restart your container(s):
 
@@ -204,11 +204,11 @@ docker login
 docker push fabioleitao/data_boar:latest
 ```
 
-Optional: push a version tag (e.g. 1.7.3):
+Optional: push a version tag (e.g. 1.8.1):
 
 ```powershell
-docker tag data_boar:latest fabioleitao/data_boar:1.7.3
-docker push fabioleitao/data_boar:1.7.3
+docker tag data_boar:latest fabioleitao/data_boar:1.8.1
+docker push fabioleitao/data_boar:1.8.1
 ```
 
 Non-interactive login with token:

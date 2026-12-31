@@ -89,3 +89,18 @@ def test_encrypted_odf_inside_zip_has_no_finding(tmp_path: Path, name: str) -> N
     sink = _scan(tmp_path, ".odt", scan_compressed=True)
     assert len(sink.failures) == 1
     assert sink.findings == []
+
+
+def test_failure_message_describes_the_legacy_layout(tmp_path: Path) -> None:
+    """The message described the opposite case: entries that are not encrypted (#2646)."""
+    shutil.copy(FIXTURES / NAMES[0], tmp_path / NAMES[0])
+    sink = _Sink()
+    FilesystemConnector(
+        {"name": "FS", "type": "filesystem", "path": str(tmp_path)},
+        DataScanner(),
+        sink,
+        extensions=[".odt"],
+    ).run()
+    detail = sink.failures[0][1]
+    assert "each entry encrypted on its own, ODF 1.0 to 1.3" in detail
+    assert "not encrypted per entry" not in detail

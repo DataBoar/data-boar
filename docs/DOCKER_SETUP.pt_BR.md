@@ -8,7 +8,7 @@ Execute estes passos em um terminal onde o **Docker** esteja disponível (ex.: P
 
 ## Persistência de dados (volume `/data`)
 
-A imagem padrão define **`CONFIG_PATH=/data/config.yaml`**. O **SQLite** da sessão, **relatórios Excel**, **heatmaps** e **logs de auditoria** seguem caminhos derivados dessa config (em geral sob `/data` quando os caminhos são relativos ao arquivo de config). **Sem bind mount**, esses arquivos ficam na camada do container e **se perdem** ao remover o container. Use sempre **`-v <pasta_host>:/data`** com a mesma pasta no host para config e saídas (os exemplos abaixo usam `${PWD}/data:/data`). No Compose, o override deve montar o mesmo caminho — veja [deploy/DEPLOY.pt_BR.md](deploy/DEPLOY.pt_BR.md).
+A imagem padrão define **`CONFIG_PATH=/data/config.yaml`**. O **SQLite** da sessão, os **relatórios Excel** e os **heatmaps** são gravados nos caminhos dessa config, e caminhos relativos são resolvidos contra o diretório de trabalho do processo (**`/app`** na imagem, não a pasta do arquivo de config). Para mantê-los no volume montado, defina `sqlite_path` e `report.output_dir` como caminhos absolutos sob `/data` (como em `deploy/config.example.yaml`). Os logs de auditoria em `api.audit_logs.directory` são a exceção: valor relativo é resolvido contra a pasta do arquivo de config. Sem essa chave, os logs de auditoria vão para o diretório de trabalho (`/app`). **Sem bind mount**, esses arquivos ficam na camada do container e **se perdem** ao remover o container. Use sempre **`-v <pasta_host>:/data`** com a mesma pasta no host para config e saídas (os exemplos abaixo usam `${PWD}/data:/data`). No Compose, o override deve montar o mesmo caminho — veja [deploy/DEPLOY.pt_BR.md](deploy/DEPLOY.pt_BR.md).
 
 **Atualizando sua imagem local:** Para atualizar o Docker Desktop com a versão atual do repositório, faça pull da imagem e reinicie o(s) container(es):
 
@@ -202,11 +202,11 @@ docker login
 docker push fabioleitao/data_boar:latest
 ```
 
-Opcional: enviar uma tag de versão (ex.: 1.7.3):
+Opcional: enviar uma tag de versão (ex.: 1.8.1):
 
 ```powershell
-docker tag data_boar:latest fabioleitao/data_boar:1.7.3
-docker push fabioleitao/data_boar:1.7.3
+docker tag data_boar:latest fabioleitao/data_boar:1.8.1
+docker push fabioleitao/data_boar:1.8.1
 ```
 
 Login não interativo com token:

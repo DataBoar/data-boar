@@ -9,6 +9,8 @@ from __future__ import annotations
 import logging
 import base64
 import dataclasses
+import hashlib
+import hmac
 from datetime import datetime, timezone
 from typing import Any
 
@@ -266,12 +268,50 @@ def test_shared_key_list_and_get_still_set_authorization() -> None:
     assert "sig=syntheticSasSignature" not in list_prep.url
 
 
+def _expected_shared_key(string_to_sign: str) -> str:
+    digest = hmac.new(
+        base64.b64decode(_synthetic_account_key()),
+        string_to_sign.encode("utf-8"),
+        hashlib.sha256,
+    ).digest()
+    return f"SharedKey {ACCOUNT}:{base64.b64encode(digest).decode('ascii')}"
+
+
+# The strings below are written out from the layout in the Microsoft reference
+# ("Authorize with Shared Key", Blob service), not built with the driver code (#2369).
+_SIGNED_HEAD = (
+    "GET\n\n\n\n\n\n\n\n\n\n\n\n"
+    "x-ms-date:Fri, 20 Nov 2026 12:00:00 GMT\n"
+    "x-ms-version:2020-10-02\n"
+)
+
+
+def test_shared_key_list_signature_covers_account_and_query() -> None:
+    driver = AzureBlobDriver()
+    prep = driver.list_request(
+        driver.settings(_cfg()), _creds(), "dados é/", "mark/1", 10, T0
+    )
+    assert prep.headers["Authorization"] == _expected_shared_key(
+        _SIGNED_HEAD
+        + f"/{ACCOUNT}/{CONTAINER}\n"
+        + "comp:list\nmarker:mark/1\nmaxresults:10\nprefix:dados é/\nrestype:container"
+    )
+
+
+def test_shared_key_get_signature_covers_account_and_encoded_path() -> None:
+    driver = AzureBlobDriver()
+    prep = driver.get_request(driver.settings(_cfg()), _creds(), "p/a b.txt", T0)
+    assert prep.headers["Authorization"] == _expected_shared_key(
+        _SIGNED_HEAD + f"/{ACCOUNT}/{CONTAINER}/p/a%20b.txt"
+    )
+
+
 _AZURE_LIST = f'''<?xml version="1.0" encoding="utf-8"?>
 <EnumerationResults ServiceEndpoint="https://{ACCOUNT}.blob.{SUFFIX}/" ContainerName="{CONTAINER}">
   <Prefix>corpus/</Prefix>
   <Blobs>
-    <Blob><Name>corpus/a.txt</Name><Properties><ContentLength>51</ContentLength></Properties></Blob>
-    <Blob><Name>corpus/b.txt</Name><Properties><ContentLength>3</ContentLength></Properties></Blob>
+    <Blob><Name>corpus/a.txt</Name><Properties><Content-Length>51</Content-Length></Properties></Blob>
+    <Blob><Name>corpus/b.txt</Name><Properties><Content-Length>3</Content-Length></Properties></Blob>
   </Blobs>
   <NextMarker>next-token</NextMarker>
 </EnumerationResults>'''.encode()
@@ -306,8 +346,8 @@ def test_parse_list_malformed_raises_driver_protocol_error() -> None:
 def test_parse_list_oversized_size_becomes_none() -> None:
     big = "1" + "0" * 4999
     xml = _AZURE_LIST.replace(
-        b"<ContentLength>51</ContentLength>",
-        f"<ContentLength>{big}</ContentLength>".encode(),
+        b"<Content-Length>51</Content-Length>",
+        f"<Content-Length>{big}</Content-Length>".encode(),
     )
     page = AzureBlobDriver().parse_list(xml)
     assert page.entries[0] == ObjectEntry("corpus/a.txt", None)

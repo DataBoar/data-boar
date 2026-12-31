@@ -244,7 +244,7 @@ The published image declares a Docker **`HEALTHCHECK`** (`Dockerfile`). Compose 
 
 ### Common “unhealthy” causes
 
-1. **CMD is not the dashboard on 8088.** The default `CMD` is `main.py --web --port 8088`. A one-shot CLI override (`--config …` without `--web`), `--check-extras`, or `--port` other than **8088** leaves nothing on the probe URL. Docker still marks the container unhealthy while the CLI process may be doing useful work.
+1. **CMD is not the dashboard on 8088.** The default `CMD` is `main.py --web`. A one-shot CLI override (`--config …` without `--web`), `--check-extras`, or `--port` other than **8088** leaves nothing on the probe URL. Docker still marks the container unhealthy while the CLI process may be doing useful work.
 1. **Process not listening yet.** Respect `start-period` / `start_period`. A slow bind-mount or first-run SQLite create can miss the first probes.
 1. **You expected `docker exec … curl /health`.** That binary is **not** in the image. From the host: `curl http://127.0.0.1:<published-port>/health` (after port publish). From another container on the same network: curl the **service name** and **8088**.
 1. **Shell-form HEALTHCHECK in a custom Dockerfile.** `HEALTHCHECK CMD curl …` fails on distroless. Keep JSON exec form with `/usr/local/bin/python3.14t` as in the repo `Dockerfile`.

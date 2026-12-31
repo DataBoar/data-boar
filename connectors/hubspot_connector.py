@@ -57,6 +57,9 @@ _DEFAULT_API_BASE = "https://api.hubapi.com"
 _DEFAULT_OBJECTS = ("contacts", "companies", "deals")
 _DEFAULT_TOKEN_ENV = "HUBSPOT_PRIVATE_APP_TOKEN"
 _MAX_429_RETRIES = 5
+# 100 objects per page. Many CRM properties are never filled in, so "all samples
+# full" alone does not bound the read.
+_MAX_OBJECT_PAGES = 100
 
 # Canonical HubSpot CRM API hosts only (#1607). Reject free-form base_url so a
 # malicious/misconfigured target cannot exfiltrate the Private App Bearer token
@@ -242,17 +245,21 @@ class HubSpotConnector:
                 names.append(name)
         return names
 
-    def _iter_object_properties(
-        self, object_type: str, property_names: list[str]
-    ) -> list[dict[str, Any]]:
-        """Step 2: paginate objects; return list of property dicts per object."""
-        if not property_names:
-            return []
+    def _sample_object_properties(
+        self, target_name: str, object_type: str, property_names: list[str]
+    ) -> dict[str, list[str]]:
+        """Step 2: paginate objects, keeping ``sample_limit`` values per property.
+
+        Stops when every property is full. A page cap or a repeated cursor also stops
+        it, and then the missing coverage is recorded as a scan failure.
+        """
         # HubSpot accepts comma-separated property names; keep batches reasonable.
         props_param = ",".join(property_names)
-        collected: list[dict[str, Any]] = []
+        samples: dict[str, list[str]] = defaultdict(list)
+        unfilled = set(property_names)
+        seen_cursors: set[str] = set()
         after: str | None = None
-        while True:
+        for _page in range(_MAX_OBJECT_PAGES):
             params: dict[str, Any] = {
                 "limit": 100,
                 "properties": props_param,
@@ -261,33 +268,48 @@ class HubSpotConnector:
                 params["after"] = after
             data = self._get_json(f"/crm/v3/objects/{object_type}", params=params)
             for row in data.get("results") or []:
-                if isinstance(row, dict):
-                    props = row.get("properties") or {}
-                    if isinstance(props, dict):
-                        collected.append(props)
+                props = row.get("properties") if isinstance(row, dict) else None
+                if not isinstance(props, dict):
+                    continue
+                for name in tuple(unfilled):
+                    raw = props.get(name)
+                    if raw is None or raw == "":
+                        continue
+                    samples[name].append(str(raw)[:500])
+                    if len(samples[name]) >= self.sample_limit:
+                        unfilled.discard(name)
+            if not unfilled:
+                return samples
             paging = data.get("paging") or {}
             next_page = paging.get("next") if isinstance(paging, dict) else None
             after = None
             if isinstance(next_page, dict):
                 after = next_page.get("after")
             if not after:
-                break
-        return collected
+                return samples
+            if after in seen_cursors:
+                self.db_manager.save_failure(
+                    target_name,
+                    "error",
+                    f"HubSpot {object_type}: repeated page cursor, "
+                    "later objects not scanned",
+                )
+                return samples
+            seen_cursors.add(after)
+        self.db_manager.save_failure(
+            target_name,
+            "limit_reached",
+            f"HubSpot {object_type}: page cap reached ({_MAX_OBJECT_PAGES}), "
+            f"later objects not scanned; {len(unfilled)} properties have fewer "
+            f"than {self.sample_limit} samples",
+        )
+        return samples
 
     def _scan_object_type(self, target_name: str, object_type: str) -> None:
         prop_names = self._list_property_names(object_type)
         if not prop_names:
             return
-        rows = self._iter_object_properties(object_type, prop_names)
-        samples: dict[str, list[str]] = defaultdict(list)
-        for props in rows:
-            for name in prop_names:
-                if len(samples[name]) >= self.sample_limit:
-                    continue
-                raw = props.get(name)
-                if raw is None or raw == "":
-                    continue
-                samples[name].append(str(raw)[:500])
+        samples = self._sample_object_properties(target_name, object_type, prop_names)
 
         for prop_name in prop_names:
             values = samples.get(prop_name) or []

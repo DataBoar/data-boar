@@ -1,10 +1,10 @@
-# Plugin SDK — Enterprise remediation plugins (L1)
+# Plugin SDK — Enterprise remediation plugins (isolation level 1)
 
 **Português (Brasil):** [PLUGIN_SDK.pt_BR.md](PLUGIN_SDK.pt_BR.md)
 
 Guide for partners who implement **post-scan remediation** plugins against the host hook shipped in GitHub **#606** ([ADR-0059](adr/ADR-0059-remediation-plugin-architecture.md)).
 
-**Scope of this document:** **L1 in-process Python** only (`RemediationPlugin`). Process isolation (L2) and language / sidecar contracts (L3) belong to epic **#865** — call them out as future evolution, not as APIs you can load today.
+**Scope of this document:** **isolation level 1, in-process Python** only (`RemediationPlugin`). Process isolation (level 2) and language / sidecar contracts (level 3) belong to epic **#865** — call them out as future evolution, not as APIs you can load today. These are not the **export levels** L1 and L3 of `--export-l1` and `--export-l3` ([USAGE.md](USAGE.md)).
 
 **Not this guide:** declarative **YAML pattern plugins** (custom regex / ML / DL terms) use `config/plugin_schema.yaml` and [ADR-0052](adr/ADR-0052-yaml-plugin-system-centralized-schema.md). Author how-to: [PLUGIN_AUTHOR_GUIDE.md](PLUGIN_AUTHOR_GUIDE.md) ([pt-BR](PLUGIN_AUTHOR_GUIDE.pt_BR.md)). Those teach the detector new shapes; they do **not** run remediation code.
 
@@ -77,7 +77,7 @@ import json
 from pathlib import Path
 
 class StealthizerPlugin:
-    """Minimal RemediationPlugin-conformant class (L1)."""
+    """Minimal RemediationPlugin-conformant class (isolation level 1)."""
 
     @property
     def name(self) -> str:
@@ -203,11 +203,11 @@ You can enable `remediation:` and run a normal scan / regenerate-report path. **
 
 ---
 
-## Security (L1 trust boundary)
+## Security (isolation level 1 trust boundary)
 
-- The plugin runs **in the same Python process** as Data Boar (L1). Treat it as **fully trusted code** for that host: it can read memory, filesystem, and network as the process user allows.
+- The plugin runs **in the same Python process** as Data Boar (isolation level 1). Treat it as **fully trusted code** for that host: it can read memory, filesystem, and network as the process user allows.
 - **Do not** load untrusted third-party wheels into production Enterprise hosts without supply-chain review (pin, hash, private index).
-- Recommended evolution (**#865**): L2 sandbox / L3 sidecar so partner code is isolated. This SDK does **not** provide that isolation today.
+- Recommended evolution (**#865**): a sandbox (level 2) or a sidecar (level 3) so partner code is isolated. This SDK does **not** provide that isolation today.
 - Findings and remediation reports are confidential even when they are “only metadata” — keep them inside the customer tenancy.
 
 ---
@@ -229,8 +229,8 @@ Discovery and reporting stay in Data Boar; **how** you remediate stays partner I
 
 - [USAGE.md](USAGE.md) ([pt-BR](USAGE.pt_BR.md)) — operator CLI/config; Enterprise remediation section
 - [TECH_GUIDE.md](TECH_GUIDE.md) ([pt-BR](TECH_GUIDE.pt_BR.md)) — install, config, extensibility
-- [ADR-0059](adr/ADR-0059-remediation-plugin-architecture.md) — protocol-based L1, fail-graceful, Enterprise-gated
+- [ADR-0059](adr/ADR-0059-remediation-plugin-architecture.md) — protocol-based, isolation level 1, fail-graceful, Enterprise-gated
 - [ADR-0052](adr/ADR-0052-yaml-plugin-system-centralized-schema.md) — YAML **pattern** plugins (different surface)
 - [use-cases/USE_CASE_SCAN_AND_REMEDIATE.md](use-cases/USE_CASE_SCAN_AND_REMEDIATE.md) ([pt-BR](use-cases/USE_CASE_SCAN_AND_REMEDIATE.pt_BR.md))
 - [use-cases/USE_CASE_TOKENIZED_FINDINGS.md](use-cases/USE_CASE_TOKENIZED_FINDINGS.md) ([pt-BR](use-cases/USE_CASE_TOKENIZED_FINDINGS.pt_BR.md))
-- GitHub **#606** (hook), **#611** (this guide), **#1443** (findings path wiring), **#653** (verify_after), epic **#865** (L2/L3)
+- GitHub **#606** (hook), **#611** (this guide), **#1443** (findings path wiring), **#653** (verify_after), epic **#865** (isolation levels 2 and 3)

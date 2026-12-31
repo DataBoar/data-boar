@@ -2,11 +2,69 @@
 
 Human-readable summary of user-facing changes. **Detailed release notes:** [docs/releases/](docs/releases/) (full checklists, Docker publish commands, GitHub Release text).
 
-## 1.8.1.post1 (prepared, not yet published)
+## 1.8.1.post2 (prepared, not yet published)
+
+- **Archives that cannot be opened are reported (#2574):** a truncated or damaged ZIP, TAR or 7z container, on disk or nested, now records `archive_read_error` instead of ending in silence and looking clean. Expect new entries in `scan_failures` after upgrading.
+- **Log redaction (#2693):** the `pass` key of a target and the whole password of a connection URL, including an unescaped `@`, are masked.
+- **Report folder (#2668):** the report and the heatmap create `report.output_dir` when it does not exist, instead of answering 500.
+- **Config editor keeps each secret with its own entry:** on save, list items pair by `name` or `id`, never by position, so removing or reordering targets cannot move a secret to another one. A hidden value with no clear match (a renamed entry, an edited masked URL) refuses the save and names the field. Numeric secrets are now masked too.
+- **Ad hoc `POST /scan_database` (#2602, #2613), default change:** `allow_private_networks` in the body is accepted only when the matching configured target allows it or the operator sets the new `api.allow_adhoc_private_networks` (default `false`); otherwise the answer is 400. Ad hoc `sqlite` and `duckdb` targets, which open a file on the server, are refused.
+- **Audit log download:** `/logs` and `/logs/{session_id}` no longer block other API requests while the file is read.
+- **Passkey sign-in:** `/auth/webauthn/authentication/options` no longer answers 500 once a passkey is registered.
+- **WebAuthn limits:** pending challenges are limited per client and in total, with 429 and `Retry-After` when full. A non-ASCII API key on passkey registration returns 401 instead of 500.
+- **Ansible deployment (#2603, #2614), default change:** SSH host keys are checked, so each target must be in `known_hosts` before the first run (steps in the [README](deploy/ansible/README.md)). The POC database port is published on `127.0.0.1` unless `poc_db_bind_address` says otherwise, and the role now connects to the port it publishes.
+- **Orphan scan sessions (#2372):** on Linux, a session also records the identity of its process, so a recycled PID, such as PID 1 after a container restart, is not mistaken for the original scan.
+- **Session list:** it reads the counts with one grouped query per table instead of a set of queries for each session.
+- **Azure Blob Shared Key (#2369):** the signature now covers the storage account and the query parameters. Covered by unit tests only, not yet proven against the real service.
+- **WebDAV:** files are listed and scanned again, and a target `path` is no longer doubled. A folder that cannot be listed is now a scan failure.
+- **Unreadable folders and SQLite files:** they are recorded in `scan_failures` instead of being skipped in silence. A `.db` file that is not SQLite is reported too.
+- **Spreadsheets (#2570, #2644):** a sheet with empty cells is read in full, and an encrypted workbook that cannot be opened records one failure with the right reason.
+- **SQL and Snowflake:** a table whose columns cannot be read no longer hides the other tables; it is recorded as a scan failure.
+- **`--resume` retries tables that were not fully read:** a table whose column list or column values could not be read stays open, on SQL databases as on Snowflake, and `--resume` scans it again without duplicating findings. This also works in a completed session, where only the targets with such tables run; without one, `--resume` is still a no-op.
+- **Remote file connectors (#2618):** SMB, WebDAV, SharePoint, Exchange and object storage record files they could not read, under the remote name, and honour the `file_scan` limits.
+- **SharePoint on-prem:** requests have timeouts, and downloads are streamed to disk with a per-file limit, `max_file_bytes` (default 2 GiB). A larger file is recorded as `skipped`.
+- **Power BI:** a dataset or table that fails is recorded, and the scan goes on with the next one.
+- **`--port` wins over `api.port`:** an explicit `--port` is now honoured, as the help says. Without it, `api.port` is used, then 8088. The container image no longer passes `--port`, so `api.port` keeps working there. If your own start command has a `--port` that differs from `api.port`, the port will change after upgrading.
+- **E-mail detection:** the built-in pattern no longer slows down sharply on long text made of separators.
+- **Card detection:** numbers after the first candidate are checked too. A later number counts only if it passes Luhn and has a known card brand prefix. Columns of random 16-digit IDs can give more false card findings than before.
+- **Possible-minor hint:** it reads more birth date formats and column names such as `birth_date`, and short hints such as `age` and `dn` match whole words only.
+- **Plugin files:** the regex and term sections of a unified file are loaded, and an empty section is accepted.
+- **Exchange Online:** every page of a mailbox is read, following the paging links Microsoft documents. A mailbox, message or attachment that fails is recorded and does not end the others, the token is renewed during long scans, and attachments are streamed with a size limit. Tested against a simulated tenant only.
+- **Microsoft 365 app-only credentials:** an unreadable certificate or key is a `config_error`, and a key under a `.git` entry that cannot be read is refused.
+- **SharePoint Online:** folders below `max_depth` and listings without content are recorded as scan failures.
+- **Azure Blob:** one unreadable blob no longer ends the target, and the listed size is honoured before the download.
+- **Jira and ServiceNow:** a create with no clear answer is looked up instead of being sent again, one failed search affects only its finding, Jira Cloud uses the current search endpoint, and a cut by `max_findings` is reported as `partial`.
+- **HubSpot:** reading stops when the samples are full, and a page limit that leaves objects out is recorded.
+- **MongoDB:** the scan goes on after a forbidden collection, covers `_id` and nested fields, marks only the field that holds the finding, and masks field names that are themselves personal data. Nested findings have new names, so they appear as new in the next comparison.
+- **Redis:** only the start of a long text value is read, binary values no longer fail, and the configured ACL user is used.
+- **Scope import:** exports separated by semicolons are read, an invalid port is an error that names the line, and the GLPI `--yaml` option works.
+- **File names:** files whose names are not valid UTF-8 are scanned and reported with an escaped name.
+- **EPUB and Office files:** packages with repeated member names are examined entry by entry.
+- **Legacy encrypted ODF (#2646):** the failure message now describes the actual layout.
+- **Failure hints:** the hint for `limit_reached` covers Microsoft 365, MongoDB, HubSpot and Datadog, not only object storage.
+- **Network opt-ins:** `allow_private_networks`, the ad hoc scan options and `api.allow_insecure_http` need an explicit yes. A quoted "false" used to turn them on.
+- **Strict credential hosts:** `DATA_BOAR_CREDENTIAL_STRICT=1` now covers the login and Graph hosts of Exchange Online, as it does for SharePoint Online.
+- **Configuration:** empty sections load as defaults, a pattern file written as a plain list is accepted, and a missing pattern file is reported on load and by `--validate-config`.
+- **Excel report:** a control character in a file name or failure detail no longer prevents the workbook.
+- **Recommendations:** a card found together with an e-mail keeps the critical recommendation, and high-risk findings in files and applications count in the executive summary.
+- **Executive summary:** a scan with no findings but with content that could not be read shows incomplete coverage instead of green.
+- **Exports:** the executive summary written by the session export includes application findings.
+- **Report details:** CNPJ counts by format are correct, and a finding without a norm tag no longer takes an unrelated recommendation.
+- **Trends:** the comparison uses only sessions with the same scan scope.
+- **Possible-minor cross-reference:** RG, SSN and CID match whole words only.
+- **Optional deep-learning step (#2553), default change:** the model is no longer downloaded by itself. Put it in the local cache, or set `DATA_BOAR_DL_ALLOW_DOWNLOAD=1`. When the step was configured but did not run, the report says so, with the reason.
+- **POC generators (#2682):** the printed commands and configuration keys exist, and the troubleshooting matrix names the right keys.
+- **OpenTofu, default change:** the POC database listens on `127.0.0.1` only and refuses an empty password.
+- **Licence in long-lived processes:** the licence, the revocation list and the clock are read again at the start of each scan and of each report. A dashboard left running no longer keeps an expired licence valid, and a renewal needs no restart. A scan that is already running finishes with its full report, marked `EXPIRED`.
+- **`POST /scan_database`:** the refusal of a private host told the caller to edit a target that an ad-hoc request does not have. It now names `api.allow_adhoc_private_networks` and the request field.
+- **`--resume` of a completed session:** when it was interrupted, the next resume ran every target again and could duplicate findings. It now runs only what is still missing. A target without a `name` is resumed too.
+- **ITSM sync:** one search per finding before opening its ticket, instead of two.
+
+## 1.8.1.post1 (2026-12-24)
 
 - **Fix: PyPI `1.8.1` wheel/sdist shipped without the signed integrity manifest.** The published `1.8.1` package reported `-alpha`/`TAMPER DETECTED` and withheld scan findings because `core/licensing/integrity_manifest.json` (ADR-0093) never reached the `publish-pypi.yml` build. `1.8.1.post1` ships the signed manifest. See [docs/releases/1.8.1.post1.md](docs/releases/1.8.1.post1.md).
 
-## Unreleased
+## 1.8.1 (2026-12-23)
 
 - **Unread encrypted ODF no longer produces findings (#2646):** an ODF that could not be decrypted records only the scan failure.
 - **S3-compatible storage (#2519) and Docker demo (#2544):** USAGE documents self-hosted HTTPS and internal HTTP endpoints; the README demo command uses `--network host`.

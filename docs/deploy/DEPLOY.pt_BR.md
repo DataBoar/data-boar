@@ -43,7 +43,7 @@ O relatório é escrito em `report.output_dir` do config (ex.: `/data`). **Não*
 
 Você pode executar a aplicação **sem clonar o repositório** usando a imagem publicada no Docker Hub:
 
-- **Docker Hub:** [hub.docker.com/r/fabioleitao/data_boar](https://hub.docker.com/r/fabioleitao/data_boar) — **`fabioleitao/data_boar:latest`** e **`fabioleitao/data_boar:1.8.0`**
+- **Docker Hub:** [hub.docker.com/r/fabioleitao/data_boar](https://hub.docker.com/r/fabioleitao/data_boar) — **`fabioleitao/data_boar:latest`** e **`fabioleitao/data_boar:1.8.1.post1`**
 
 Exemplo:
 
@@ -62,7 +62,7 @@ Garanta que `/data/config.yaml` exista (ex.: copie de `deploy/config.example.yam
 ## Imagem (build a partir do código)
 
 - **Dockerfile** na raiz do repositório. Build (marca Data Boar): `docker build -t fabioleitao/data_boar:latest .` ou tag local: `docker build -t data_boar:latest .`
-- O Dockerfile usa **multi-stage build** em **`python:3.13-slim`** (`requires-python >=3.12`; CI em 3.12 e 3.13): a etapa final contém apenas bibliotecas de runtime e o código da aplicação (sem ferramentas de build), reduzindo tamanho e superfície de ataque.
+- O Dockerfile usa **multi-stage build**. O estágio de build (`python:3.14-slim`) instala o **CPython 3.14** free-threaded (`cp314t`) com o `uv`, as ferramentas de build e os pacotes Python. Um estágio de montagem reúne o interpretador e as bibliotecas de runtime (ex.: `libpq5`, `libffi8`, `unixodbc`, `libmariadb3`). O estágio final é **distroless** (`gcr.io/distroless/cc-debian13:nonroot`): sem shell, sem gerenciador de pacotes e sem ferramentas de build, rodando com uid 65532. O entrypoint inicia o Python com o GIL ligado (`PYTHON_GIL=1`), salvo licença Enterprise. **CPU:** a imagem exige **x86-64-v2** ou mais novo. Fora do container, `requires-python` continua `>=3.12`.
 
 ## 1. Build e push da imagem
 
@@ -77,10 +77,10 @@ docker push ghcr.io/fabioleitao/data_boar:latest
 ### Opção B – Docker Hub (imagem branded Data Boar)
 
 ```bash
-docker build -t fabioleitao/data_boar:latest -t fabioleitao/data_boar:1.8.0 .
+docker build -t fabioleitao/data_boar:latest -t fabioleitao/data_boar:1.8.1.post1 .
 docker login
 docker push fabioleitao/data_boar:latest
-docker push fabioleitao/data_boar:1.8.0
+docker push fabioleitao/data_boar:1.8.1.post1
 ```
 
 Veja também [DOCKER_SETUP.md](../DOCKER_SETUP.md).
@@ -254,7 +254,7 @@ Em implantações típicas, o estado fica sob **`/data`** (volume ou bind mount)
 #### Notas operacionais
 
 - Prefira **chave de API por variável de ambiente** (`api.api_key_from_env`) para que segredos não dependam só de arquivos incluídos no backup de disco — veja [SECURITY.md](../../SECURITY.md).
-- Para recuperação ao longo do tempo, registre a **tag ou digest da imagem** usada (ex.: `fabioleitao/data_boar:1.8.0`) junto com o backup de dados.
+- Para recuperação ao longo do tempo, registre a **tag ou digest da imagem** usada (ex.: `fabioleitao/data_boar:1.8.1.post1`) junto com o backup de dados.
 
 **English:** [DEPLOY.md §9](DEPLOY.md#9-backup-and-restore-persistent-data).
 

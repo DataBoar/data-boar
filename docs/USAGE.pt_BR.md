@@ -38,23 +38,23 @@ O ponto de entrada é `main.py`.
 | `--allow-insecure-http` | *(flag)*             | **Aceite explícito de risco:** servir o dashboard em **HTTP em texto plano** (risco de interceptação/alteração). Em produção, prefira TLS ou proxy reverso. Equivale a `api.allow_insecure_http: true`. A imagem **Docker** padrão passa essa flag para rodar sem certificados montados. |
 | `--validate-config`     | *(flag)*             | Pré-voo: analisa o config, reconhece conectores e chaves obrigatórias por target; **WARN** em `*_from_env` ausentes e em pacotes opcionais de driver SQL ausentes (probe de import offline; ex.: `psycopg2` / `data-boar[postgres]`). Também **WARN**/OK de prontidão do estágio de regex / acelerador Rust (#1411 / #1414); em tiers pagos, **WARN** se `boar_fast_filter` estiver ausente (mesma classe dos drivers SQL opcionais; PyPI usa fallback Python puro). **Cria** diretórios ausentes de `report.output_dir`, do pai de `sqlite_path` e (com `learned_patterns.enabled`) do pai de `learned_patterns.output_file` **somente quando o config é válido**. Em **`[INVALID]`** (conector desconhecido, chave obrigatória ausente, …) esses diretórios, o arquivo SQLite e as tabelas do âncora de integridade **não** são criados. Sem rede nem DB de varredura no caminho inválido. Sai **0** com `[OK]` ou **1** com `[INVALID]`. Incompatível com `--web`, `--reset-data`, `--export-audit-trail`, `--export-dsar`, `--regenerate-report` e `--prefilter-status`. |
 | `--plan`                | *(flag)*             | **Plano de varredura (dry-run):** enumera o **catálogo** SQL/Snowflake (tabelas/colunas — `discover()` / no Snowflake `_list_tables`+`_get_columns`; **sem** `sample()` e sem achados), mede **RTT** TCP até o `host`:`port` de cada alvo (um handshake; não é scan de porta) **somente depois** do mesmo guard SSRF de saída do scan ao vivo (`resolve_and_validate_outbound_url` / `allow_private_networks` — loopback, RFC1918 e link-local são **pulados e reportados**, não sondados, salvo opt-in no target; o TCP usa o **IP pinado pelo guard**, sem segunda resolução DNS), classifica **local** (loopback ou RTT **< 5 ms**) / **lan** (5–20 ms) / **remoto** (RTT **≥ 20 ms**) e imprime um **piso de RTT**. O modelo de custo segue o motor: **1 query de amostra por coluna** + **1 `estimate_table_rows` por tabela** (SQLAlchemy) + catálogo `get_columns` por tabela; Snowflake não tem query de estimativa de linhas. Piso = `round-trips × RTT` + `inter_query_delay_ms` por coluna. **Avisa** (não aborta) quando o piso é **≥ 10 min**, ou o alvo é **remoto** com RTT **≥ 50 ms** e **≥ 200** colunas. O tempo de parede costuma ser maior (execução das queries). Incompatível com `--web`, `--validate-config`, `--reset-data`, exports, `--diff`, `--prefilter-status` e `--resume`. Sai **0**. |
-| `--resume`              | `SESSION`            | Retoma uma sessão SQL/Snowflake **interrompida** (UUID em `scan_sessions`): pula tabelas já **concluídas** nessa sessão e continua o resto (#1330). **Não** usa fingerprint de arquivo (ADR-0051). Sessão **concluída** é **no-op** (não reescaneia). UUID desconhecido → sai **2**. Incompatível com `--plan`, `--web`, `--reset-data`, `--validate-config`, `--diff` e `--prefilter-status`. |
+| `--resume`              | `SESSION`            | Retoma uma sessão SQL/Snowflake **interrompida** (UUID em `scan_sessions`): pula tabelas já **concluídas** nessa sessão e continua o resto (#1330). **Não** usa fingerprint de arquivo (ADR-0051). Em uma sessão **concluída**, só as tabelas que não foram lidas por inteiro são varridas de novo; sem nenhuma, é **no-op** (não reescaneia). UUID desconhecido → sai **2**. Incompatível com `--plan`, `--web`, `--reset-data`, `--validate-config`, `--diff` e `--prefilter-status`. |
 | `--check-extras`        | *(flag)*             | Lista extras opcionais × estado × origem (site-packages da imagem vs montagem `/extras`) e sai. **Primeiro passo de troubleshooting** quando um conector falha por dependência ausente. Qual extra habilita o quê: [catálogo de extras](PACKAGING_EXTRAS.pt_BR.md); contêiner: [DOCKER_SETUP.pt_BR.md](DOCKER_SETUP.pt_BR.md) (*Extras e licenciamento em pool*). |
 | `--prefilter-status`    | *(flag)*             | Imprime JSON de prontidão do acelerador Rust / estágio de regex (`active`, `name`, `backend` rust\|python, `tier`, `reason`, `engine`, `rust_accelerator_installed`) e sai. Só observabilidade — **não** muda achados (#1411 / #1414). Incompatível com `--web`, `--reset-data`, `--export-audit-trail`, `--export-dsar`, `--regenerate-report`, `--diff` e `--validate-config`. |
 | `--diff`                | `SESSION_A SESSION_B` | Compara achados entre dois UUIDs de sessão no SQLite; imprime novos, resolvidos e mudanças de severidade. Sai **0**, salvo `--fail-on-new-high` com novo **HIGH** (sai **1**). Sessão inexistente → sai **2**. Incompatível com `--web`, `--reset-data`, `--export-audit-trail` e `--validate-config`. |
 | `--fail-on-new-high`    | *(flag)*             | Com `--diff`: sai **1** se `SESSION_B` tiver achado **HIGH** novo em relação a `SESSION_A` (gate de regressão em CI). |
-| `--export-dsar`         | `SESSION_ID`         | Exporta achados de uma sessão em JSON orientado a DSAR (metadados primeiro; enquadramento LGPD Art. 18 / GDPR Art. 15). Imprime em **stdout** ou use `--dsar-output PATH`. Sessão inexistente ou vazia → `findings_by_source` vazio, sai **0**. Incompatível com `--web`, `--reset-data`, `--export-audit-trail`, `--validate-config`, `--diff`, `--export-l1` e `--export-l3`. |
+| `--export-dsar`         | `SESSION_ID`         | Exporta achados de uma sessão em JSON orientado a DSAR (metadados primeiro; enquadramento LGPD Art. 18 / GDPR Art. 15). O SDK não tem schema para esse JSON; a versão dele é o campo `schema_version`. Imprime em **stdout** ou use `--dsar-output PATH`. Sessão inexistente ou vazia → `findings_by_source` vazio, sai **0**. Incompatível com `--web`, `--reset-data`, `--export-audit-trail`, `--validate-config`, `--diff`, `--export-l1` e `--export-l3`. |
 | `--dsar-output`         | `PATH`               | Grava o JSON DSAR em `PATH` em vez de stdout. Exige `--export-dsar`. |
 | `--dsar-include-samples`| *(flag)*             | Com `--export-dsar`: inclui campos de amostra bruta nas linhas de achado quando existirem (SQLite guarda só metadados por padrão). |
-| `--export-ropa`         | `SESSION_ID`         | **Pro+.** Exporta uma planilha de **evidências** do Registro das Operações de Tratamento (RoPA) (`ropa_<sessão>.xlsx`) e JSON (`ropa_<sessão>.json`) de uma sessão (insumos para GDPR Art. 30 / LGPD Art. 37). Construída a partir de metadados da varredura (categorias de dados detectadas, onde, sensibilidade, norm tags); os campos do Art. 30(1)(a)–(g) que a varredura não conhece vêm do bloco opcional `ropa:` no config, senão saem como `A COMPLETAR`. Evidência, não conclusão jurídica; só metadados. Diretório de saída: `--ropa-output` (padrão `report.output_dir`). Sessão inexistente ou tier abaixo de Pro+ → sai **2**. Veja [§5.3](#53-export-de-evidências-do-ropa-pro). Incompatível com `--web`, `--reset-data`, `--export-audit-trail`, `--validate-config`, `--diff`, `--export-dsar`, `--export-sarif` e os demais modos de export. |
+| `--export-ropa`         | `SESSION_ID`         | **Pro+.** Exporta uma planilha de **evidências** do Registro das Operações de Tratamento (RoPA) (`ropa_<sessão>.xlsx`) e JSON (`ropa_<sessão>.json`) de uma sessão (insumos para GDPR Art. 30 / LGPD Art. 37). Construída a partir de metadados da varredura (categorias de dados detectadas, onde, sensibilidade, norm tags); os campos do Art. 30(1)(a)–(g) que a varredura não conhece vêm do bloco opcional `ropa:` no config, senão saem como `A COMPLETAR`. Evidência, não conclusão jurídica; só metadados. Diretório de saída: `--ropa-output` (padrão `report.output_dir`). Sessão inexistente ou tier abaixo de Pro+ → sai **2**. Veja [§5.3](#export-de-evidências-do-ropa-pro). Incompatível com `--web`, `--reset-data`, `--export-audit-trail`, `--validate-config`, `--diff`, `--export-dsar`, `--export-sarif` e os demais modos de export. |
 | `--ropa-output`         | `DIR`                | Diretório dos arquivos do RoPA. Exige `--export-ropa`. |
 | `--export-sarif`        | `SESSION_ID`         | **Pro+.** Exporta os achados de uma sessão em **SARIF 2.1.0** (uma regra por detector, nível pela sensibilidade, locais a partir de caminho/arquivo ou `schema.tabela.coluna`, fingerprint estável por achado; `baselineState` quando existe sessão anterior comparável). Só metadados. Imprime em **stdout** ou `--sarif-output PATH`. Sessão inexistente ou tier abaixo de Pro+ → sai **2**. Incompatível com os mesmos modos de `--export-ropa`. |
 | `--sarif-output`        | `PATH`               | Grava o SARIF em `PATH` em vez de stdout. Exige `--export-sarif`. |
-| `--export-l1`           | `SESSION_ID`         | Exporta achados de uma sessão como JSON L1 **metadata_manifest** (pin do contrato SDK; só metadados — nunca amostras brutas). Lê o SQLite existente (sem re-varredura). Imprime em **stdout** ou `--l1-output PATH`. Sessão inexistente ou vazia → `findings` vazio, sai **0**. Violação de contrato → aborta, sai **1** (fail-closed). Incompatível com `--web`, `--reset-data`, `--export-audit-trail`, `--validate-config`, `--diff`, `--export-dsar`, `--export-l3` e `--export-findings-sink`. |
+| `--export-l1`           | `SESSION_ID`         | Exporta achados de uma sessão como JSON **metadata_manifest** (nível de exportação L1) (pin do contrato SDK; só metadados — nunca amostras brutas). Lê o SQLite existente (sem re-varredura). Imprime em **stdout** ou `--l1-output PATH`. Sessão inexistente ou vazia → `findings` vazio, sai **0**. Violação de contrato → aborta, sai **1** (fail-closed). Incompatível com `--web`, `--reset-data`, `--export-audit-trail`, `--validate-config`, `--diff`, `--export-dsar`, `--export-l3` e `--export-findings-sink`. |
 | `--l1-output`           | `PATH`               | Grava o JSON L1 metadata_manifest em `PATH` em vez de stdout. Exige `--export-l1`. |
 | `--export-findings-sink`| `SESSION_ID`         | Ecoa os achados de uma sessão do SQLite local para o **findings_sink** configurado (SQL = Pro, MongoDB = Enterprise). Só metadados por padrão. Se `findings_sink.include_sample_content: true`, passe também `--allow-sample-export` (LGPD Art. 46) ou a CLI sai **1**. Erro no sink na CLI sai **1**; tier insuficiente sai **2**. Incompatível com `--web`, `--reset-data` e outros modos de export. |
 | `--allow-sample-export` | *(flag)*             | Com `--export-findings-sink`: confirmação do operador para incluir `sample_content` quando o YAML optar. Nunca é implícito. |
-| `--export-l3`           | `SESSION_ID`         | Exporta JSON L3 **transformed_rows** escopado por grant (pin SDK; linhas de INPUT carregam `value` cru). Exige `--l3-grant`. Padrão **efêmero** (stdout/pipe); gravar em disco só com **`--l3-persist PATH`**. No POSIX, persistência é modo `0600` só do dono. No Windows: aplica com `icacls`, verifica SIDs bem-conhecidos (independente de idioma). **SYSTEM** (`S-1-5-18`) e **Administrators** (`S-1-5-32-544`) em geral permanecem — isso **não** é `0600` POSIX. **OWNER RIGHTS** (`S-1-3-4`) é equivalente ao dono. Contenção não comprovada (incluindo falha ao traduzir SID) → sai **5** (arquivo removido), salvo **`--l3-allow-unprotected`** (auditoria `containment`: `not_enforced`). Pago (não Community) — Community ou grant ausente → sai **3**. Coluna fora do grant → sai **4**. Teto por coluna `--l3-max-rows` (padrão 100, máximo 10000). Auditoria JSON no **stderr** (grant id, colunas, contagens, `containment` opcional — jamais células). Incompatível com `--web`, `--reset-data`, `--export-audit-trail`, `--validate-config`, `--diff`, `--export-dsar` e `--export-l1`. |
+| `--export-l3`           | `SESSION_ID`         | Exporta JSON **transformed_rows** (nível de exportação L3) escopado por grant (pin SDK; linhas de INPUT carregam `value` cru). Exige `--l3-grant`. Padrão **efêmero** (stdout/pipe); gravar em disco só com **`--l3-persist PATH`**. No POSIX, persistência é modo `0600` só do dono. No Windows: aplica com `icacls`, verifica SIDs bem-conhecidos (independente de idioma). **SYSTEM** (`S-1-5-18`) e **Administrators** (`S-1-5-32-544`) em geral permanecem — isso **não** é `0600` POSIX. **OWNER RIGHTS** (`S-1-3-4`) é equivalente ao dono. Contenção não comprovada (incluindo falha ao traduzir SID) → sai **5** (arquivo removido), salvo **`--l3-allow-unprotected`** (auditoria `containment`: `not_enforced`). Pago (não Community) — Community ou grant ausente → sai **3**. Coluna fora do grant → sai **4**. Teto por coluna `--l3-max-rows` (padrão 100, máximo 10000). Auditoria JSON no **stderr** (grant id, colunas, contagens, `containment` opcional — jamais células). Incompatível com `--web`, `--reset-data`, `--export-audit-trail`, `--validate-config`, `--diff`, `--export-dsar` e `--export-l1`. |
 | `--l3-grant`            | `PATH`               | Grant JSON para `--export-l3`: `grant_id`, `target`, `table`, `columns` (nunca `*` / tabela inteira). `request_columns` opcional deve ser subconjunto. |
 | `--l3-persist`          | `PATH`               | Persiste explicitamente o JSON L3 (valores crus) em `PATH`. Omitido = só stdout. Exige `--export-l3`. Nunca é o padrão. POSIX: `0600`. Windows: aplica com `icacls`; verifica SIDs bem-conhecidos (independente de idioma — não nomes de exibição). SYSTEM/Administrators privilegiados (`S-1-5-18` / `S-1-5-32-544`) podem permanecer; OWNER RIGHTS (`S-1-3-4`) conta como o dono. Contenção não comprovada → sai **5**. |
 | `--l3-allow-unprotected`| (flag)               | Com `--l3-persist`: se a contenção não puder ser comprovada, mantém o arquivo e grava `containment`: `not_enforced` na auditoria. Degradação declarada — nunca silenciosa. Exige `--export-l3` e `--l3-persist`. |
@@ -63,6 +63,12 @@ O ponto de entrada é `main.py`.
 | `--regenerate-report`   | `SESSION_ID`         | Regenera planilha Excel + heatmap PNG de uma sessão existente a partir do SQLite (também grava `learned_patterns` quando habilitado). Sem re-varredura, sem `--web`. Sessão inexistente → sai **2**. Incompatível com `--web`, `--reset-data`, `--export-audit-trail`, `--validate-config`, `--diff`, `--export-dsar` e `--governance-report`. |
 | `--governance-report`   | `[PATH]`             | Grava relatório GRC em Markdown do Governance Lens a partir do SQLite (pronto para pandoc). `PATH` opcional; padrão em `report.output_dir`. Use `--session` para escolher a sessão; caso contrário usa a mais recente. Exige `governance.enabled: true` e tier Pro+. Imprime o caminho no stdout. Sem re-varredura. Incompatível com `--web` e outros modos de export (sai **2**). |
 | `--session`             | `SESSION_ID`         | UUID da sessão para exports por sessão. Obrigatório com `--export-remediation-manifest`; opcional com `--governance-report`. |
+| `--export-remediation-manifest` | `PATH`       | Grava em `PATH` um manifesto JSON do plugin de remediação (schema v1) para a sessão de `--session`. Só metadados: sem PII bruta nem credenciais. Feature Enterprise (aberta em `licensing.mode` off / OPEN). Incompatível com `--web`, `--reset-data`, `--export-audit-trail`, `--export-dsar`, `--validate-config`, `--diff` e `--regenerate-report`. |
+| `--hub-report`          | `OUTPUT.xlsx`        | Hub multi-instância (Enterprise): grava um único relatório Excel com os nós de `hub.nodes`. Sai **0** com todos os nós, **2** parcial, **1** nenhum. Veja a seção do hub abaixo. |
+| `--hub-overwrite`       | *(flag)*             | Com `--hub-report`: substitui `OUTPUT.xlsx` se já existir. |
+| `--progress`            | *(flag)*             | Emite o progresso da varredura no stderr. Sem a flag, vale `scan.progress` do config (ligado, salvo se desativado). |
+| `--no-progress`         | *(flag)*             | Desliga as linhas de progresso nesta execução. |
+| `--version`             | *(flag)*             | Mostra a versão do produto e sai; sem varredura e sem API. |
 | `--reset-data`          | *(flag)*             | Operação de manutenção perigosa: apaga todas as sessões/achados/falhas do SQLite, remove relatórios/heatmaps em `report.output_dir` e registra o wipe na tabela `data_wipe_log`. Não inicia varredura.                                                                                   |
 | `--reconcile-integrity-anchor` | *(flag)* | Depois de um upgrade oficial `pip`/`pipx`, re-baselina os hashes de integridade no SQLite. **Exige** `--confirm-upgrade-to=<versão-instalada>` igual à versão do pacote em execução. **Não** reconcilia sozinho quando `release_label` muda (superfície de bypass). Hash divergente sem este comando permanece `tampered`/`-alpha`. Incompatível com `--web`, `--reset-data`, varreduras e exports. |
 | `--confirm-upgrade-to`  | `VERSION`            | String de versão que o operador confirma com `--reconcile-integrity-anchor` (tem que ser igual a `_package_version()`). Os dois flags juntos, ou nenhum. |
@@ -72,7 +78,7 @@ O ponto de entrada é `main.py`.
 | `--scan-compressed`     | *(flag)*             | Sobrescrita pontual: ativa varredura dentro de arquivos compactados como se `file_scan.scan_compressed` estivesse true.                                                                                                                                                                  |
 | `--content-type-check`  | *(flag)*             | Sobrescrita pontual: inferência por magic bytes como se `file_scan.use_content_type` estivesse true (extensão vs formato real — disfarce simples). **Não** despacha arquivos compactados: extensão mentirosa ainda grava `archive_type_mismatch` em vez de expandir. |
 | `--scan-stego`          | *(flag)*             | Sobrescrita pontual: dicas de esteganografia (heurística de entropia de bytes) como se `file_scan.scan_for_stego` estivesse true — não prova dado oculto; pode aumentar leitura em imagens/áudio/vídeo.                                                                                                    |
-| `--scan-stdin`          | *(flag)*             | Opt-in pre-LLM text scan: lê texto de stdin e emite JSON com classes e contagens de achados apenas (nunca valores). Tamanho máximo: 10MB. Retorna objeto JSON vazio se nenhum PII detectado. Incompatível com `--web`. |
+| `--scan-stdin`          | *(flag)*             | Opt-in pre-LLM text scan: lê texto de stdin e emite JSON com classes e contagens de achados apenas (nunca valores). Tamanho máximo: 10MB. Imprime `{"findings": []}` se nenhum PII for detectado. Incompatível com `--web`. |
 | *Nota*                  |                      | O alvo `datadog` lê logs da API Logs v2 do Datadog ([#2521](https://github.com/DataBoar/data-boar/issues/2521)); **conectores de log Dynatrace NÃO estão implementados.** A flag `--scan-stdin` lê apenas a entrada padrão. |
 | `--jurisdiction-hint`   | *(flag)*             | Opt-in nesta execução: notas heurísticas de jurisdição na planilha **Report info** (ex.: EUA-CA CCPA/CPRA, Colorado, Japão APPI) quando metadados sugerem relevância. Não é conclusão jurídica. Equivale a `report.jurisdiction_hints.enabled: true` neste processo e grava o opt-in na sessão. |
 | `--validate-crypto`     | *(flag)*             | Opt-in nesta execução: ativa o wiring de validação de criptografia forte / controles (`scan.validate_crypto`). Desligado por padrão. A Fase 1 liga a flag e controla a coleta grosseira de sinais crypto; checagens TLS por conector e heurísticas de anonimização vêm depois. A CLI sobrescreve o config quando a flag está presente. Mesmo opt-in via caixa no dashboard ou `"validate_crypto": true` em **`POST /scan`** / **`POST /scan_database`**. |
@@ -86,6 +92,57 @@ Implantações corporativas podem exigir *hooks* de **tamper-evidence** paralelo
 - **`DATA_BOAR_RELEASE_MANIFEST_PATH`** ou **`licensing.manifest_path`** — JSON opcional de SHA-256 de arquivos críticos verificado na subida (**mesmo documento**).
 
 **Roadmap:** *anchor* SQLite, re-hash na inicialização e degradação de confiança além da camada de licenciamento continuam **planejadas** (**`docs/plans/PLAN_BUILD_IDENTITY_RELEASE_INTEGRITY.md`** — export **E.11** via **`--export-audit-trail`** ✅; *anchors* ⬜).
+
+## T1 PostgreSQL features (posture, storage inventory, RAG detector)
+
+Essas funcionalidades enviadas no **épico #2410** e descritas no desenho **`docs/desenho/T1.6.md`** e no plano **`docs/plans/PLAN_POSTGRES_FAMILY_COMPAT.md`**.
+
+**Configuração hoje:** as lentes rodam **automaticamente no caminho principal de varredura SQL** em alvos `postgresql` / `postgres` quando o licenciamento permite — use `licensing.mode: open` (padrão em lab) ou `licensing.effective_tier: enterprise` (ou equivalente OPEN). **Não** há bloco YAML `scan.postgres_*` dedicado ainda. Detalhes: [TECH_GUIDE.pt_BR.md — T1 PostgreSQL features](TECH_GUIDE.pt_BR.md#t1-postgresql-features-posture-storage-inventory-rag-detector) ([EN](TECH_GUIDE.md#t1-postgresql-features-posture-storage-inventory-rag-detector)).
+
+**Variantes PostgreSQL:** em um alvo `postgresql` você pode definir `variant: redshift` ou `variant: citus`. `variant: redshift` e `variant: citus` amostram só com `LIMIT`. O driver SQLAlchemy continua `postgresql`; `SET LOCAL statement_timeout` segue valendo na conexão do pool.
+
+**Colunas pgvector:** Colunas com `udt_name = 'vector'` não são amostradas e não geram achado. Se o tipo não puder ser lido do catálogo, a coluna não é pulada, salvo se o tipo declarado for `vector`.
+
+### Postura / lente de exposição (Enterprise)
+
+A **lente de postura** (`core/postgres_posture.py`) roda após um scan SQL e enriquece `data_source_inventory.raw_details` com três sub-cargas: **exposição** (tabelas com RLS sinalizadas `public_readable`), **RAG** (tabelas com `vector` + `text` colunas) e **Fase A de Storage** (metadados de buckets Supabase). É **apenas-leitura no catalog do PostgreSQL**: consulta `pg_class`, `pg_policies`, `pg_proc` e `information_schema.table_privileges` usando o mesmo driver de leitura já usado pelo `SQLConnector` — sem amplificação de credenciais, sem mudança de schema, sem migração.
+
+- **Tier Enterprise:** a chave `postgres_exposure_lens` está definida como `Tier.ENTERPRISE` em `core/licensing/tier_features.py`; a funcionalidade está ativada por padrão no modo `open` e condicionada pelo tier efetivo em tiers restritos.
+- **Marcador `public_readable`:** quando uma tabela tem `relrowsecurity = false` (RLS desligado, o padrão do Postgres) e um achado de **sensibilidade HIGH**, a lente sinaliza `access_exposure_flag = public_readable`. Uma tabela com RLS e uma política permissiva (`USING (true)`) recebe `policy_risk = permissive_no_tenant`. Uma função `SECURITY DEFINER` cujo papel de grantee é ampla recebe `security_definer_exposed`. Um `PUBLIC` grant em `table_privileges` produz o mesmo flag `public_readable` (reutilizando o primitivo da issue #1083).
+- **Contrato fail-soft:** cada query da lente fica em seu próprio `try/except Exception`; uma falha transforma o status em `unavailable` com `error` definido pelo nome da exceção (nunca a mensagem da célula, no padrão #2370). As outras duas lentes continuam inalteradas.
+- **Somente catalogos:** a lente nunca lê dados de usuários — lê apenas metadados de catalog (`pg_class.relrowsecurity`, `pg_policies.qual`, `information_schema.table_privileges.grantee = 'PUBLIC'`). O flag `public_readable` significa "RLS está desligado ou o papel `PUBLIC` detém um grant: qualquer papel com acesso lê todas as linhas. É exposição na internet apenas onde uma camada de API (por exemplo Supabase PostgREST) serve a tabela. Este relatório é evidência, não conclusão jurídica." (nota fixa na planilha da aba).
+
+**Comportamento atual:** o marcador se chama `public_readable` em todo alvo PostgreSQL, Supabase ou não. O passo de postura roda sempre que a licença permite. Numa varredura retomada, as tabelas concluídas antes da interrupção não são cobertas de novo, e o resultado informa isso (`partial_resume`).
+
+### Inventário de Storage Supabase (Enterprise)
+
+Fase A do inventário de Storage Supabase (`core/postgres_storage_inventory.py`) lê as colunas de metadado de `storage.buckets` e uma amostra de `storage.objects` metadado — **nunca** corpos de objetos. É **fail-soft por design**: um `storage` schema ausente, erro de catalog ou falha HTTP significa "nenhuma linha / página vazia", nunca um scan quebrado. Fase B (content via a Storage API) fica fora do escopo deste suite de aceitação.
+
+- **Tier Enterprise:** a funcionalidade fica atrás da chave `postgres_exposure_lens` Enterprise; a query SQL e a fallback REST exigem ambos o allowlist de host `*.supabase.co` (review #2415).
+- **Consulta de buckets:** `_BUCKETS_QUERY` seleciona `id`, `name`, `public`, `file_size_limit` e `allowed_mime_types` em `storage.buckets` (schema Supabase atual; fixtures de aceitação alinhados nesta branch). A fase B (corpo de objetos via Storage API) continua fora da fase A de postura.
+- **Contrato fail-soft:** `_fetch_all` captura qualquer exceção e retorna `[]`; `_require_supabase_host` levanta `ValueError` se o host não for `*.supabase.co`; os caminhos REST fazem *stream-read* com caps de byte (review #2415) e abortam antes de bufferizar além do cap.
+
+### Detector RAG / pgvector (Enterprise)
+
+O detector RAG (`core/rag_table_detector.py`) sinaliza tabelas que têm tanto uma coluna `vector` (`udt_name = 'vector'`) quanto um coluna text/varchar/bytea irmã na mesma tabela (o padrão "embedding + content"). Reutiliza `core/postgres_exposure_lens.py` para o sinal RLS / política permissiva. O detector é **call‑scoped**: toda chamada sem o parâmetro `exposure_lens` sempre usa o módulo canonical default, nunca a lente que uma chamada anterior deixou para trás (review #2416).
+
+- **Tier Enterprise:** a funcionalidade fica atrás da chave `postgres_exposure_lens` Enterprise; no modo `open` roda por padrão; em tiers restritos fica condicionada pelo `effective_tier`.
+- **Caso positivo:** uma tabela com colunas `embedding vector(1536)` e `content text` é sinalizada como tabela RAG; o detector também identifica a coluna text (a que vai para `scan_column`), nunca a coluna vector.
+- **Casos negativos:** uma tabela apenas de vector (sem irmã text) não é sinalizada; uma tabela apenas de text (sem coluna vector) não é sinalizada.
+- **Injeção de dependência call‑scope:** o detector aceita um parâmetro `exposure_lens` (ou um constructor / setter de nível de módulo) para que o teste QA possa injetar um stub; uma chamada sem o parâmetro sempre usa o módulo canonical default, nunca a lente deixada para trás por uma chamada anterior.
+
+### Sonda de exposição em vetores (opt-in, issue #2488)
+
+Bloco raiz `vector_probe:` no YAML fica **desligado por padrão** (`enabled: false`). Com `enabled: true`, o passo de postura Postgres (depois que os achados de coluna do mesmo target foram gravados) enriquece cada linha **RAG** em `postgres_posture.rag.tables` e a aba Excel **PostgreSQL exposure**:
+
+| Sinal | Significado |
+| ----- | ----------- |
+| **Derived from PII** (V1) | Existia achado de banco MEDIUM/HIGH na coluna **texto** irmã dessa tabela neste target de scan. |
+| **V2 score / row ids** | Embeddings canário (somente leitura) comparados a uma amostra limitada do vetor (`max_sample_rows`, `time_budget_seconds`). Saída: apenas scores numéricos e identificadores de linha — nunca literais de vetor nem valores da coluna texto. |
+
+Use `embedding_url: stub://8` em lab/demo sem HTTP. Endpoints HTTPS de embedding são do operador; o produto não embute credenciais de fornecedor.
+
+**Evidência, não conclusão:** score alto não prova dado sensível no embedding; score baixo **não** certifica coluna vetorial “limpa”. Ver disclaimer em `core/vector_exposure_probe.py`. Demo: `scripts/demo_vector_probe.py` com `DATABASE_URL` após aplicar `tests/fixtures/pgvector_synthetic/schema.sql`.
 
 ### Plugin de remediação Enterprise (opcional)
 
@@ -154,9 +211,7 @@ Eco manual (equivalente a `uv run python scripts/export_findings_to_sink.py SESS
 python main.py --config config.yaml --export-findings-sink <session_id>
 ```
 
-### Resultados
-
-#### Demonstração zero-config (`--demo`)
+## Demonstração zero-config (`--demo`)
 
 ```bash
 data-boar --demo
@@ -170,7 +225,7 @@ uv run python main.py --demo
 - **Saída:** banner no console com caminho do workspace e URL do dashboard (porta padrão **8088**). A árvore temporária é removida ao encerrar o processo.
 - Veja também [QUICKSTART.pt_BR.md](../QUICKSTART.pt_BR.md) (*Caminho 0*) e `man 1 data-boar` (`--demo`).
 
-#### Varredura única (sem `--web`)
+## Varredura única (sem `--web`)
 
 ```bash
 # Execução mínima
@@ -189,11 +244,11 @@ python main.py --config config.yaml --tenant "Acme Corp" --technician "Alice V."
 - `Scan session: <session_id>`
 - `Report written: <caminho_do_relatorio>`
 
-##### OpenTelemetry opcional (opt-in)
+### OpenTelemetry opcional (opt-in)
 
 Quando **`DATA_BOAR_OTEL_ENABLED`** for `1` / `true` / `yes` / `on` e o extra opcional **`[otel]`** estiver instalado (`uv sync --extra otel`), o Data Boar exporta traces, métricas e logs via OTLP (`OTEL_EXPORTER_OTLP_ENDPOINT`, padrão `http://127.0.0.1:4317`). O mesmo gate cobre **`--web`**, varredura única (CLI), scan do **`--demo`** e flags de export/regenerate (`--export-dsar`, `--export-l1`, `--export-l3`, `--export-findings-sink`, `--export-remediation-manifest`, `--regenerate-report`, `--export-audit-trail`). **`--version`** e **`--check-extras`** permanecem sem instrumentação.
 
-#### Servidor API (`--web`)
+## Servidor API (`--web`)
 
 **Transporte:** é preciso usar **HTTPS** (certificado + chave PEM na CLI ou em `api` no config) ou **aceitar explicitamente** texto plano com **`--allow-insecure-http`** (ou `api.allow_insecure_http: true`). Caso contrário, `main.py --web` termina com código **2**. **`GET /status`** inclui `dashboard_transport`, **`enterprise_surface`** (transporte + confiança da licença + postura global da chave de API; **RBAC** opcional por rota aparece em **`enterprise_surface.access_surface.rbac`** — **`enabled`** quando `api.rbac` está ligado e o tier permite **`dashboard_rbac`**, senão **`not_implemented`**) e os campos canônicos **`trust_state`** / **`trust_reasons`** / **`output_confidence`** (licença + integridade + transporte — opt-in HTTP nunca fica `trusted` limpo); em HTTP texto plano há **faixa de aviso** nas páginas do dashboard. **`GET /status`** também inclui **`detection_prefilter`** (prontidão do estágio de regex / acelerador: `active`, `name`, `backend`, `tier`, `reason`, `engine`) ao lado de **`runtime_trust`** — só observabilidade; não muda achados (#1411 / #1412).
 
@@ -277,6 +332,25 @@ Imagens pré-construídas estão no Docker Hub: `fabioleitao/data_boar:latest` (
 
 ### URLs principais
 
+- **URL base:** `http://<host>:<port>/`, por exemplo `http://localhost:8088/`.
+- **ReDoc:** `http://<host>:<port>/redoc` — a mesma documentação da API, só para leitura.
+- **Swagger UI:** `http://<host>:<port>/docs` — documentação interativa da API (OpenAPI)
+- **Health:** `http://<host>:<port>/health` — sonda de liveness para Docker/Kubernetes (sempre público mesmo com API key exigida). O corpo é só `{"status":"ok"}` (#2077).
+- **Autenticação (API key opcional):** Por padrão a API não exige autenticação. Para exigir chave, use `api.require_api_key: true` e `api.api_key` **ou** `api.api_key_from_env: "VAR"` com a variável definida **antes** de subir o processo — passos em **[API_KEY_FROM_ENV_OPERATOR_STEPS.md](ops/API_KEY_FROM_ENV_OPERATOR_STEPS.md)** (EN, operador). **Passo a passo (chave + HTTPS, Let’s Encrypt, cert de lab):** **[SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.pt_BR.md](ops/SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.pt_BR.md)** ([EN](ops/SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.md)). Em produção, prefira **`api_key_from_env`** para não versionar segredo em YAML rastreado.
+- **Limite de falha de autenticação (#2078):** com `require_api_key` ligado, falhas vindas de um endereço de cliente são limitadas. O padrão é 5 falhas em 60 segundos (`api.auth_failure_throttle.max_failures` e `window_seconds`). `enabled: false` desliga o limite. Acima do limite a resposta é **429** com `Retry-After`. Cada **401** e cada **429** vira registro no Audit Trail: hora, método, caminho, origem e motivo. O registro não inclui a chave. `main.py --web` recusa uma chave configurada com menos de 32 caracteres (`openssl rand -hex 32`). O endereço de origem é o par direto, salvo quando esse par está em `api.trusted_proxy_cidrs`.
+- **Cookie de sessão WebAuthn (#2079), mudança de padrão:** o cookie dura **12 horas** e usa `SameSite=Strict`. Um `POST`, `PUT`, `PATCH` ou `DELETE` autenticado por cookie precisa enviar `Origin` igual a `api.webauthn.origin` (mais `api.webauthn.additional_origins`, se houver) ou `Sec-Fetch-Site: same-origin`. `X-API-Key` e Bearer não passam por essa checagem. O logout invalida todas as sessões daquele usuário.
+- **Pedidos WebAuthn pendentes:** um registro ou login iniciado e não concluído fica pendente por 5 minutos. Os limites são 32 pedidos pendentes por endereço de cliente e 4096 por tipo (registro e login são contados à parte). Acima do limite, o pedido novo recebe **HTTP 429** com `Retry-After`; os que já estão em andamento são mantidos. Esses limites são fixos, não chaves de config.
+- **WebAuthn (opcional — fase 1 API JSON + fase 1b sessão HTML):** Com **`api.webauthn.enabled: true`**, defina a variável de ambiente indicada por **`api.webauthn.token_secret_from_env`** (padrão **`DATA_BOAR_WEBAUTHN_TOKEN_SECRET`**) **antes** de subir o processo; a falta do segredo faz o processo **encerrar na inicialização**. Habilita endpoints JSON **sem lock-in de vendor** (biblioteca open-source **`webauthn`** no PyPI) em **`/auth/webauthn/`** para registro e autenticação por passkey. **`api.require_api_key` não se aplica** a esses caminhos nem a **`GET /{locale}/login`** (para abrir a página de entrada com chave global ligada). **Bootstrap da primeira passkey (#1553):** registrar a **primeira** credencial **sempre** exige **`X-API-Key`** / Bearer válida (configure **`api.api_key`** ou **`api.api_key_from_env`**). Não há isenção key-free em loopback — reverse proxies no mesmo host costumam apresentar todo cliente como **`127.0.0.1`**. Cerimônias de autenticação (entrar depois que já existe passkey) continuam sem chave nesses caminhos. Alinhe **`api.webauthn.origin`** e **`api.webauthn.rp_id`** com a URL do navegador (HTTPS recomendado). Credenciais ficam no SQLite (`webauthn_credentials`); **`--reset-data` / wipe** apaga essas linhas. **Depois que existir pelo menos uma passkey registrada**, as páginas do painel com prefixo de idioma (**`/`, `/config`, `/reports`, `/assessment`, …**) exigem cookie de sessão WebAuthn válido, exceto **`help`**, **`about`** e **`login`** (GET). Use **`/{locale}/login`** no navegador ( **`/static/webauthn-login.js`** ) para registrar ou entrar; formulários HTML mutáveis (**`POST …/config`**, **`POST …/assessment`**) **sempre** exigem token **CSRF** assinado (**#1231** — independente do gate WebAuthn; chave estável opcional via **`DATA_BOAR_HTML_CSRF_SECRET`**, senão o segredo WebAuthn quando configurado, senão segredo efêmero do processo). RBAC por rota (opcional; item seguinte) pode complementar quando habilitado. Ver **[ADR 0033](adr/ADR-0033-webauthn-open-relying-party-json-endpoints.md)** (EN).
+- **RBAC (opcional — fase 2, Pro+ `dashboard_rbac`):** Com **`api.rbac.enabled: true`** e tier efetivo que permita **`dashboard_rbac`** (`licensing.effective_tier` no YAML ou claim **`dbtier`** no JWT com enforcement — mesma regra das outras funções com tier), rotas protegidas exigem **papéis**: `admin` (tudo), `dashboard`, `scanner`, `reports_reader`, `config_admin`, e **`audit_logs.read`** para **`GET /logs`** / **`GET /logs/{session_id}`**. **`GET`/`POST /{locale}/config`** exige **`config_admin`** ou **`admin`** (#414). A **chave global de API** (quando presente e correta) recebe **`api.rbac.api_key_roles`**; sessões WebAuthn usam a coluna **`roles_json`** na linha correspondente de `webauthn_credentials` (array JSON de nomes de papel), ou **`api.rbac.default_roles`** quando **`roles_json`** estiver vazio. **401** sem principal; **403** com papéis insuficientes. Quando o RBAC **não** estiver ativo, `/logs` segue a mesma postura de `/findings` / `/report` (ainda sujeito a `api.audit_logs.enabled` / directory e a **`api.require_api_key`** quando essa flag estiver ligada). **`GET /status`** e **`GET /health`** incluem **`enterprise_surface.access_surface.rbac`** (`enabled` vs `not_implemented`). Tier **Community** não habilita RBAC no produto; use **`require_api_key`**, proxy reverso ou rede. Veja o plano interno **`PLAN_DASHBOARD_REPORTS_ACCESS_CONTROL.md`** (na lista *Internal and reference* em `docs/README.md`; GitHub **#86**); **SSO/OIDC** empresarial permanece na fase **3**.
+- **Prática recomendada para a página de configuração (opcional):** se a sua equipe tem papéis separados, dê `config_admin` a quem já cuida dos alvos e das credenciais, e use uma conta somente leitura em cada alvo. Quando o endereço de um alvo mudar, revise também a senha salva: a senha mascarada é mantida ao salvar, e a próxima varredura a usa com o novo endereço. Nada disso é obrigatório. Uma equipe pequena, ou uma pessoa que faz tudo, pode usar o produto sem isso.
+- **Valores ocultos na página de configuração:** os segredos aparecem como `# REDACTED - set via env or vault`, inclusive um segredo sem aspas que o YAML lê como número ou data. Ao salvar, um valor deixado oculto ou em branco mantém o segredo atual. Itens de uma lista são pareados por `name` ou `id`, nunca pela posição. Se um valor oculto não corresponder a exatamente um item atual (por exemplo, depois de renomear um item), a gravação é recusada com *Config not saved* e o caminho da chave. Digite o valor real ali ou restaure o nome original do item.
+- **`GET /health` (sempre público):** Sonda de liveness para balanceadores e orquestradores. O corpo é exatamente `{"status":"ok"}` (#2077). **Não** é necessário (nem checado) `X-API-Key` / Bearer. Licença, `dashboard_transport`, `enterprise_surface`, **`trust_state`** / **`trust_reasons`** / **`output_confidence`** e **`integrity`** ficam no **`GET /status`** autenticado. Quando o âncora não puder ser lido, **`integrity.error`** é **só o nome da classe** da exceção (`type(e).__name__` — #1721); `str(e)` fica no log do operador via **`SanitizeLogFilter`**.
+- **Demais rotas** (HTML com prefixo de idioma, `GET /status`, `POST /scan`, `GET /en/config`, OpenAPI `/docs`, etc.): com `require_api_key` e chave resolvida, envie **X-API-Key** ou **Authorization: Bearer**. **401** = chave ausente ou inválida. **503** = `require_api_key` true porém nenhuma chave resolvida (corrija config/ambiente). O **`main.py --web` encerra com código 2** nesse caso para não subir dashboard aberto por engano.
+- **Rollout:** Inventário de consumidores da API (scripts, cron, CI, probes), **staging** primeiro com TLS + chave quando couber, depois produção com janela curta de compatibilidade se necessário — **[SECURE_BY_DEFAULT_BLOCKERS_AND_MIGRATION.pt_BR.md](ops/SECURE_BY_DEFAULT_BLOCKERS_AND_MIGRATION.pt_BR.md)**. Com HTTPS ou HTTP explícito, use **`GET /status`** e **`--export-audit-trail`** (campos `dashboard_transport`, e **`maturity_assessment_integrity`** quando aplicável) para auditar postura.
+- Veja [SECURITY.pt_BR.md](../SECURITY.pt_BR.md) (chave opcional).
+
+### Dashboard web {#web-dashboard}
+
 As páginas HTML usam **prefixo de idioma** (`/en/…`, `/pt-br/…`). Acessar `/`, `/reports`, `/config`, `/help` ou `/about` **sem** prefixo redireciona conforme cookie `db_locale`, cabeçalho `Accept-Language` e `locale.default_locale` no YAML (veja bloco `locale` em [USAGE.md](USAGE.md)). As rotas JSON da API continuam **sem** prefixo.
 
 **Passo a passo (não técnico, primeira execução):**
@@ -296,16 +370,7 @@ As páginas HTML usam **prefixo de idioma** (`/en/…`, `/pt-br/…`). Acessar `
 
    ![Relatórios — botão Baixar por sessão](img/dashboard/pt-br/reports-download.png)
 
-### Baixar relatórios pelo painel web
-
-Para **DPO, jurídico e outros perfis não técnicos** (veja [AUDIENCE_GUIDE.pt_BR.md](AUDIENCE_GUIDE.pt_BR.md)), use o navegador — a captura abaixo mostra o caminho **antes** de qualquer `curl`.
-
-1. Abra **Relatórios** no menu superior.
-2. Clique em **Baixar** na linha da sessão desejada.
-
-![Página Relatórios — clique em Baixar](img/dashboard/pt-br/reports-download.png)
-
-O Excel é salvo na pasta de downloads do navegador; o mapa de calor PNG é gerado junto com a planilha quando o relatório é montado.
+**Páginas:**
 
 - **Dashboard:** `http://<host>:<port>/en/` (ou `/pt-br/`)
 - **Reports:** `http://<host>:<port>/en/reports`
@@ -314,19 +379,8 @@ O Excel é salvo na pasta de downloads do navegador; o mapa de calor PNG é gera
 - **Entrar (WebAuthn):** `http://<host>:<port>/en/login` — registro e login por passkey no navegador quando **`api.webauthn.enabled`**; script **`webauthn-login.js`**. Com WebAuthn desligado, a página explica isso. Enquanto **não** houver passkey registrada, o dashboard HTML continua acessível sem esta página (bootstrap). Depois de **uma ou mais** passkeys, visitantes sem sessão são redirecionados para cá a partir das outras URLs do painel.
 - **About:** `http://<host>:<port>/en/about` — aplicação, versão, autor e licença (conforme LICENSE)
 - **Autoavaliação (POC):** `http://<host>:<port>/en/assessment` — placeholder quando **`api.maturity_self_assessment_poc_enabled`** está ligado; **404** se desligado. **Tier:** `licensing.effective_tier` no YAML para lab, ou claim **`dbtier`** no JWT com `licensing.mode: enforced` (**Pro+** para esta funcionalidade). Com enforcement ligado e JWT de licença válido, **`dbtier` prevalece sobre `effective_tier` no YAML** neste gate (mesma regra das outras funcionalidades do painel com tier). Opcional **`api.maturity_assessment_pack_path`** para YAML do questionário (`core/maturity_assessment/pack.py`); **`scores`** opcionais por resposta no YAML alimentam o **total da rubrica** no resumo pós-envio. Opcional **`DATA_BOAR_MATURITY_INTEGRITY_SECRET`** (ou **`api.maturity_integrity_secret_from_env`**) para **HMAC-SHA256 por linha** (integridade / anti-adulteração casual; **não** é criptografia). **`GET /status`** expõe **`maturity_assessment_integrity`** para demonstrar o resumo. Após **POST**, o redirect traz **`saved=1`** e **`batch=`**; o HTML mostra **resumo do envio** (linhas gravadas, pontuação da rubrica quando configurada, totais HMAC daquele batch) e, com respostas no SQLite, uma tabela de **envios recentes** por **batch** (mais recente primeiro). **Exportação:** `GET /{locale}/assessment/export?batch=<id>&format=csv` ou `format=md` devolve **anexo** (download); não há exportação automática em disco no produto — salve pelo navegador ou redirecione `curl` para arquivo. Com **`api.require_api_key`** ativo, envie **`X-API-Key`** ou **`Authorization: Bearer`** como nas outras rotas do painel. Sem texto proprietário do questionário no repositório público.
-- **Swagger UI:** `http://<host>:<port>/docs` — documentação interativa da API (OpenAPI)
-- **Health:** `http://<host>:<port>/health` — sonda de liveness para Docker/Kubernetes (sempre público mesmo com API key exigida). O corpo é só `{"status":"ok"}` (#2077).
-- **Autenticação (API key opcional):** Por padrão a API não exige autenticação. Para exigir chave, use `api.require_api_key: true` e `api.api_key` **ou** `api.api_key_from_env: "VAR"` com a variável definida **antes** de subir o processo — passos em **[API_KEY_FROM_ENV_OPERATOR_STEPS.md](ops/API_KEY_FROM_ENV_OPERATOR_STEPS.md)** (EN, operador). **Passo a passo (chave + HTTPS, Let’s Encrypt, cert de lab):** **[SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.pt_BR.md](ops/SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.pt_BR.md)** ([EN](ops/SECURE_DASHBOARD_AUTH_AND_HTTPS_HOWTO.md)). Em produção, prefira **`api_key_from_env`** para não versionar segredo em YAML rastreado.
-- **Limite de falha de autenticação (#2078):** com `require_api_key` ligado, falhas vindas de um endereço de cliente são limitadas. O padrão é 5 falhas em 60 segundos (`api.auth_failure_throttle.max_failures` e `window_seconds`). `enabled: false` desliga o limite. Acima do limite a resposta é **429** com `Retry-After`. Cada **401** e cada **429** vira registro no Audit Trail: hora, método, caminho, origem e motivo. O registro não inclui a chave. `main.py --web` recusa uma chave configurada com menos de 32 caracteres (`openssl rand -hex 32`). O endereço de origem é o par direto, salvo quando esse par está em `api.trusted_proxy_cidrs`.
-- **Cookie de sessão WebAuthn (#2079), mudança de padrão:** o cookie dura **12 horas** e usa `SameSite=Strict`. Um `POST`, `PUT`, `PATCH` ou `DELETE` autenticado por cookie precisa enviar `Origin` igual a `api.webauthn.origin` (mais `api.webauthn.additional_origins`, se houver) ou `Sec-Fetch-Site: same-origin`. `X-API-Key` e Bearer não passam por essa checagem. O logout invalida todas as sessões daquele usuário.
-- **WebAuthn (opcional — fase 1 API JSON + fase 1b sessão HTML):** Com **`api.webauthn.enabled: true`**, defina a variável de ambiente indicada por **`api.webauthn.token_secret_from_env`** (padrão **`DATA_BOAR_WEBAUTHN_TOKEN_SECRET`**) **antes** de subir o processo; a falta do segredo faz o processo **encerrar na inicialização**. Habilita endpoints JSON **sem lock-in de vendor** (biblioteca open-source **`webauthn`** no PyPI) em **`/auth/webauthn/`** para registro e autenticação por passkey. **`api.require_api_key` não se aplica** a esses caminhos nem a **`GET /{locale}/login`** (para abrir a página de entrada com chave global ligada). **Bootstrap da primeira passkey (#1553):** registrar a **primeira** credencial **sempre** exige **`X-API-Key`** / Bearer válida (configure **`api.api_key`** ou **`api.api_key_from_env`**). Não há isenção key-free em loopback — reverse proxies no mesmo host costumam apresentar todo cliente como **`127.0.0.1`**. Cerimônias de autenticação (entrar depois que já existe passkey) continuam sem chave nesses caminhos. Alinhe **`api.webauthn.origin`** e **`api.webauthn.rp_id`** com a URL do navegador (HTTPS recomendado). Credenciais ficam no SQLite (`webauthn_credentials`); **`--reset-data` / wipe** apaga essas linhas. **Depois que existir pelo menos uma passkey registrada**, as páginas do painel com prefixo de idioma (**`/`, `/config`, `/reports`, `/assessment`, …**) exigem cookie de sessão WebAuthn válido, exceto **`help`**, **`about`** e **`login`** (GET). Use **`/{locale}/login`** no navegador ( **`/static/webauthn-login.js`** ) para registrar ou entrar; formulários HTML mutáveis (**`POST …/config`**, **`POST …/assessment`**) **sempre** exigem token **CSRF** assinado (**#1231** — independente do gate WebAuthn; chave estável opcional via **`DATA_BOAR_HTML_CSRF_SECRET`**, senão o segredo WebAuthn quando configurado, senão segredo efêmero do processo). RBAC por rota (opcional; item seguinte) pode complementar quando habilitado. Ver **[ADR 0033](adr/ADR-0033-webauthn-open-relying-party-json-endpoints.md)** (EN).
-- **RBAC (opcional — fase 2, Pro+ `dashboard_rbac`):** Com **`api.rbac.enabled: true`** e tier efetivo que permita **`dashboard_rbac`** (`licensing.effective_tier` no YAML ou claim **`dbtier`** no JWT com enforcement — mesma regra das outras funções com tier), rotas protegidas exigem **papéis**: `admin` (tudo), `dashboard`, `scanner`, `reports_reader`, `config_admin`, e **`audit_logs.read`** para **`GET /logs`** / **`GET /logs/{session_id}`**. **`GET`/`POST /{locale}/config`** exige **`config_admin`** ou **`admin`** (#414). A **chave global de API** (quando presente e correta) recebe **`api.rbac.api_key_roles`**; sessões WebAuthn usam a coluna **`roles_json`** na linha correspondente de `webauthn_credentials` (array JSON de nomes de papel), ou **`api.rbac.default_roles`** quando **`roles_json`** estiver vazio. **401** sem principal; **403** com papéis insuficientes. Quando o RBAC **não** estiver ativo, `/logs` segue a mesma postura de `/findings` / `/report` (ainda sujeito a `api.audit_logs.enabled` / directory e a **`api.require_api_key`** quando essa flag estiver ligada). **`GET /status`** e **`GET /health`** incluem **`enterprise_surface.access_surface.rbac`** (`enabled` vs `not_implemented`). Tier **Community** não habilita RBAC no produto; use **`require_api_key`**, proxy reverso ou rede. Veja o plano interno **`PLAN_DASHBOARD_REPORTS_ACCESS_CONTROL.md`** (na lista *Internal and reference* em `docs/README.md`; GitHub **#86**); **SSO/OIDC** empresarial permanece na fase **3**.
-- **`GET /health` (sempre público):** Sonda de liveness para balanceadores e orquestradores. O corpo é exatamente `{"status":"ok"}` (#2077). **Não** é necessário (nem checado) `X-API-Key` / Bearer. Licença, `dashboard_transport`, `enterprise_surface`, **`trust_state`** / **`trust_reasons`** / **`output_confidence`** e **`integrity`** ficam no **`GET /status`** autenticado. Quando o âncora não puder ser lido, **`integrity.error`** é **só o nome da classe** da exceção (`type(e).__name__` — #1721); `str(e)` fica no log do operador via **`SanitizeLogFilter`**.
-- **Demais rotas** (HTML com prefixo de idioma, `GET /status`, `POST /scan`, `GET /en/config`, OpenAPI `/docs`, etc.): com `require_api_key` e chave resolvida, envie **X-API-Key** ou **Authorization: Bearer**. **401** = chave ausente ou inválida. **503** = `require_api_key` true porém nenhuma chave resolvida (corrija config/ambiente). O **`main.py --web` encerra com código 2** nesse caso para não subir dashboard aberto por engano.
-- **Rollout:** Inventário de consumidores da API (scripts, cron, CI, probes), **staging** primeiro com TLS + chave quando couber, depois produção com janela curta de compatibilidade se necessário — **[SECURE_BY_DEFAULT_BLOCKERS_AND_MIGRATION.pt_BR.md](ops/SECURE_BY_DEFAULT_BLOCKERS_AND_MIGRATION.pt_BR.md)**. Com HTTPS ou HTTP explícito, use **`GET /status`** e **`--export-audit-trail`** (campos `dashboard_transport`, e **`maturity_assessment_integrity`** quando aplicável) para auditar postura.
-- Veja [SECURITY.pt_BR.md](../SECURITY.pt_BR.md) (chave opcional).
 
-### O que o dashboard mostra
+**O que o dashboard mostra:**
 
 - Estado da varredura (`Running`/`Idle`), ID da sessão atual, contagem de achados.
 - Estatísticas da última execução (achados em bancos, filesystem, falhas, total).
@@ -339,9 +393,10 @@ O Excel é salvo na pasta de downloads do navegador; o mapa de calor PNG é gera
 
 | Método  | Endpoint                            | Finalidade                                                                                              |
 | ---     | ---                                 | ---                                                                                                     |
-| `POST`  | `/scan` ou `/start`                 | Inicia uma varredura completa em background; retorna `session_id`. **Exige** `Content-Type: application/json` (`{}` vazio basta) — senão **HTTP 415**. `Sec-Fetch-Site: cross-site` → **HTTP 403**. Corpo JSON opcional: `tenant`, `technician`, `scan_compressed`, `content_type_check`, `scan_for_stego`, `jurisdiction_hint` (booleanos pontuais por execução). **HTTP 409** se já houver varredura em execução neste processo. |
+| `POST`  | `/scan` ou `/start`                 | Inicia uma varredura completa em background; retorna `session_id`. **Exige** `Content-Type: application/json` (`{}` vazio basta) — senão **HTTP 415**. `Sec-Fetch-Site: cross-site` → **HTTP 403**. Corpo JSON opcional: `tenant`, `technician` (texto) e os booleanos que valem só nesta execução: `scan_compressed`, `content_type_check`, `scan_for_stego`, `jurisdiction_hint`, `validate_crypto` (liga `scan.validate_crypto` nesta execução) e `scheduled` (marca varredura disparada por agendador; exige a feature Pro+ `scheduled_scans`, senão o pedido é recusado). **HTTP 409** se já houver varredura em execução neste processo. |
 | `POST`  | `/scan_database`                    | Inicia varredura pontual de um único banco (body JSON). Pode incluir `tenant` e `technician`. **HTTP 409** se já houver varredura em execução neste processo. |
-| `POST`  | `/scan-text`                        | Varredura pre-LLM: devolve classes e contagens de achados apenas (nunca valores). Tamanho máximo: 10MB. Objeto vazio se sem PII. **Exige** `Content-Type: application/json`. Campos opcionais `tenant`, `technician` de `POST /scan` são ignorados. |
+| `POST`  | `/scan-text`                        | Varredura de texto pré-LLM. Corpo JSON: `{"text": "..."}`. Devolve só classes e contagens de achados (nunca valores), ex.: `{"findings": [{"category": "EMAIL", "count": 2}]}`, ou `{"findings": []}` quando não há achado. **Desligada por padrão:** defina `api.scan_text: true`, senão **HTTP 404**. **Exige** `Content-Type: application/json` (senão **HTTP 415**). **HTTP 413** acima de 10 MB e **HTTP 429** acima de `rate_limit.scan_text_per_minute` (padrão 30). Não cria sessão de varredura. |
+| `POST`  | `/scan_pdf`                         | Gate de exportação executiva em PDF (recurso `report_pdf`, Pro+). Não lê corpo na requisição. Exige licença com `report_pdf` (**HTTP 403** caso contrário). Devolve **HTTP 202** com `{"status": "accepted", "feature": "report_pdf"}`; **ainda não gera PDF**. |
 | `GET`   | `/status`                           | Retorna `running`, `current_session_id`, `findings_count`, além de **`trust_state`** / **`trust_reasons`** / **`output_confidence`** canônicos, `runtime_trust`, **`detection_prefilter`** (#1411), `dashboard_transport`, `enterprise_surface` e **`maturity_assessment_integrity`** (resumo HMAC das respostas do POC quando configurado). |
 | `GET`   | `/report`                           | Baixa o último relatório Excel gerado (ou gera a partir da sessão mais recente).                        |
 | `GET`   | `/heatmap`                          | Baixa o último heatmap PNG gerado (sessão mais recente).                                                |
@@ -372,7 +427,7 @@ Um processo mantém **um** `AuditEngine`. `POST /scan`, `/start` e `/scan_databa
 
 ## 3. Exemplos de uso da API com curl
 
-**Para automação / scripting** — use os exemplos `curl` abaixo em CI, cron ou integrações. Para DPO, jurídico e outros perfis não técnicos, prefira o [passo a passo do painel web](#passo-a-passo-não-técnico-primeira-execução) e [Baixar relatórios pelo painel web](#baixar-relatórios-pelo-painel-web) primeiro.
+**Para automação / scripting** — use os exemplos `curl` abaixo em CI, cron ou integrações. Para DPO, jurídico e outros perfis não técnicos, prefira o [passo a passo do painel web](#web-dashboard) e [Baixando relatórios (web)](#baixando-relatorios-web) primeiro.
 
 ### Iniciar varredura completa
 
@@ -390,7 +445,7 @@ curl -X POST http://localhost:8088/scan \
 
 Navegadores que enviam `Sec-Fetch-Site: cross-site` nesses dois caminhos recebem **HTTP 403**. Os `POST` same-origin do dashboard já enviam JSON.
 
-Resposta típica:
+## Resposta (200)
 
 ```json
 {
@@ -399,11 +454,15 @@ Resposta típica:
 }
 ```
 
+- Use o `session_id` para baixar depois o relatório dessa sessão (veja os exemplos de download abaixo).
+
 ### Verificar status
 
 ```bash
 curl http://localhost:8088/status
 ```
+
+## Resposta (200) — GET /status
 
 ```json
 {
@@ -412,6 +471,8 @@ curl http://localhost:8088/status
   "findings_count": 42
 }
 ```
+
+- Quando `running` é `false`, a auditoria de `current_session_id` terminou.
 
 ### Varredura pontual de banco de dados
 
@@ -431,13 +492,26 @@ curl -X POST http://localhost:8088/scan_database \
   }'
 ```
 
+**Resposta (200):** igual à do `/scan`: `{"status": "started", "session_id": "..."}`.
+
+Um corpo que não corresponde por completo a um alvo de banco configurado exige `api.allow_adhoc_targets: true` (padrão `false`; sem isso, **HTTP 403**). Outras duas regras protegem a rede e os arquivos do servidor:
+
+- **Hosts privados ou de loopback:** `"allow_private_networks": true` no corpo é apenas um pedido. Ele é aceito quando o alvo configurado correspondente tem `allow_private_networks: true`, ou quando o operador define `api.allow_adhoc_private_networks: true` (padrão `false`). Caso contrário, a resposta é **HTTP 400**.
+- **Drivers que abrem arquivo (`sqlite`, `duckdb`):** aceitos somente quando o corpo corresponde por completo a um alvo configurado. Caso contrário, a resposta é **HTTP 400**.
+
+```yaml
+api:
+  allow_adhoc_targets: true
+  allow_adhoc_private_networks: true   # só se a varredura pontual precisar alcançar hosts privados
+```
+
 ### Listar sessões anteriores
 
 ```bash
 curl http://localhost:8088/list
 ```
 
-Resposta (exemplo):
+## Resposta (200) — GET /list
 
 ```json
 {
@@ -457,17 +531,25 @@ Resposta (exemplo):
 }
 ```
 
+Use qualquer `session_id` da lista para baixar o relatório daquela sessão (veja abaixo).
+
 ### Baixar o último relatório Excel
 
 ```bash
 curl -o report.xlsx http://localhost:8088/report
 ```
 
+- Devolve o **último** Excel gerado.
+- Se não houver relatório, o servidor pode tentar gerar um a partir da sessão atual ou da mais recente; se não houver nenhuma, a resposta é **404** com `{"detail": "Report not available. Run a scan first."}`.
+
 ### Baixar o último arquivo de log
 
 ```bash
 curl -o audit.log http://localhost:8088/logs
 ```
+
+- Devolve o arquivo `audit_YYYYMMDD.log` mais recente gravado pela aplicação.
+- Se não houver arquivo de log, a resposta é **404** com `{"detail": "No log files found."}`.
 
 **Formato das linhas do audit log (leia antes de interpretar caminhos):** As linhas seguem o padrão `Finding: origem | rótulo_do_target | localização | sensibilidade | padrão` e `Connected: rótulo_do_target (tipo) em localização`. O **`rótulo_do_target`** é um nome **único e higienizado** por alvo (`audit_log_name`), derivado do config — pode não ser idêntico ao `name` bruto. Em alvos **filesystem**, a **`localização`** costuma ser um **caminho POSIX relativo à raiz de varredura resolvida** (sem letra de drive nem home). A própria raiz aparece como `nome_da_pasta?8_hex` (não é caminho absoluto completo). Se um arquivo **resolve fora** da raiz (ex.: symlink), a **localização** vira `rótulo_do_target?12_hex` em vez de vazar caminho absoluto — use a linha no SQLite/Excel como evidência canônica. Conectores de compartilhamento remoto que abrem arquivos compactados via temporário mantêm no log estilo `arquivo.zip|caminho/interno.txt`.
 
@@ -477,15 +559,28 @@ curl -o audit.log http://localhost:8088/logs
 curl -o heatmap.png http://localhost:8088/heatmap
 ```
 
-### Baixar relatório e heatmap de uma sessão específica
+- Devolve o **último** heatmap PNG da sessão mais recente (gera o heatmap e o relatório, se preciso).
+- Se não houver sessão adequada, a resposta é **404** com uma mensagem como `{"detail": "Heatmap not available. Run a scan first."}`.
+
+### Baixar o relatório de uma sessão específica (anterior)
 
 ```bash
 curl -o report_20250301.xlsx \
   "http://localhost:8088/reports/a1b2c3d4-20250301_143022"
+```
 
+- **Gera de novo** o Excel (e o heatmap) desse `session_id` e devolve o arquivo.
+- Se a sessão não tiver dados ou a geração falhar, a resposta é **404** com `{"detail": "No data for session ... or report generation failed."}`.
+
+### Baixar o heatmap de uma sessão específica (anterior)
+
+```bash
 curl -o heatmap_20250301.png \
   "http://localhost:8088/heatmap/a1b2c3d4-20250301_143022"
 ```
+
+- Gera de novo o relatório (e o heatmap) desse `session_id`, se preciso, e devolve o PNG.
+- Se não houver heatmap para a sessão (por exemplo, sem achados), a resposta é **404** com `{"detail": "Heatmap not available for session ..."}`.
 
 ### Baixar o arquivo de log associado a uma sessão específica
 
@@ -494,307 +589,30 @@ curl -o audit_20250301.log \
   "http://localhost:8088/logs/a1b2c3d4-20250301_143022"
 ```
 
-Esse endpoint procura, entre os arquivos `audit_YYYYMMDD.log` disponíveis (do mais recente para o mais antigo), o primeiro cujo conteúdo contenha o `session_id` informado e devolve esse arquivo.
+Esse endpoint procura, entre os arquivos `audit_YYYYMMDD.log` disponíveis (do mais recente para o mais antigo), o primeiro cujo conteúdo contenha o `session_id` informado e devolve esse arquivo. Se nenhum contiver, a resposta é **404** com `{"detail": "No log file contains session_id ..."}`.
 
-### Evidência executiva, prioridades APG e o comando `data-boar-report`
+## Fluxo típico
 
-Quando o **`generate_report`** roda (CLI one-shot, **`GET /reports/{session_id}`**, **`GET /report`** ou **Download** no dashboard), o produto pode gravar, **no mesmo diretório do Excel** (`report.output_dir`):
-
-- **`POC_SUMMARY_<primeiros_16_chars_do_session_id>.md`** — Markdown com tom executivo: status, achados **agregados por sensibilidade** (só nomes de **padrão** e contagens), as **três** prioridades de mitigação da **APG Fase A** e um resumo curto de postura DBA/SRE. **Não** lista nomes de colunas, tabelas, caminhos de arquivo nem conteúdo amostrado — adequado para quem não deve ver detalhe operacional.
-- **`scan_manifest_<prefixo>.yaml`** — manifesto de evidência (tetos de amostragem, timeouts, bullets de auditoria, recorte de escopo, bloco opcional `apg_phase_a`).
-
-Se a gravação desses artefatos falhar, o fluxo **não** invalida o Excel nem o heatmap; veja os logs se o `.md` ou o `.yaml` não aparecerem.
-
-**Ponto de entrada no console** (instalado com o pacote PyPI **`data-boar`**, ver `[project.scripts]` no repositório):
-
-```bash
-uv run data-boar-report --config config.yaml --session-id <session_id>
-```
-
-Sem **`-o` / `--output`**, o CLI grava **`executive_report_<prefixo_seguro>.md`** ao lado do YAML de configuração (evita despejar o relatório completo no stdout em logs de CI). Com **`-o`**, define o caminho explicitamente:
-
-```bash
-uv run data-boar-report --config config.yaml --session-id <session_id> -o Resumo_executivo.md
-```
-
-**Flags úteis:**
-
-| Flag | Significado |
-| --- | --- |
-| `--sqlite <caminho>` | Sobrescreve `sqlite_path` do config (ex.: cópia do banco de auditoria em outro host). |
-| `--trial-rows-capped` | Inclui a mesma nota sobre possível limite de linhas no Excel sob licença de avaliação, alinhada ao `POC_SUMMARY` gerado junto ao relatório. |
-
-**Requisitos:** o mesmo **`config.yaml`** usado nas varreduras (para o manifesto refletir política de amostragem/timeouts) e um **`session_id`** que exista nas tabelas de sessão/achados.
-
-#### Processamento local e privacidade (`data-boar-report`)
-
-O `data-boar-report` lê **apenas** o artefato **SQLite local** da varredura (`sqlite_path`, sobrescrevível com **`--sqlite`**). Ele **reagrega** metadados da sessão em Markdown/YAML **sem abrir conectores ao vivo**. Por desenho, o Markdown executivo padrão (**`POC_SUMMARY_*.md`**) traz **nomes de padrão, contagens, prioridades APG Fase A** e narrativa de postura — **não** valores amostrados brutos nem trechos livres de PII. Literais sensíveis ficam no nível de banco protegido (ou em exportações **redigidas** que **você** controla).
-
-**Estrutura (contrato “mesa” do PoC):** o Markdown segue hierarquia clara (**H1–H4**): status, achados por sensibilidade, **`## 3. Metodologia e segurança`** (amostragem, timeouts, comentário de rastreio, **`WITH (NOLOCK)`** no SQL Server quando esse motor aparece na sessão, mais bullets SRE/DBA do manifesto), depois **`## 4. Plano de ação (APG)`** com **Top 3** e **inventário completo por padrão** (achado → risco → recomendação técnica).
-
-**Ver também:** [REPORTS_AND_COMPLIANCE_OUTPUTS.pt_BR.md](REPORTS_AND_COMPLIANCE_OUTPUTS.pt_BR.md) (mapa de saídas).
-
-## Governance Lens (Pro) {#governance-lens-pro}
-
-Feature **Pro / Enterprise**: mapeia achados técnicos para narrativas de **gap de controle GRC** (COBIT 2019, ISO/IEC 27001, ISO/IEC 27014, ISO/IEC 38500, ITIL 4) e gera a aba **Governance View** no Excel mais um relatório **Markdown pronto para pandoc**.
-
-**Licenciamento:** exige licença **Pro** (`governance_lens_pro`). O mapa curado de produção **`governance_framework_map_pro.yaml` não é distribuído no pacote Open Core** — licenciados recebem em termos comerciais. O OSS inclui **`config/governance_framework_map_pro.example.yaml`** para lab e testes (`governance.map_file`).
-
-**Aviso:** a saída apoia inventário técnico e narrativa GRC; **não** constitui auditoria certificada nem parecer jurídico.
-
-### Config mínima
-
-```yaml
-governance:
-  enabled: true
-  tier: pro
-  map_file: config/governance_framework_map_pro.example.yaml   # lab; use mapa licenciado em produção
-```
-
-Defina `licensing.effective_tier: pro` em lab ou sua licença em produção. Ver [LICENSING_SPEC.md](LICENSING_SPEC.md).
-
-### Gerar Markdown (CLI)
-
-```bash
-python main.py --config config.yaml --governance-report ./relatorio_grc.md
-```
-
-Sessão opcional:
-
-```bash
-python main.py --config config.yaml --session <session_id> --governance-report ./relatorio_grc.md
-```
-
-Imprime o caminho gravado no **stdout**. Usa dados existentes no SQLite — **sem nova varredura**. Incompatível com `--web` (sai **2**).
-
-### Exportar DOCX (pandoc, instalado pelo operador)
-
-```bash
-pandoc relatorio_grc.md --defaults config/pandoc_governance.yaml -o relatorio_grc.docx
-```
-
-PDF (opcional): `pandoc relatorio_grc.md --defaults config/pandoc_governance.yaml -o relatorio_grc.pdf --to=pdf -V pdf-engine=lualatex`
-
-**Passo a passo:** [ops/GOVERNANCE_LENS_QUICKSTART.pt_BR.md](ops/GOVERNANCE_LENS_QUICKSTART.pt_BR.md) ([EN](ops/GOVERNANCE_LENS_QUICKSTART.md)). **Arquitetura:** [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md#governance-lens-architecture).
-
-## Governance Lens (Enterprise) {#governance-lens-enterprise}
-
-O tier **Enterprise** acrescenta módulos setoriais sobre o lens Pro: **BACEN Res. 4893/2021**, **FEBRABAN CPS 004** / Circular 3909 e **PCI-DSS v4.0** (Req. 3.4, 4.2, 10.2). Esses mapeamentos **não** entram no Open Core nem no Pro.
-
-**Licenciamento:** exige `governance.tier: enterprise` e `governance_lens_enterprise`. O arquivo curado de produção **`governance_framework_map_enterprise.yaml` não é versionado** no Git público (gitignore). O OSS inclui **`config/governance_framework_map_enterprise.example.yaml`** para lab/testes (`governance.enterprise_map_file`).
-
-Se o `tier` for **pro** e um mapa Enterprise for referenciado, o gerador registra **`Enterprise framework requires enterprise license tier`**, omite esses controles e segue (não falha).
-
-### Config mínima Enterprise
-
-```yaml
-governance:
-  enabled: true
-  tier: enterprise
-  map_file: config/governance_framework_map_pro.example.yaml
-  enterprise_map_file: config/governance_framework_map_enterprise.example.yaml   # lab; arquivo licenciado em produção
-```
-
-Defina `licensing.effective_tier: enterprise` em lab. Mesmo CLI do Pro (`--governance-report`). O template Markdown inclui seções BACEN / PCI-DSS / FEBRABAN só quando o Enterprise está habilitado.
-
-**Exemplos (heurístico — não é avaliação certificada):**
-
-- `LGPD_CPF` em alvo de banco não produtivo → BACEN 4893 Art. 4º (política de segurança cibernética).
-- PII em alvo de API → BACEN 4893 Art. 6º (plano de ação e resposta a incidentes).
-- `CREDIT_CARD` / `PCI_CARD` em qualquer alvo → BACEN 4893 Art. 4º + PCI-DSS Req. 3.4 (tornar o PAN ilegível).
-
-**Aviso:** igual ao Pro — não substitui fiscalização BACEN, auditoria FEBRABAN nem relatório de QSA PCI.
+1. `POST /scan` → guarde o `session_id`.
+1. Consulte `GET /status` até `running` ficar `false`.
+1. Baixe o último relatório: `GET /report` → salve como Excel.
+1. Ou liste as sessões com `GET /list` e baixe uma específica: `GET /reports/<session_id>`.
 
 ---
 
-## Haiku (R1/beta6, x86_64)
+## 4. Configuração: alvos e credenciais
 
-> ⚠️ **Release beta — Haiku OS não é produção.** Data Boar funciona no Haiku R1/beta6, mas o próprio OS é uma release beta. Use apenas em ambientes de teste, avaliação, ou desenvolvimento.
+A aplicação usa **um único** arquivo de config (YAML ou JSON). A API o carrega de:
 
-O **Data Boar** é compatível com **Haiku OS** (R1/beta6 x86_64) via wheelhouse dedicado. Haiku publica wheels Python 3.14 e fornece pacotes pré-construídos para dependências essenciais.
+- Variável de ambiente **`CONFIG_PATH`**, ou
+- **`config.yaml`** no diretório de trabalho do processo.
 
-**Importante:** A validação "instala sem compilar" foi realizada na mesma VM onde os wheels foram compilados. Ela prova que o pip resolve, mas **não testa uma instalação Haiku limpa**. Outro agente deve validar numa VM Haiku limpa em outra sessão.
+A CLI usa o caminho passado em `--config` (ex.: `config.yaml`). No **servidor web**, garanta que o processo tenha `CONFIG_PATH` definida ou seja iniciado num diretório que contenha o `config.yaml`.
 
-### Requisitos do sistema (HaikuPorts)
+### Local e formato do arquivo de config
 
-Instale esses pacotes no Haiku:
-
-```bash
-pkgman install python3_14 python3_14_dev cmake ninja meson \
-  rust_bin libffi_devel openssl3_devel libsqlite3_dev \
-  openblas lapack gfortran omp \
-  hpkg_numpy
-```
-
-| Pacote | Wheels obrigatórios | Fonte |
-| --- | --- | --- |
-| `python3.14` | `data-boar`, todos os pacotes Python | HaikuPorts |
-| `python3_14_dev` | `pydantic-core`, extensões nativas | HaikuPorts |
-| `cmake`, `ninja`, `meson` | `pandas`, `matplotlib`, `scipy`, `scikit-learn` | HaikuPorts |
-| `rust_bin` | `cryptography`, `ruff` | HaikuPorts |
-| `libffi_devel`, `openssl3_devel`, `libsqlite3_dev` | `cffi`, `cryptography`, suporte SQLite | HaikuPorts |
-| `openblas`, `lapack`, `gfortran` | `scipy` (BLAS/LAPACK) | HaikuPorts |
-| `omp` | `scikit-learn` (OpenMP), `pythran` para `scipy` | HaikuPorts |
-| `hpkg_numpy` | `numpy` 2.5.3 (com fix do `ctype.h` do Haiku) | HaikuPorts |
-
-- **`python3.14`**: Interpretador Python.
-- **`pkgman`**: Gerenciador de pacotes do Haiku.
-- **`cmake` / `ninja` / `meson`**: Ferramentas de build para compilação nativa.
-- **`rust_bin`**: Compilador Rust para extensões nativas.
-- **`numpy` (do hpkg)**: O numpy HaikuPorts (2.5.3) resolve o problema dos macros do `ctype.h` (`isalpha`, `isalnum`, etc.) do Haiku que quebramariam o numpy 2.5.4 do PyPI.
-
-### Ambiente virtual com site-packages do sistema
-
-Crie um ambiente virtual que inclua os pacotes do sistema:
-
-```bash
-python3 -m venv --system-site-packages venv
-source venv/bin/activate
-```
-
-**Importante:** Adicione `venv/bin` ao `PATH` para o Meson encontrar o `cython`:
-
-```bash
-export PATH="$(pwd)/venv/bin:$PATH"
-```
-
-### Instalação via wheelhouse
-
-Baixe wheels do wheelhouse Haiku e instale:
-
-```bash
-# Criar diretório do wheelhouse
-mkdir -p ~/haiku-wheelhouse
-cd ~/haiku-wheelhouse
-
-# Download dos wheels (o wheelhouse real será publicado na URL do operador)
-# Use --find-links apontando para o local do wheelhouse Haiku
-pip install --no-index --find-links ~/haiku-wheelhouse data-boar
-
-# Instalar dependências, inclusive pandas, com --no-build-isolation
-# (cython deve estar disponível no PATH)
-pip install --no-index --find-links ~/haiku-wheelhouse pandas --no-build-isolation
-```
-
-**Pacotes disponíveis no wheelhouse Haiku:**
-- Pacotes Python: `data-boar`, `numpy`, `pandas`, `scikit-learn`, `scipy`, `matplotlib`, `pillow`, `cffi`, `cryptography`, `contourpy`, `greenlet`, `kiwisolver`, `lxml`, `markupsafe`, `pyyaml`, `regex`, `rpds-py`, `hypothesis`, `maturin`, `pydantic-core`, `odfpy`, `rapidfuzz`, `red_black_tree_mod`
-- Ferramentas de build: `cython` (necessário para compilação do pandas)
-
-### Executar o demo
-
-Após a instalação, verifique com a demonstração zero-config:
-
-```bash
-python main.py --demo
-```
-
-Isso inicia uma varredura com dados de exemplo e abre o dashboard em `http://127.0.0.1:8088/`.
-
-### Tag de plataforma
-
-O wheelhouse usa a tag de plataforma: `cp314-cp314-haiku_r1~beta6_x86_64`
-
-### Estado atual
-
-**Todos os 23 wheels estão disponíveis** (71 MB, SHA256 conferido). O wheelhouse inclui:
-
-- Pacotes principais: `data-boar`, `numpy`, `pandas`, `scipy`, `scikit-learn`, `matplotlib`, `pillow`, `cffi`, `cryptography`, `contourpy`, `greenlet`, `kiwisolver`, `lxml`, `markupsafe`, `pyyaml`, `regex`, `rpds-py`, `hypothesis`, `maturin`, `pydantic-core`, `odfpy`, `rapidfuzz`, `red_black_tree_mod`
-- Ferramentas de build: `cython` (necessário para compilação do pandas)
-
-A instalação funciona ponta a ponta: `pip install --only-binary=:all: --find-links <wheelhouse> data-boar` conclui em ~69s em um venv limpo.
-
-### Nota de validação
-
-A validação "sem compilação" foi realizada na mesma VM onde os wheels foram compilados. Uma instalação Haiku limpa deve ser testada separadamente.
-
-### Variáveis de ambiente (requisitos específicos do Haiku)
-
-**IMPORTANTE:** Essas variáveis de ambiente devem ser definidas em sessões de shell não-login:
-
-- **`LIBRARY_PATH`**: Deve incluir os caminhos de biblioteca do sistema Haiku quando compilando extensões nativas:
-
-  ```bash
-  export LIBRARY_PATH="/boot/system/lib:$LIBRARY_PATH"
-  ```
-
-- **`PYTHONPATH`**: Quando construindo pandas a partir do código-fonte com `--no-build-isolation`, garanta que os site-packages do venv estejam disponíveis:
-
-  ```bash
-  export PYTHONPATH="$(pwd)/venv/lib/python3.14/site-packages:$PYTHONPATH"
-  ```
-
-**Nota:** Essas variáveis são necessárias para a compilação em tempo de build de extensões nativas no Haiku, particularmente quando construindo `pandas` a partir do código-fonte.
-
-### Armadilhas de build (sessões não-login)
-
-Em sessões de shell não-login (SSH, tmux), essas variáveis podem estar ausentes e causar falhas de build:
-
-- **`LIBRARY_PATH`**: O runtime do Haiku pode não definir isso em shells não-login, causando `KeyError: 'LIBRARY_PATH'` quando extensões tentam localizar bibliotecas. Exporte explicitamente:
-
-  ```bash
-  export LIBRARY_PATH="/boot/system/lib:$LIBRARY_PATH"
-  ```
-
-- **`PYTHONPATH`**: Quando `meson` resolve o Python via `/bin/python3.14`, pode não ver o `Cython` do venv. Construa com `PYTHONPATH` definido:
-
-  ```bash
-  export PYTHONPATH="$(pwd)/venv/lib/python3.14/site-packages:$PYTHONPATH"
-  ```
-
-**Ordem de workaround:** Defina `LIBRARY_PATH` primeiro, depois `PYTHONPATH` quando necessário para builds.
-
----
-
-## 4. Notas sobre configuração
-
-- A aplicação utiliza um único arquivo de configuração (YAML/JSON) com as chaves principais:
-- `targets` – alvos a escanear (bancos, diretórios, APIs, compartilhamentos). Não há limite rígido de alvos por varredura; listas muito grandes (ex.: centenas de bancos ou APIs) podem aumentar tempo e uso de memória—considere um escopo razoável por varredura.
-- `file_scan` – extensões, recursividade, `scan_sqlite_as_db`, `sample_limit` (estilo linhas/TOPN), `file_sample_max_chars` (orçamento de caracteres para `.txt`/`.md` em FS/shares), opcionalmente `scan_compressed` (varrer dentro de arquivos compactados, ex.: zip, tar, 7z — desligado por padrão), limites de tamanho (`max_inner_size`, faixa válida 1 MB–500 MB; padrão 10 MB), falha de `max_inner_size` também registrada em `scan_failures` (`archive_budget_exceeded`) para membro fora de `extensions`, orçamentos agregados anti zip-bomb (`max_members` padrão 1000, `max_total_uncompressed` padrão 1 GiB, `max_expansion_ratio` padrão 200; excedente → `scan_failures` com razão `archive_budget_exceeded`) e `compressed_extensions`, e `file_passwords` (senhas para PDF, Office Open XML — `.docx`, `.pptx`, `.xlsx`, `.xlsm` —, **Excel 97-2003 binário** — `.xls` via `msoffcrypto` `Xls97File` — e **ODF 1.4 `encrypted-package`** — `.odt`, `.ods`, `.odp` com AES-256-GCM + Argon2id). Para suporte a .7z instale o extra opcional: `pip install -e ".[compressed]"`. **Arquivos OpenDocument protegidos por senha no formato ODF 1.4 `encrypted-package` (LibreOffice 24.8+) são decifrados em memória** quando a senha correta é fornecida em `file_passwords`. Variantes antigas de cifragem ODF (ODF 1.2 por entrada AES-256-CBC / Blowfish CFB) permanecem **não suportadas** e registram `decrypt_error` em `scan_failures`. Um ODF cifrado nunca resulta em limpo: senha faltando ou errada, algoritmo não suportado, parâmetros KDF fora dos limites, entrada excessiva ou arquivo corrompido geram falha de scan. Bytes decifrados nunca tocam disco. Para varrer ODFs antigos cifrados, remova a senha antes do scan. Ver [USAGE.md](USAGE.md), seção Global options, para exemplo YAML e estados de falha. **Amostragem em banco (SQL via SQLAlchemy + conector Snowflake):** a leitura por coluna usa `WHERE <coluna> IS NOT NULL` antes do teto de linhas, para colunas esparsas ainda gerarem amostra útil quando existir valor não nulo. Valores distintos são unidos com **U+241F** (símbolo de separador de unidade), não espaços, para regex de PAN só-de-forma não casar anos INTEGER ou IDs sequenciais (#1332 — `connectors/sample_value_dedup.py`). A variável de ambiente opcional **`DATA_BOAR_SQL_SAMPLE_LIMIT`** (inteiro entre **1** e **10000**) **substitui** `file_scan.sample_limit` nesses conectores quando definida — útil em produção sem editar o YAML. Opcional: bloco raiz **`sql_sampling.overrides`** com tetos por **`targets[].name`**, por tabela (`schema.tabela` ou só o nome da tabela) e padrões globais com **`fnmatch`** no nome da tabela (ex.: `*_audit`), nessa ordem, antes de cair no `file_scan.sample_limit`. É possível fatiar overrides em **arquivos** YAML à parte e referenciá-los com **`sql_sampling_file`** (um caminho) e/ou **`sql_sampling_files`** (lista; mesclagem em ordem; o YAML principal por cima ganha em chaves iguais; caminhos relativos ou absolutos têm de resolver **dentro** da pasta do config principal — `..` e absoluto fora dessa pasta são rejeitados). Só **`load_config`** / **`normalize_config(..., config_path=...)`** expandem esses arquivos. Ver exemplo em [USAGE.md](USAGE.md) (Global options). Código: `core/sampling.py` / `core/sampling_policy.py` e `connectors/sql_sampling.py` — `SamplingManager` escolhe um **rótulo de estratégia** por dialeto (e metadados opcionais de tabela); `SQLConnector` / Snowflake / SQLite embutido no filesystem registra esse rótulo **uma vez por tabela** em INFO. Ponto legado: `SqlColumnSampleQueryBuilder.build` gera o mesmo SQL.
-- **Resiliência na amostragem SQL (alvos `type: database`):** o SQL gerado começa com o comentário de linha **`-- Data Boar Compliance Scan`** para rastreio em visões do motor. No alvo você pode definir **`sample_statement_timeout_ms`** ou **`sample_statement_timeout_seconds`** (**`0`** desliga); se omitido, o conector usa **5000 ms** por padrão. Esse orçamento aciona o hint **`/*+ MAX_EXECUTION_TIME(N) */`** no MySQL e **`SET LOCAL statement_timeout`** no PostgreSQL (transação curta por amostra). **No SQL Server não existe hint equivalente** (T-SQL não aceita `OPTION (MAX_EXECUTION_TIME = …)`); o orçamento fica registrado apenas no log de auditoria — para limitar leituras MSSQL use o **`connect_timeout`** do driver e o resource governor lado DBA. A variável de ambiente **`DATA_BOAR_SAMPLE_STATEMENT_TIMEOUT_MS`** sobrescreve o valor. Opcional: **`inter_query_delay_ms`** (pausa entre colunas). Estimativa de tamanho de tabela para modo “tabela grande” vem só de **estatísticas de dicionário** (`connectors/sql_table_row_estimate.py`), sem **`COUNT(*)`** na tabela de negócio.
-- **Aviso (scan_compressed):** Habilitar `scan_compressed: true` pode **aumentar bastante** o tempo de execução, I/O em disco e uso de espaço temporário. Use só quando precisar inspecionar o interior de arquivos compactados; na primeira vez, prefira um escopo menor (ex.: um diretório ou poucos caminhos). O parâmetro **`max_depth`** (padrão **3**, intervalo **0–10**) controla a profundidade máxima de recursão para arquivos aninhados (arquivos dentro de arquivos); `max_depth: 0` desliga a varredura de arquivos aninhados completamente; `max_depth: 1` varre os membros do arquivo superior e permite um nível de aninhamento dentro deles, `max_depth: 2` permite dois níveis, etc. Orçamentos agregados anti zip-bomb (`max_members` padrão 1000, `max_total_uncompressed` padrão 1 GiB de tamanhos declarados, `max_expansion_ratio` padrão 200 = total descomprimido acumulado ÷ **tamanho comprimido do arquivo raiz**) aplicam-se sempre ao varrer arquivos; ver [USAGE.md](USAGE.md). Arquivos aninhados dentro de **zip**, **tar** e **7z** são varridos recursivamente até `max_depth`, com as mesmas regras nos três formatos. A detecção de arquivo aninhado roda **antes** do filtro de conteúdo `extensions` e não consulta `extensions` nem `compressed_extensions`: um arquivo aninhado é aberto mesmo quando sua extensão não está em nenhuma das duas listas. Arquivos aninhados são detectados por **magic bytes** (`zip`, `7z`, `gz`, `bz2`, `xz`); um membro `gz`/`bz2`/`xz` cujo nome termina num sufixo da família tar (`.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tar.xz`, `.txz`) é aberto como tar comprimido, e um membro com nome `*.tar` é aberto como tar (tar não tem magic bytes). Membros com leitor de documento dedicado (`.docx`, `.xlsx`, `.pptx`, `.odt`, `.pdf`, …) só são entregues, com os dados, ao leitor de documento quando a extensão está em `extensions`, em qualquer profundidade, inclusive no limite. Um membro de **zip** que falha ao descomprimir registra **`archive_read_error`** em `scan_failures`, e a varredura segue para o próximo membro. Os membros de zip são descomprimidos em blocos pequenos, contando os bytes reais, porque o tamanho declarado nos cabeçalhos do zip não é confiável: um membro cujo fluxo tem mais bytes que o declarado ou que `max_inner_size`, cifrado ou não, registra **`archive_budget_exceeded`** com o nome do membro, e a varredura segue para o próximo; um fluxo menor que o declarado ou com CRC errado registra `archive_read_error` (`wrong_password` num membro cifrado lido com senha). Um membro `.gz`, `.bz2` ou `.xz` dentro de **zip**, **tar** ou **7z** (por exemplo `data.csv.gz`) é descomprimido como um arquivo só, com o nome sem o sufixo de compressão, e aparece como `outer.zip|data.csv.gz|data.csv`; ele só é lido se a extensão desse nome interno estiver em `extensions`, até `max_inner_size` (um fluxo maior registra `archive_budget_exceeded`), e os orçamentos agregados o contam como qualquer outro membro. O nome interno só define o escopo quando o nome do membro termina de fato em `.gz`, `.bz2` ou `.xz`; um membro reconhecido como comprimido pelos bytes mágicos com outro nome (por exemplo `report.csv`) tem o escopo e o nome no relatório dados por esse nome. Um membro comprimido cujo nome fica fora de `extensions`, inclusive outro arquivo compactado como `x.zip.gz`, não é lido e registra `archive_read_error` com o nome do membro. Um membro ZIP-LZMA com o cabeçalho de propriedades malformado registra `archive_read_error`, e a varredura segue para o próximo membro. Um tar comprimido (`.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tar.xz`, `.txz`), no topo ou aninhado, é descomprimido até o fim antes da leitura dos membros; um fluxo truncado ou corrompido registra **`archive_read_error`**, um fluxo que infla além do que resta de `max_total_uncompressed` ou de tamanho raiz × `max_expansion_ratio` registra **`archive_budget_exceeded`**, e nos dois casos nenhum membro dele é lido. Membros que são arquivos aninhados no limite de profundidade não são reabertos — registra-se `scan_failures` com razão `archive_budget_exceeded` (`max_depth exceeded`) e o membro é devolvido como arquivo opaco. Se a **extensão** sugere um arquivo suportado mas os **magic bytes** discordam, o arquivo **não** é expandido. Em alvos **filesystem** a execução grava `archive_type_mismatch` em `scan_failures`; SMB/WebDAV/SharePoint não expandem e hoje não emitem essa falha. `--content-type-check` **não** altera isso.
-- **`use_content_type` (opt-in):** Quando `true`, o scanner usa um helper de **magic bytes** para que **disfarce simples** (extensão no nome diferente do formato real) não vença só pela extensão: o **nome** pode sugerir um tipo (ex.: `.txt` ou extensão que não é de texto, como `.mp3`) e os **primeiros bytes** revelam outro (ex.: `%PDF-...`). Quem só segue a extensão se engana; com o flag, filesystem e compartilhamentos aplicam o **recorte PDF** (tratar como PDF quando o cabeçalho é PDF) e o **remapeamento de mídia rica** onde existir — ver [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md). Aumenta I/O e CPU por **arquivo**; o padrão é só por extensão. **CLI:** `--content-type-check` força isso numa execução one-shot. **API/dashboard:** `content_type_check: true` no corpo de **`POST /scan`** ou a caixa no dashboard aplica só àquela varredura; o `config.yaml` gravado não é alterado. **Arquivos compactados:** esta flag **não** escolhe o formato do arquivo pelo magic. Com `scan_compressed` ligado, um arquivo cuja **extensão** parece arquivo suportado mas o **magic** discorda (ex.: bytes gzip com nome `.tar.bz2`) **não** é expandido. Alvos **filesystem** gravam `scan_failures` com razão `archive_type_mismatch`; SMB/WebDAV/SharePoint não expandem e hoje não emitem essa falha. Detalhes e exemplos YAML: [USAGE.md](USAGE.md) (seção Global options / file_scan).
-- **Rich media (opt-in, Pro com licensing enforced):** `file_scan.scan_rich_media_metadata: true` lê amostras limitadas de metadados: EXIF de imagens (Pillow), tags de áudio (**mutagen** — `uv pip install -e ".[richmedia]"`) e tags de vídeo com **ffprobe** (binário no `PATH`). `file_scan.scan_image_ocr: true` aciona **Tesseract** numa miniatura limitada (`pytesseract` + pacote do sistema `tesseract-ocr`). Ambas as flags exigem **`rich_media_metadata`** / **`ocr_images`** no `FEATURE_TIER_MAP` (**Pro ou superior**). Lab `licensing.mode: open` continua liberando. **Privacidade:** OCR lê **pixels visíveis**; habilite só onde houver base legal e política clara. Padrão **false** para ambos. `ocr_lang` (padrão `eng`) e `ocr_max_dimension` (padrão 2000, entre 256 e 8000) ajustam o OCR.
-- **Legendas (padrão):** `.srt`, `.vtt`, `.ass`, `.ssa` entram na lista padrão de extensões e são lidas como texto UTF-8 (normalização de tempos), sem flag extra.
-- **Formatos adicionais (Tier 1 “data soup”):** **`.epub`** (ZIP/XHTML, stdlib) permanece Community. **`.parquet`**, **`.feather`**, **`.orc`**, **`.avro`**, **`.dbf`** (`uv pip install -e ".[dataformats]"`) exigem a feature **`data_soup_formats`** (**Pro ou superior** com licensing enforced; OPEN no lab libera). Sem extras ou sem esse degrau, a extração fica vazia nesses binários (análise por caminho/nome continua). Inclua essas extensões em `file_scan.extensions` se usar lista explícita.
-- **Extensão `.doc` (extra opcional `legacy-doc`):** amostra de corpo usa **`mammoth`** quando você instala **`pip install -e ".[legacy-doc]"`** ou `uv sync --extra legacy-doc`. O mammoth mira **OOXML em ZIP** (mesma família que `.docx`); `.doc` **binário Word 97-2003** gera amostra de conteúdo **vazia** e, como não pode ser lido, fica registrado em `scan_failures`. O mesmo vale para outros documentos e formatos de dados: conteúdo ilegível grava `archive_read_error`, e um formato sem leitor instalado grava `missing_optional_dependency`. Veja [TROUBLESHOOTING.pt_BR.md](TROUBLESHOOTING.pt_BR.md) (*Arquivos `.doc` legados*).
-
-**Checagens de limite de arquivo para documentos Office e PDF:** Antes de abrir arquivos Office Open XML (`.docx`, `.xlsx`, `.xlsm`, `.pptx`) ou ODF (`.odt`, `.ods`, `.odp`) com seus respectivos leitores de documento, o conector aplica limites de nível de arquivo ao ZIP subjacente. Primeiro confere os tamanhos declarados; depois descomprime em blocos pequenos cada membro que não é cifrado no zip, contando os bytes reais, e um membro cujo fluxo tem mais bytes que o declarado registra `archive_budget_exceeded` antes de o leitor do documento abrir o arquivo. Qualquer outro erro ao descomprimir um membro (fluxo corrompido, CRC errado, método não suportado) registra esse membro em `scan_failures` (`archive_read_error`), e a checagem segue para o próximo membro: um membro ilegível nunca desliga a checagem dos outros. Só um arquivo que nem abre como ZIP (por exemplo um `.xls` antigo) fica para o leitor do documento. O caminho alternativo de senha de zip do `.pptx` e o leitor de `.epub` leem os membros do mesmo jeito, com o mesmo limite por parte. Para documentos Office, o limite padrão por parte é **200 MiB** (total acumulado também **200 MiB**); um `max_inner_size` configurado explicitamente sobrepõe esse padrão. Para arquivos PDF, apenas **`max_inner_size`** se aplica (via limites de configuração de stream do `pypdf`); os demais limites de arquivo (`max_members`, `max_total_uncompressed`, `max_expansion_ratio`) **não** se aplicam à estrutura do PDF. Os Form XObjects alcançáveis das 5 primeiras páginas são conferidos uma vez cada, também quando `/Resources` ou `/XObject` são objetos indiretos: um form acima de `max_inner_size` em qualquer nível de aninhamento, mais de **32** níveis de aninhamento ou mais de **1000** forms distintos registram `archive_budget_exceeded`. Se qualquer limite é excedido, uma entrada `scan_failures` com razão **`archive_budget_exceeded`** é registrada e o arquivo não é processado adiante. Isso impede que bombas ZIP/PDF contornem limites via o caminho do leitor de documento. Os mesmos limites se aplicam a arquivos aninhados varridos via `scan_compressed`.
-
-**Pré-checagens depois da decifragem e para `.doc` em ZIP:** um arquivo protegido por senha passa pelas mesmas checagens de um arquivo em claro, sobre os bytes decifrados e antes de qualquer biblioteca de documento abri-los. Isso vale para `.docx`, `.xlsx`, `.xlsm`, `.pptx` e para o pacote interno de um ODF 1.4 `encrypted-package`. Um `.doc` que na verdade é um ZIP passa pela mesma checagem antes de o `mammoth` lê-lo.
-
-- Um membro que descompacta além do tamanho declarado ou do limite por parte registra **`archive_budget_exceeded`**. Um membro corrompido registra **`archive_read_error`** e a checagem continua.
-- Um membro ZIP-LZMA cujo `dict_size` passa do teto, o maior entre o limite por parte e 64 MiB (200 MiB por padrão), registra **`archive_read_error`** e o arquivo inteiro é recusado.
-- Um `.xls` decifrado maior que o limite por parte (200 MiB por padrão, ou `max_inner_size`) registra **`archive_budget_exceeded`**.
-- Um `.pptx` ZipCrypto com a senha certa não registra **`encrypted_no_password`**. Sem senha, registra esse motivo uma vez por arquivo. Com senha errada, cada slide que não pôde ser lido registra **`wrong_password`**.
-
-**Extensão `.xls` (binário legado, não OOXML):** A extensão `.xls` **não** é Office Open XML — é o formato binário clássico Word 97-2003 / Excel 97-2003 (OLE2). A checagem de limite de arquivo tenta abri-lo como ZIP (OOXML) e, em caso de `BadZipFile`, pula a checagem de limite e deixa o leitor de documento tentar a amostragem. Arquivos `.xls` binários tipicamente geram conteúdo vazio; só análise por caminho/nome se aplica. Arquivos `.xls` cifrados (Excel 97-2003) **são** decifrados via `msoffcrypto` quando uma senha é fornecida em `file_passwords` (chave `".xls"` ou `"default"`); senha ausente registra `encrypted_no_password` e senha errada registra `wrong_password` em `scan_failures`. Uma planilha (`.xls`, `.xlsb`, ou `.xlsx`/`.xlsm` que não seja um pacote ZIP) maior em disco que `max_inner_size` (200 MiB por padrão) não é aberta: registra `archive_budget_exceeded`.
-
-- **Dicas de esteganografia (opt-in):** `file_scan.scan_for_stego: true`, **`--scan-stego`**, caixa no dashboard ou `scan_for_stego: true` em **`POST /scan`** acrescenta uma linha de **entropia de bytes** em imagens/áudio/vídeo (heurística fraca; não é extração de stego). Mesmo padrão de restauração após a execução que `scan_compressed` / `use_content_type`.
-- `report` – `output_dir` para relatórios/heatmaps; `formats` (padrão `[xlsx]`; inclua `ods` para planilha OpenDocument, que abre no LibreOffice Calc e no SoftMaker PlanMaker); opcionalmente `recommendation_overrides` (lista de mapeamentos por `norm_tag` para Base legal, Risco, Recomendação, Prioridade, Relevante para). Exemplo completo em [USAGE.md](USAGE.md) (seção 4, Global options); exemplo para categorias sensíveis (saúde, religião, política, PEP, raça, sindicato, genético, biométrico, vida sexual) em [USAGE.md#recommendation_overrides](USAGE.md) e abaixo em pt-BR (ver também [SENSITIVITY_DETECTION.pt_BR.md](SENSITIVITY_DETECTION.pt_BR.md)).
-- **`jurisdiction_hints` (opt-in):** notas heurísticas na planilha **Report info** para DPO/advogado quando **metadados dos achados** (nomes de coluna/arquivo/caminho, tags) sugerem possível relevância a **EUA-CA (CCPA/CPRA)**, **Colorado** ou **Japão (APPI)**. Não é conclusão jurídica; taxa alta de falso positivo/negativo. Ative com `report.jurisdiction_hints.enabled: true`, **`--jurisdiction-hint`** na CLI, caixa no dashboard ou `"jurisdiction_hint": true` em **`POST /scan`**. Sub-chaves: `us_ca`, `us_co`, `jp` e limiares `min_score_*`. Não altera níveis de sensibilidade. Detalhes: [USAGE.md](USAGE.md) (Global options / file_scan — mesmo tema em inglês no parágrafo sobre **jurisdiction hints**).
-- **`scan.validate_crypto` / `--validate-crypto` (opt-in):** validação de criptografia forte / controles. Desligado por padrão; sem mudança de comportamento quando off. Ative com `scan.validate_crypto: true`, CLI **`--validate-crypto`**, caixa no dashboard ou `"validate_crypto": true` em **`POST /scan`** / **`POST /scan_database`**. CLI / API / dashboard sobrescrevem o config nessa execução. **Fase 2 + Fase 3 (SQL + Mongo/Redis + SMB + REST/Power BI/Dataverse):** após conectar, probe best-effort de transporte; na Fase 3 (SQL/Mongo/Redis) inferência heurística por **padrão de nome** (contagem por categoria em **Inferred controls** — sem valores nem lista de nomes reais; não é certificação de compliance; exige revisão humana). Resultados em **`crypto_controls_audit`** e planilha Excel **Crypto & controls**. Ver [USAGE.md](USAGE.md) (*Strong crypto / controls*).
-- `api` – porta da API; opcionalmente `require_api_key`, `api_key` ou `api_key_from_env` para exigir chave de API (cabeçalho X-API-Key ou Authorization: Bearer); GET /health permanece público. Opcional **`api.trusted_hosts`** (string ou lista): nomes extras aceitos no cabeçalho Host (sem wildcards). Sempre entram `127.0.0.1`, `localhost`, `testserver` e `api.host` quando definido. Bind `0.0.0.0` **não** acrescenta DNS público. Reinicie `--web` após editar. **Em produção recomenda-se** `require_api_key: true` e chave forte via variável de ambiente (ex.: `api.api_key_from_env: "AUDIT_API_KEY"`) para não armazenar a chave no config. Ver [SECURITY.md](../SECURITY.md).
-- Por padrão, quando você inicia a API via CLI (`python main.py --web ...`), o servidor web faz bind em **`127.0.0.1` (loopback)**. A imagem Docker oficial define `API_HOST=0.0.0.0`, então um `docker run -p 8088:8088` simples escuta em todas as interfaces e **recusa a subida** (código 2), a menos que você exija uma chave de API. O caminho recomendado em container mantém o Data Boar em **`127.0.0.1` sem chave**: rode com `--network host -e API_HOST=127.0.0.1` (Linux) ou publique a porta pelo proxy sidecar do Caddy ([deploy/DEPLOY.pt_BR.md](deploy/DEPLOY.pt_BR.md) §3.1). As mensagens literais de recusa, o ajuste de permissão do `/data` (UID 65532) e o passo a passo da chave (por que, quando, gerar, configurar, usar, trocar, ganhos e perdas) estão em [TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md](ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md) ([EN](ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md)).
-
-- Se você estiver atrás de proxy reverso ou com restrições de rede específicas, ainda pode sobrescrever com `api.host` no config (por exemplo, `0.0.0.0` / `127.0.0.1`) — mas mantenha o padrão seguro em `127.0.0.1` a menos que o runtime esteja explicitamente cercado por regras de rede/Ingress. **`api.host` também é um nome de Host**, não só endereço de bind: clientes que chamam `https://dashboard.example.com` precisam desse nome (ou de um extra em **`api.trusted_hosts`**) mesmo com bind em `127.0.0.1` atrás do proxy. Wildcards em `trusted_hosts` são ignorados. Reinicie `--web` depois de mudar a lista.
-- `sqlite_path` – caminho do banco SQLite com resultados.
-- `scan` – `max_workers` para paralelismo.
-- `timeouts` – timeouts globais para conexões (ex.: `connect_seconds`, `read_seconds`); cada alvo pode sobrescrever com `connect_timeout`, `read_timeout` ou `timeout`. Ver abaixo.
-- `api.workers` – número de workers uvicorn (padrão 1; 2+ para mais requisições concorrentes).
-- Opcionais: **`sql_sampling`** (tetos hierárquicos de amostragem SQL/Snowflake; ver bullet `file_scan` acima e [USAGE.md](USAGE.md)), `ml_patterns_file`, `ml_patterns_files`, `dl_patterns_file`, `regex_overrides_file`, `regex_overrides_files`, `compliance_frameworks`, `sensitivity_detection` (termos ML/DL inline), `learned_patterns` (export de termos classificados), **`pattern_files_encoding`** (encoding dos arquivos de padrões; ver abaixo), **`findings_sink`** (eco pós-scan Pro/Enterprise). Também opcionais: **`notifications.findings_push`** (push SIEM/webhook Pro+, [§5.2](#push-de-achados-siem)) e **`ropa`** (insumos das evidências do RoPA, [§5.3](#53-export-de-evidências-do-ropa-pro)).
-- **Backend DL (extra opcional):** instale com `uv pip install -e ".[dl]"` (`sentence-transformers`). Com termos DL, a confiança combina com o ML. O job de CI **`test-dl`** instala `--extra dl` e exercita `SentenceTransformer.encode()` via `core/dl_backend.py` (não só import). A matriz pytest padrão e o job **`test-extras`** não instalam esse extra.
-- **Pedindo acesso à TI:** Quando for preciso solicitar permissões à equipe de TI (ex.: pastas compartilhadas, contas de banco, tokens de API), solicite o **mínimo** necessário. Veja [OPERATOR_IT_REQUIREMENTS.pt_BR.md](ops/OPERATOR_IT_REQUIREMENTS.pt_BR.md) para o checklist por fonte (somente leitura, sem admin), o que não precisamos e uma breve justificativa, alinhada a zero-trust ou IAM restrito. ([EN](ops/OPERATOR_IT_REQUIREMENTS.md))
-
-### Credenciais a partir do ambiente (segredos fora do config)
-
-Para manter segredos **fora do arquivo de config**, use chaves **`*_from_env`**: o YAML guarda só o **nome** da variável; o valor entra no **ambiente do processo** na subida. Esse é o contrato estável — vaults (Bitwarden hoje; Fase B `@vault:` / vaults corporativos depois) devem **injetar na mesma camada de env**. Ponte opcional: `~/.config/databoar/*.env` + `scripts/databoar-env-load.sh` / `.ps1`. Detalhe: [OPERATOR_CREDENTIALS_FROM_ENV.pt_BR.md](ops/OPERATOR_CREDENTIALS_FROM_ENV.pt_BR.md) ([EN](ops/OPERATOR_CREDENTIALS_FROM_ENV.md)). Bitwarden como fonte humana: [OPERATOR_SECRETS_BITWARDEN.pt_BR.md](ops/OPERATOR_SECRETS_BITWARDEN.pt_BR.md).
-
-Dois requisitos no load (#2086 / #2164), para `pass_from_env`, `password_from_env`, `user_from_env` e `token_from_env`:
-
-- Em alvos **REST**, o **nome** começa com **`DATA_BOAR_`**, **`REST_API_`** ou **`API_`** (#1977). Em alvos não-REST o nome que o operador já usa continua válido.
-- Um nome reservado deste processo é recusado em todo tipo. Listas de host (`allowed_hosts` / `DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS`) só entram com `DATA_BOAR_CREDENTIAL_STRICT=1`.
-
-Nome REST fora do prefixo levanta `ValueError` e o segredo não é copiado. No modo estrito, destino fora da lista também. Exemplo: `pass_from_env: DATABOAR_PG_PASSWORD` com `host: db.example.com`. Com `DATA_BOAR_CREDENTIAL_STRICT=1`, o `allowed_hosts` do YAML só estreita a env `DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS` (host sem porta); lista ausente ou vazia falha fechada. Opt-out de laboratório no modo estrito: `DATA_BOAR_CREDENTIAL_HOSTS_UNRESTRICTED=1`. Veja [SECURITY.pt_BR.md](SECURITY.pt_BR.md).
+- **Local:** qualquer caminho; nomes comuns: `config.yaml`, `config/config.json`. O formato antigo `config/config.json`, com `databases` e `file_scan.directories`, é convertido automaticamente.
+- **Chaves da raiz:** `targets`, `file_scan`, `report`, `api`, `sqlite_path`, `scan`, **`rate_limit`**, **`timeouts`** e, opcionais, **`sql_sampling`** (tetos hierárquicos de linhas para alvos SQL/Snowflake), `ml_patterns_file`, `ml_patterns_files`, `dl_patterns_file`, `regex_overrides_file`, `regex_overrides_files`, `compliance_frameworks`, `sensitivity_detection`, `learned_patterns`, **`pattern_files_encoding`**, **`findings_sink`**, **`notifications.findings_push`** (push para SIEM/webhook, Pro+, [§5.2](#push-de-achados-siem)) e **`ropa`** (insumos das evidências do RoPA, [§5.3](#export-de-evidências-do-ropa-pro)).
 
 ### Config inicial (copiar e colar) e onde começar {#config-inicial-exemplos}
 
@@ -817,7 +635,7 @@ Em **Docker**, comece por **[deploy/config.example.yaml](../deploy/config.exampl
 Dá para **montar a lista de `targets`** a partir de um **CSV canônico** (por exemplo exportado de uma planilha) e gerar um **fragmento YAML** para colar em `targets:` ou salvar em arquivo para revisão. O produto **não** mescla automaticamente com um `config.yaml` existente; o operador revisa e integra manualmente ou com ferramentas próprias.
 
 - **Script:** `uv run python scripts/scope_import_csv.py <arquivo.csv>` imprime YAML no stdout; `-o saida.yaml` grava arquivo. `--no-merge-hint` omite o bloco inicial de comentários.
-- **Coluna obrigatória:** `type` (ex.: `filesystem`, `postgresql`, `mysql`, `database`, `smb`, `nfs`). Cabeçalhos são reconhecidos sem distinção de maiúsculas/minúsculas; espaços viram `_`.
+- **Coluna obrigatória:** `type` (ex.: `filesystem`, `postgresql`, `mysql`, `database`, `smb`, `nfs`). Cabeçalhos são reconhecidos sem distinção de maiúsculas/minúsculas; espaços viram `_`. O separador pode ser `,` ou `;`, detectado pela linha de cabeçalho. Uma `port` inválida interrompe a importação e indica a linha.
 - **Colunas usuais:** `name`, `path`, `host`, `port`, `database`, `driver`, `user`, `pass_from_env`, `user_from_env`, `share`, `domain`, `export_path`, `recursive`, além de breadcrumbs opcionais: `asset_id`, `hostname`, `ip`, `tags` (vários valores com `|` ou `;`), `path_hints`, `port_hints`, `source_system`, `source_export_type`, `confidence`. Metadados opcionais ficam em `scope_import` em cada alvo.
 - **Segredos:** Prefira `pass_from_env` / `user_from_env` no CSV; **não** coloque senhas reais no arquivo.
 - **Privacidade:** Exportações podem listar infraestrutura sensível — trate como config (permissões, evite commit acidental). Ver [SECURITY.md](../SECURITY.md).
@@ -842,19 +660,72 @@ regex_overrides_file: docs/compliance-samples/compliance-sample-uk_gdpr.yaml
 ml_patterns_file: docs/compliance-samples/compliance-sample-pipeda.yaml
 ```
 
-**Padrões regex customizados:** Para a aplicação se atentar a **novos valores possivelmente pessoais ou sensíveis** (ex.: RG, placa, número de plano de saúde), defina **`regex_overrides_file`** no config com o caminho de um arquivo YAML/JSON contendo uma lista de `{ name, pattern, norm_tag }`. O detector aplica cada padrão ao nome da coluna e ao texto amostrado; qualquer match é reportado com sensibilidade HIGH (ou MEDIUM em contexto de letras/cifras). Formato e exemplos (RG, placa, CEP, telefone EUA, etc.): [SENSITIVITY_DETECTION.pt_BR.md#padrões-regex-customizados-detectar-novos-dados-pessoaissensíveis](SENSITIVITY_DETECTION.pt_BR.md#padrões-regex-customizados-detectar-novos-dados-pessoaissensíveis) (pt-BR) · [SENSITIVITY_DETECTION.md#custom-regex-patterns-detecting-new-personalsensitive-values](SENSITIVITY_DETECTION.md#custom-regex-patterns-detecting-new-personalsensitive-values) (EN). Para **múltiplas regulamentações e exemplos de configuração** (embutidas: LGPD, GDPR, CCPA, HIPAA, GLBA; extensibilidade para UK GDPR, PIPEDA, POPIA, APPI, PCI-DSS ou custom) e ajuda com ajuste fino, veja [COMPLIANCE_FRAMEWORKS.pt_BR.md](COMPLIANCE_FRAMEWORKS.pt_BR.md) ([EN](COMPLIANCE_FRAMEWORKS.md)).
+### Credenciais a partir do ambiente (segredos fora do config)
 
-**Outras regulamentações e amostras de conformidade:** Amostras de config prontas para **UK GDPR**, **EU GDPR**, **Benelux**, **PIPEDA**, **POPIA**, **APPI**, **PCI-DSS** e outras regiões estão em [compliance-samples/](compliance-samples/). Defina `regex_overrides_file` / `ml_patterns_file`, as chaves no plural, ou `compliance_frameworks`. O `recommendation_overrides` da amostra é injetado em `report.recommendation_overrides` automaticamente. Lista completa, o que vai onde e como usar: [COMPLIANCE_FRAMEWORKS.pt_BR.md – Amostras de conformidade](COMPLIANCE_FRAMEWORKS.pt_BR.md#amostras-de-conformidade) ([EN](COMPLIANCE_FRAMEWORKS.md#compliance-samples)).
+Para manter segredos **fora do arquivo de config**, use chaves **`*_from_env`**: o YAML guarda só o **nome** da variável; o valor entra no **ambiente do processo** na subida. Esse é o contrato estável — vaults (Bitwarden hoje; Fase B `@vault:` / vaults corporativos depois) devem **injetar na mesma camada de env**. Ponte opcional: `~/.config/databoar/*.env` + `scripts/databoar-env-load.sh` / `.ps1`. Detalhe: [OPERATOR_CREDENTIALS_FROM_ENV.pt_BR.md](ops/OPERATOR_CREDENTIALS_FROM_ENV.pt_BR.md) ([EN](ops/OPERATOR_CREDENTIALS_FROM_ENV.md)). Bitwarden como fonte humana: [OPERATOR_SECRETS_BITWARDEN.pt_BR.md](ops/OPERATOR_SECRETS_BITWARDEN.pt_BR.md).
 
-**Aceleração do estágio de regex em Rust (#1414 / observabilidade #1411–#1412):** a direção de produto é que `boar_fast_filter` **executa o mesmo estágio de casamento de regex** do `SensitivityDetector` (built-ins + YAML / plugins), com veredito equivalente onde os motores batem — **não** um prefiltro que pula lotes não suspeitos antes do ML/DL, e **não** um latch de zero-regressão (sem skip → latch não se aplica). Forma de aceite **B** ([ADR 0083](adr/ADR-0083-rust-regex-stage-superset-accept-form-b.md)): ``findings(Rust) ⊇ findings(Python)`` com extras atribuíveis. Em tiers pagos, sem o wheel o caminho cai no OpenCore em Python puro (PyPI não traz a extensão Rust; ver [TROUBLESHOOTING.md](TROUBLESHOOTING.md)). O **regex determinístico** (built-in + `regex_overrides_file` / amostras) continua o catálogo de domínio aberto em [compliance-samples/](compliance-samples/). Status do motor: ``--prefilter-status``, linhas WARN/OK de ``--validate-config``, ``GET /status`` → ``detection_prefilter``, ou ``detection_prefilter`` em ``scan_manifest_*.yaml`` (#1412). Superfícies **só de observabilidade** — não mudam achados por si. Detalhe EN: [USAGE.md](USAGE.md) (*Sensitivity detection*).
+Dois requisitos no load (#2086 / #2164), para `pass_from_env`, `password_from_env`, `user_from_env` e `token_from_env`:
 
-**Checklist ao usar arquivo de amostra de compliance:**
+- Em alvos **REST**, o **nome** começa com **`DATA_BOAR_`**, **`REST_API_`** ou **`API_`** (#1977). Em alvos não-REST o nome que o operador já usa continua válido.
+- Um nome reservado deste processo é recusado em todo tipo. Listas de host (`allowed_hosts` / `DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS`) só entram com `DATA_BOAR_CREDENTIAL_STRICT=1`.
 
-1. **Confirmar** que `report.recommendation_overrides` após o load inclui as linhas da amostra (automático). Acrescente linhas inline só se o texto da amostra não servir — antes, pular a cópia manual fazia a aba **Recomendações** cair só no texto genérico.
-1. **Revisar** entradas `regex` opcionais; padrões regionais com dígitos podem gerar ruído em texto amplo (veja [SENSITIVITY_DETECTION.pt_BR.md](SENSITIVITY_DETECTION.pt_BR.md#padrões-genéricos-de-dígitos-e-escopo-de-falso-positivo)).
-1. **Ordenar** linhas extras de `recommendation_overrides` com `norm_tag_pattern` **mais específico** **antes** de substrings genéricas (ex.: **UK GDPR** antes de **GDPR**). O casamento usa **primeira entrada** (semântica de substring). Com vários frameworks, coloque ids mais específicos primeiro em `compliance_frameworks` quando as tags puderem se sobrepor como substring.
+Nome REST fora do prefixo levanta `ValueError` e o segredo não é copiado. No modo estrito, destino fora da lista também. Exemplo: `pass_from_env: DATABOAR_PG_PASSWORD` com `host: db.example.com`. Com `DATA_BOAR_CREDENTIAL_STRICT=1`, o `allowed_hosts` do YAML só estreita a env `DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS` (host sem porta); lista ausente ou vazia falha fechada. Opt-out de laboratório no modo estrito: `DATA_BOAR_CREDENTIAL_HOSTS_UNRESTRICTED=1`. Veja [SECURITY.pt_BR.md](SECURITY.pt_BR.md).
 
-**Exemplo `recommendation_overrides` para categorias sensíveis (LGPD Art. 5 II, 11; GDPR Art. 9):** Você pode adicionar entradas para que achados de saúde, religião, política, PEP, raça, sindicato, genético, biométrico e vida sexual tenham Base legal, Risco e Prioridade corretos na aba Recomendações. Exemplo (inglês): [USAGE.md](USAGE.md). Em pt-BR, use os mesmos `norm_tag_pattern` (ex.: `health`, `religious`, `political`, `PEP`, `race`, `union`, `genetic`, `biometric`, `sex life`) e preencha `base_legal`, `risk`, `recommendation`, `priority`, `relevant_for` conforme sua política. Ver [SENSITIVITY_DETECTION.pt_BR.md](SENSITIVITY_DETECTION.pt_BR.md).
+### Detecção de sensibilidade: termos de treino de ML e DL
+
+As **palavras de treino de ML e DL** ficam no config principal (inline) ou em arquivos YAML/JSON separados. O pipeline é **híbrido**: regex → ML (TF-IDF + RandomForest) → DL opcional (embeddings de sentença + classificador). Os termos de ML e de DL usam o mesmo formato: uma lista de `{ text, label }`, com `label` = `sensitive` ou `non_sensitive`.
+
+**Aceleração do estágio de regex em Rust (#1414 / observabilidade #1411–#1412):** a direção do produto é que o `boar_fast_filter` **execute o mesmo estágio de regex** do `SensitivityDetector` (padrões embutidos + YAML / plugins), com vereditos equivalentes onde os motores casam. Ele **não** é um pré-filtro que pula lotes não suspeitos antes de ML/DL, e **não** é uma trava de zero regressão (sem pulo, a trava não se aplica). Forma de aceite **B** ([ADR 0083](adr/ADR-0083-rust-regex-stage-superset-accept-form-b.md)): ``findings(Rust) ⊇ findings(Python)``, com extras atribuíveis. Nos planos pagos, quando o wheel não está presente, o caminho volta ao OpenCore em Python puro (o PyPI nunca entrega a extensão Rust; veja [TROUBLESHOOTING.pt_BR.md](TROUBLESHOOTING.pt_BR.md)). O **regex determinístico** (embutido + `regex_overrides_file` / amostras de conformidade) continua sendo o catálogo aberto em [compliance-samples/](compliance-samples/). Confira o estado do motor com ``--prefilter-status``, com as linhas WARN/OK de ``--validate-config``, com ``GET /status`` → ``detection_prefilter`` ou com ``detection_prefilter`` em ``scan_manifest_*.yaml`` (#1412). Essas superfícies são **só observabilidade**: não mudam achados por si.
+
+- **Arquivos:** `ml_patterns_file`, `dl_patterns_file` – caminhos de YAML/JSON com uma lista de `{ text, label }`.
+- **Inline:** `sensitivity_detection.ml_terms`, `sensitivity_detection.dl_terms` – mesma estrutura; quando preenchidos, prevalecem sobre o arquivo correspondente.
+- **Backend de DL:** opcional; instale com `uv pip install -e ".[dl]"`. Com o extra instalado e termos de DL fornecidos, a confiança é combinada com a do ML, para melhor detecção semântica. O job **`test-dl`** do GitHub Actions instala `--extra dl` e executa de fato `SentenceTransformer.encode()` por `core/dl_backend.py` (não só o import). O pytest padrão e o job **`test-extras`** não instalam esse extra.
+- **Redução de falso negativo (opcional):** `sensitivity_detection.medium_confidence_threshold` (padrão 40, faixa 1–69) ajusta com que facilidade pontuações limítrofes de ML/DL viram **MEDIUM**; `detection.persist_low_id_like_for_review` (padrão false) faz o conector SQL gravar colunas **LOW** com cara de identificador na aba **Suggested review (LOW)** do Excel. Veja [SENSITIVITY_DETECTION.pt_BR.md](SENSITIVITY_DETECTION.pt_BR.md).
+
+**Descrição completa e exemplos:** [SENSITIVITY_DETECTION.pt_BR.md](SENSITIVITY_DETECTION.pt_BR.md) (pt-BR) · [SENSITIVITY_DETECTION.md](SENSITIVITY_DETECTION.md) (EN).
+
+#### Formatos de CNPJ (legado numérico e alfanumérico)
+
+Para o **CNPJ** brasileiro, o detector inclui dois padrões regex embutidos:
+
+- `LGPD_CNPJ` – formato **legado, apenas numérico** (14 dígitos, pontuação opcional `./-/`: `XX.XXX.XXX/XXXX-XX`).
+- `LGPD_CNPJ_ALNUM` – formato **alfanumérico** em que as 12 primeiras posições podem conter `A–Z` ou `0–9`, e as duas últimas posições permanecem dígitos (check digits); a pontuação é opcional nos mesmos lugares.
+
+Ambos usam o mesmo `norm_tag` (`LGPD Art. 5`). Nesta etapa a detecção é apenas por **compatibilidade de formato** (sem validação de dígito verificador); veja [SENSITIVITY_DETECTION.pt_BR.md](SENSITIVITY_DETECTION.pt_BR.md#formatos-de-cnpj-brasil-numérico-legado-e-alfanumérico) para detalhes e para saber como estender/substituir padrões via `regex_overrides_file`.
+
+#### Imagem ou documento em colunas SQL (`detection.image_blob`)
+
+Com **`detection.image_blob`** habilitado, o conector SQL registra achados **MEDIUM** quando a amostra de uma coluna parece guardar imagem ou PDF — em coluna **binária** (BLOB, BYTEA, VARBINARY, IMAGE e tipos equivalentes) ou como **base64** (incluindo data URIs) em colunas de texto. A varredura lê no máximo um **prefixo** de cada célula (magic bytes). **Não** executa OCR e **não** grava bytes decodificados em log nem no banco de auditoria. Leitura completa de pixels ou documento fica no escopo **#2363**.
+
+**Padrão:** `enabled: false` (sem probes SQL extras de prefixo; amostragem de texto inalterada).
+
+```yaml
+detection:
+  image_blob:
+    enabled: false          # true para sondar colunas binárias e prefixos base64
+    sampling_rows: 5        # 1–50 linhas por coluna binária (só prefixo)
+    base64_min_chars: 100   # 64–150; tamanho mínimo da sequência base64 na amostra
+```
+
+**Padrões de achado:** `IMAGE_BLOB_IN_COLUMN` (prefixo binário), `IMAGE_BASE64_IN_COLUMN` (prefixo decodificado da amostra de texto já existente). O **`norm_tag`** lista os tipos detectados (`jpeg`, `png`, `pdf`, …) e deixa explícito que o conteúdo não foi lido.
+
+**Motores:** SQL de prefixo para SQLite, PostgreSQL, MySQL/MariaDB, Microsoft SQL Server e Oracle. O lab smoke inclui a tabela `lab_image_blob` em PostgreSQL, MariaDB, MSSQL e Oracle XE (`deploy/lab-smoke-stack/init/*/04_lab_image_blob.sql`). **MySQL** puro compartilha o builder com MariaDB nos testes unitários, mas não entra no compose padrão do lab.
+
+**Corpus SQLite sintético (sem contêiner):** `uv run python scripts/generate_synthetic_image_blob_db.py --output /caminho/synth.sqlite --force` e aponte um alvo `sqlite` a esse arquivo com `detection.image_blob.enabled: true`.
+
+**Demo local:** `deploy/demo-local/config.demo-local.yaml` liga a chave no PostgreSQL do pacote; o ensaio em `deploy/demo-local/rehearsal.py` valida `lab_image_blob.foto_documento` e `lab_image_blob.foto_b64`.
+
+### Padrões regex próprios (novos valores pessoais/sensíveis)
+
+Para detectar **novos valores possivelmente pessoais ou sensíveis** (ex.: RG, placa de veículo, número do plano de saúde), acrescente padrões regex próprios. No config principal, aponte **`regex_overrides_file`** para um arquivo YAML ou JSON com uma lista de `{ name, pattern, norm_tag }`. O detector compara cada padrão com o nome da coluna e com o texto da amostra; qualquer correspondência é reportada com sensibilidade HIGH. O seu arquivo acrescenta ou substitui padrões embutidos (CPF, CNPJ, e-mail, telefone, SSN, cartão de crédito, datas). **Formato e exemplos:** [SENSITIVITY_DETECTION.pt_BR.md](SENSITIVITY_DETECTION.pt_BR.md#padrões-regex-customizados-detectar-novos-dados-pessoaissensíveis) ([EN](SENSITIVITY_DETECTION.md#custom-regex-patterns-detecting-new-personalsensitive-values)). Para **várias regulações e configuração de exemplo** (embutidas: LGPD, GDPR, CCPA, HIPAA, GLBA; extensível a UK GDPR, PIPEDA, POPIA, APPI, PCI-DSS ou normas próprias) e para ajuda com o ajuste, veja [COMPLIANCE_FRAMEWORKS.pt_BR.md](COMPLIANCE_FRAMEWORKS.pt_BR.md) ([EN](COMPLIANCE_FRAMEWORKS.md)).
+
+**Outras regulações e amostras de conformidade:** há configs de exemplo prontas para **UK GDPR**, **EU GDPR**, **Benelux**, **PIPEDA**, **POPIA**, **APPI**, **PCI-DSS** e outras regiões em [compliance-samples/](compliance-samples/). Defina `regex_overrides_file` / `ml_patterns_file`, as chaves de lista no plural ou `compliance_frameworks`. Os `recommendation_overrides` da amostra entram automaticamente em `report.recommendation_overrides`. Lista completa, o que vai em cada lugar e como usar: [COMPLIANCE_FRAMEWORKS.pt_BR.md – Amostras de conformidade](COMPLIANCE_FRAMEWORKS.pt_BR.md#amostras-de-conformidade) ([EN](COMPLIANCE_FRAMEWORKS.md#compliance-samples)).
+
+**Checklist ao usar um arquivo de amostra de conformidade:**
+
+1. **Confirme** que `report.recommendation_overrides`, depois da carga, inclui as linhas da amostra (é automático). Só acrescente linhas inline se quiser outro texto; antes, a aba **Recommendations** caía no texto genérico quando essa cópia manual era esquecida.
+1. **Revise** as entradas `regex` opcionais; padrões regionais só de dígitos podem gerar ruído em texto livre (veja [SENSITIVITY_DETECTION.pt_BR.md](SENSITIVITY_DETECTION.pt_BR.md#padrões-genéricos-de-dígitos-e-escopo-de-falso-positivo)).
+1. **Ordene** os `recommendation_overrides` inline extras de modo que os `norm_tag_pattern` **mais específicos** venham **antes** dos mais amplos (ex.: **UK GDPR** antes de **GDPR**). Vale a **primeira correspondência** (por substring). Com vários frameworks, liste primeiro em `compliance_frameworks` os ids mais específicos quando as tags puderem se sobrepor como substring.
 
 ### Rate limiting e segurança contra abuso
 
@@ -1023,40 +894,7 @@ A API web e o dashboard enviam **cabeçalhos de segurança** em toda resposta (v
 - **CSP padrão:** Scripts e estilos são permitidos da origem da aplicação (`'self'`). O dashboard carrega o Chart.js do **CDN jsDelivr** (`<https://cdn.jsdelivr.ne>t`), permitido por padrão para o gráfico “Progress over time”. Uma quantidade mínima de script inline é usada para os dados do gráfico; o restante da lógica do dashboard fica em `/static/dashboard.js`.
 - **CSP mais restrito:** Para remover `'unsafe-inline'` (ex.: perfil de alta segurança), você pode definir um CSP mais restrito no **proxy reverso** (sobrescrevendo o cabeçalho da aplicação) ou usar um toggle de env/config se a aplicação passar a oferecer um no futuro. Com CSP mais restrito, todo script e estilo deve vir de origens permitidas (`'self'` e o CDN); qualquer script inline restante nos templates precisaria ser refatorado para arquivos externos. Veja [SECURITY.md](../SECURITY.md) e [docs/deploy/DEPLOY.pt_BR.md](deploy/DEPLOY.pt_BR.md) ([EN](deploy/DEPLOY.md)) (Security and hardening) para endurecimento de implantação (Docker, Kubernetes, proxy reverso).
 
-Para detalhes de todos os campos e exemplos completos, consulte `README.md` e `docs/USAGE.md` (inglês), que são as referências canônicas.
-
 **Produção atrás de proxy reverso (nginx, Traefik, Caddy):** A aplicação se comporta corretamente atrás de NAT, load balancer ou proxy reverso. Quando o TLS for terminado no proxy, defina **X-Forwarded-Proto: https** para que os cabeçalhos de segurança (ex.: HSTS) funcionem. Veja [SECURITY.md](../SECURITY.md) para os cabeçalhos HTTP de segurança.
-
-#### Formatos de CNPJ (legado numérico e alfanumérico)
-
-Para o **CNPJ** brasileiro, o detector inclui dois padrões regex embutidos:
-
-- `LGPD_CNPJ` – formato **legado, apenas numérico** (14 dígitos, pontuação opcional `./-/`: `XX.XXX.XXX/XXXX-XX`).
-- `LGPD_CNPJ_ALNUM` – formato **alfanumérico** em que as 12 primeiras posições podem conter `A–Z` ou `0–9`, e as duas últimas posições permanecem dígitos (check digits); a pontuação é opcional nos mesmos lugares.
-
-Ambos usam o mesmo `norm_tag` (`LGPD Art. 5`). Nesta etapa a detecção é apenas por **compatibilidade de formato** (sem validação de dígito verificador); veja [SENSITIVITY_DETECTION.pt_BR.md](SENSITIVITY_DETECTION.pt_BR.md#formatos-de-cnpj-brasil-numérico-legado-e-alfanumérico) para detalhes e para saber como estender/substituir padrões via `regex_overrides_file`.
-
-#### Imagem ou documento em colunas SQL (`detection.image_blob`)
-
-Com **`detection.image_blob`** habilitado, o conector SQL registra achados **MEDIUM** quando a amostra de uma coluna parece guardar imagem ou PDF — em coluna **binária** (BLOB, BYTEA, VARBINARY, IMAGE e tipos equivalentes) ou como **base64** (incluindo data URIs) em colunas de texto. A varredura lê no máximo um **prefixo** de cada célula (magic bytes). **Não** executa OCR e **não** grava bytes decodificados em log nem no banco de auditoria. Leitura completa de pixels ou documento fica no escopo **#2363**.
-
-**Padrão:** `enabled: false` (sem probes SQL extras de prefixo; amostragem de texto inalterada).
-
-```yaml
-detection:
-  image_blob:
-    enabled: false          # true para sondar colunas binárias e prefixos base64
-    sampling_rows: 5        # 1–50 linhas por coluna binária (só prefixo)
-    base64_min_chars: 100   # 64–150; tamanho mínimo da sequência base64 na amostra
-```
-
-**Padrões de achado:** `IMAGE_BLOB_IN_COLUMN` (prefixo binário), `IMAGE_BASE64_IN_COLUMN` (prefixo decodificado da amostra de texto já existente). O **`norm_tag`** lista os tipos detectados (`jpeg`, `png`, `pdf`, …) e deixa explícito que o conteúdo não foi lido.
-
-**Motores:** SQL de prefixo para SQLite, PostgreSQL, MySQL/MariaDB, Microsoft SQL Server e Oracle. O lab smoke inclui a tabela `lab_image_blob` em PostgreSQL, MariaDB, MSSQL e Oracle XE (`deploy/lab-smoke-stack/init/*/04_lab_image_blob.sql`). **MySQL** puro compartilha o builder com MariaDB nos testes unitários, mas não entra no compose padrão do lab.
-
-**Corpus SQLite sintético (sem contêiner):** `uv run python scripts/generate_synthetic_image_blob_db.py --output /caminho/synth.sqlite --force` e aponte um alvo `sqlite` a esse arquivo com `detection.image_blob.enabled: true`.
-
-**Demo local:** `deploy/demo-local/config.demo-local.yaml` liga a chave no PostgreSQL do pacote; o ensaio em `deploy/demo-local/rehearsal.py` valida `lab_image_blob.foto_documento` e `lab_image_blob.foto_b64`.
 
 ### Alvos: bancos de dados
 
@@ -1116,14 +954,17 @@ targets:
     host: "127.0.0.1"
     port: 6379
     # pass: "secret"                 # AUTH opcional
+    # user: "scanner"                # usuário ACL opcional (Redis 6+)
     allow_private_networks: true     # obrigatório em loopback / RFC1918 (mesma guarda SSRF dos outros alvos TCP)
 ```
 
 Instale o extra opcional: `uv pip install -e ".[nosql]"`.
 
-**O que é varrido:** `SCAN` coleta até **`file_scan.sample_limit`** chaves (padrão do engine **5** se a chave YAML for omitida). Os **nomes** nessa janela entram juntos como contexto **compartilhado** para detecção por nome. Se o nome da chave permanecer **LOW** (e não for o padrão de revisão sugerida), o conector amostra o **payload** pelo **`TYPE`** do Redis: **string** `GET`, **hash** `HSCAN`, **list** `LRANGE`, **set** `SSCAN`, **zset** `ZRANGE`, **stream** `XRANGE`. Outros tipos **não** viram `unreachable`; entram em **`scan_failures`** com razão **`redis_value_not_sampled`** e detalhe JSON (`keys_discovered`, `keys_name_classified`, `values_sampled`, `value_not_sampled_by_type`). Preview do valor: `str(raw)[:500]`. Achados usam `table_name="keys"` e `column_name=<chave>`.
+**O que é varrido:** `SCAN` coleta até **`file_scan.sample_limit`** chaves (padrão do engine **5** se a chave YAML for omitida). Os **nomes** nessa janela entram juntos como contexto **compartilhado** para detecção por nome. Se o nome da chave permanecer **LOW** (e não for o padrão de revisão sugerida), o conector amostra o **payload** pelo **`TYPE`** do Redis: **string** `GETRANGE` (primeiros 2000 bytes), **hash** `HSCAN`, **list** `LRANGE`, **set** `SSCAN`, **zset** `ZRANGE`, **stream** `XRANGE`. Outros tipos **não** viram `unreachable`; entram em **`scan_failures`** com razão **`redis_value_not_sampled`** e detalhe JSON (`keys_discovered`, `keys_name_classified`, `values_sampled`, `value_not_sampled_by_type`). Preview do valor: `str(raw)[:500]`. Achados usam `table_name="keys"` e `column_name=<chave>`.
 
 **Restrição:** **não há chave YAML** para `value_sample_limit`. O engine passa `sample_limit` de `file_scan` e deixa a amostragem de payload no padrão do construtor (**100**). Pin TCP/SSRF é o mesmo dos outros conectores de saída.
+
+**MongoDB (`driver: mongodb`, mesmo extra):** cada campo é varrido só com os próprios valores, inclusive campos aninhados e itens de lista, e aparece pelo caminho com pontos (`address.city`). Uma chave que já é um dado, como um e-mail ou um número longo, aparece como `*` no caminho, e o texto dela é varrido. São lidos no máximo **1000** campos por coleção; acima disso, `scan_failures` recebe `limit_reached`. Uma coleção que não pode ser lida é registrada (`permission_denied` ou `error`), e a varredura segue para a próxima.
 
 ### Alvos: filesystem
 
@@ -1137,6 +978,8 @@ Instale o extra opcional: `uv pip install -e ".[nosql]"`.
 ```
 
 Sem credenciais. Usa as chaves de `file_scan` (extensões, recursividade, `scan_sqlite_as_db`, `sample_limit`, `file_sample_max_chars`) do config.
+
+**O que é registrado quando um arquivo não pode ser lido:** cada caso vira uma linha em `scan_failures`; assim, nunca parece um resultado limpo. Conteúdo ilegível ou corrompido registra `archive_read_error`; leitor ausente registra `missing_optional_dependency`; caminho que o processo não consegue ler registra `permission_denied`; arquivos cifrados registram `encrypted_no_password` ou `wrong_password`. Veja [TROUBLESHOOTING.pt_BR.md](TROUBLESHOOTING.pt_BR.md) (*Dicas rápidas por motivo de falha*).
 
 ### Alvos: APIs (REST) — Basic, Bearer, OAuth2, custom
 
@@ -1395,7 +1238,9 @@ Leitura somente (**listagem + GET**) em **um único bucket**, depois o mesmo pip
 
 Para **só AWS**, use `driver: s3` (virtual-hosted; não defina `endpoint_url` nem `addressing_style` nesse driver).
 
-O tipo `object_storage` usa **um driver por provedor**; os drivers entregues são `s3` e `s3_compatible`.
+O tipo `object_storage` usa **um driver por provedor**; os drivers entregues são `s3`, `s3_compatible` e `azure_blob`.
+
+**Leitura dos objetos:** cada objeto passa pelo mesmo pipeline `file_scan` de um arquivo local, com os mesmos limites (`max_inner_size`, `max_members`, `max_total_uncompressed`, `max_expansion_ratio`) e as mesmas `file_passwords`. Um objeto baixado mas não lido por inteiro registra `extract_failed`, com o motivo nos detalhes, e não conta como varrido; os achados já feitos são mantidos.
 
 ### Exemplo — Amazon S3 (testado contra o serviço AWS real com dados sintéticos)
 
@@ -1430,7 +1275,7 @@ Um SAS de container com somente leitura e listagem (`sp=rl`, `sr=c`) é a creden
     sas_token_from_env: DATA_BOAR_AZURE_SAS_TOKEN
 ```
 
-Menor privilégio: um SAS de container com apenas leitura (`r`) e listagem (`l`) basta para a varredura e é mais seguro que a chave da conta, pois não permite sobrescrever nem excluir dados quando assim restrito. O SAS deve usar somente HTTPS e ter data de expiração. Hoje só o SAS funciona. `account_key_from_env` (Shared Key) tem um defeito conhecido na assinatura, e a Azure recusa o acesso ([#2369](https://github.com/DataBoar/data-boar/issues/2369)); Entra ID ainda não é suportado ([#2368](https://github.com/DataBoar/data-boar/issues/2368)).
+Menor privilégio: um SAS de container com apenas leitura (`r`) e listagem (`l`) basta para a varredura e é mais seguro que a chave da conta, pois não permite sobrescrever nem excluir dados quando assim restrito. O SAS deve usar somente HTTPS e ter data de expiração. Só o SAS foi testado contra o serviço real. `account_key_from_env` (Shared Key) não foi verificado contra a Azure ([#2369](https://github.com/DataBoar/data-boar/issues/2369)); Entra ID ainda não é suportado ([#2368](https://github.com/DataBoar/data-boar/issues/2368)).
 
 **Testado contra o Azure Blob Storage real em 2026-11-25** (sessão `882f4d7642da_20261125_172825`, ver [#2312](https://github.com/DataBoar/data-boar/issues/2312#issuecomment-7177171006)) apenas com dados sintéticos, usando SAS de container com `sp=rl`, `sr=c` e `spr=https` no container alvo. Defina `prefix:` quando o SAS ou o escopo de listagem exigir. Valide na sua conta antes de produção.
 
@@ -1593,7 +1438,7 @@ Leitor somente leitura do Microsoft 365 via Graph. Tier **Enterprise**. Instala�
 **Todas as chaves acima são obrigatórias, exceto `auth.token_cache_path`; não há default em lugar nenhum** (nem no código, nem no carregador de configuração). Chave ausente para o alvo antes de qualquer chamada de rede com `config_error` "required key `<chave>` is missing (sharepoint_online has no defaults)"; valor inválido falha do mesmo jeito e cita a chave (por exemplo "graph.base_url must be an https URL with a path and no port, userinfo, query or fragment"). A única exceção é o par `root_folder` / `root_folder_id`: exatamente um deles. Os valores mostrados são os da nuvem global da Microsoft ([implantações nacionais do Graph](https://learn.microsoft.com/en-us/graph/deployments)); para outra nuvem, ver [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md#microsoft-365-via-graph). O `--validate-config` também informa as chaves ausentes.
 
 - **Entrada:** device code OAuth, cliente público, **sem client secret**. O leitor escreve o endereço de verificação e o código na saída de erro padrão.
-- **Filtro de nome e profundidade:** `include_names` lista nomes exatos de arquivo, com diferença entre maiúsculas e minúsculas; qualquer outro arquivo não é baixado, não gera achado e não aparece no `list_scope()`, e um nome parecido (`A.txt`, `a.txt.bak`, `xa.txt`) não casa. `[]` significa sem filtro de nome e precisa ser escrito explicitamente. `max_depth: 1` lê só os arquivos diretos de `root_folder` e nunca entra em subpasta.
+- **Filtro de nome e profundidade:** `include_names` lista nomes exatos de arquivo, com diferença entre maiúsculas e minúsculas; qualquer outro arquivo não é baixado, não gera achado e não aparece no `list_scope()`, e um nome parecido (`A.txt`, `a.txt.bak`, `xa.txt`) não casa. `[]` significa sem filtro de nome e precisa ser escrito explicitamente. `max_depth: 1` lê só os arquivos diretos de `root_folder` e nunca entra em subpasta. Itens deixados de fora por `max_depth` são registrados como `limit_reached`, com a contagem.
 - **Hosts de download:** em 17/11/2026, uma sonda num OneDrive pessoal viu o `/content` responder `302` com `Location` em `my.microsoftpersonalcontent.com`; os arquivos baixaram dele sem `Authorization` e o SHA-256 bateu com as cópias locais. `.files.1drv.com` e `.sharepoint.com` **não foram observados** e continuam hipóteses; acrescente-os só depois de vê-los no seu ambiente.
 - **Cache opcional do token:** `auth.token_cache_path` é a única chave opcional. Ausente, nada é gravado em lugar nenhum e o refresh token fica só na memória (um device code por execução). Presente, o refresh token fica nesse arquivo e a execução seguinte renova **sem** device code nem novo MFA, inclusive numa execução sem terminal. Recusada no Windows (sem permissões POSIX). Regras e risco: [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md#cache-opcional-do-refresh-token).
 - **Quem aprova os hosts:** os hosts de login e de Graph vêm do YAML, mas o YAML não os aprova. Quem aprova é o operador, fora do YAML, pelo gate de host de credencial que já existe: com `DATA_BOAR_CREDENTIAL_STRICT=1`, os dois hosts precisam estar em `DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS` (na nuvem global, `DATA_BOAR_CREDENTIAL_ALLOWED_HOSTS=login.microsoftonline.com,graph.microsoft.com`), na carga e de novo quando a varredura começa; um `allowed_hosts` no YAML só consegue estreitar essa lista. **Sem o modo estrito, o gate não roda** (a mesma semântica da #2103 de todos os outros conectores): o leitor confere então só o formato do host, por isso produção deve usar o modo estrito.
@@ -1648,13 +1493,365 @@ targets:
 
 **Toda chave é obrigatória; não há default.** `root_folder` / `root_folder_id` de topo e `auth.token_cache_path` são **rejeitados** no app-only (use `users.root_folder`). Com `users.source: list`, use `users.user_ids` no lugar de `users.group_id`. A chave privada deve estar em arquivo `0600` fora de qualquer árvore Git. Runbook: [M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md](ops/M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md). Governança: [M365_GRAPH_GOVERNANCE.pt_BR.md](ops/M365_GRAPH_GOVERNANCE.pt_BR.md).
 
+### E-mail via Microsoft Graph (`type: exchange_online`)
+
+Varredura somente leitura do corpo e dos anexos de mensagens do Exchange Online, pelo Microsoft Graph. Tier **Enterprise** (`connector_exchange_online`). A entrada é **app-only com certificado**: não há EWS, senha, client secret nem device code. Testado só com um Graph simulado, **não validado** em tenant real.
+
+```yaml
+targets:
+  - name: exchange-mail
+    type: exchange_online
+    auth:
+      mode: app_only
+      tenant: 00000000-0000-0000-0000-000000000000      # daqui em diante, use os seus valores
+      client_id: 00000000-0000-0000-0000-000000000000
+      login_host: login.microsoftonline.com
+      scopes: https://graph.microsoft.com/.default
+      credential:
+        type: certificate
+        certificate_path: /etc/databoar/m365/app-cert.pem
+        private_key_path: /etc/databoar/m365/app-key.pem
+        private_key_passphrase_from_env: null
+        certificate_sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+        assertion_lifetime_seconds: 300
+    graph:
+      base_url: https://graph.microsoft.com/v1.0
+    download_host_suffixes: [".sharepoint.com"]
+    mailboxes:
+      source: group                                     # group | list
+      group_id: 00000000-0000-0000-0000-000000000000
+      include_disabled: false
+      max_mailboxes: 100
+    messages:
+      page_size: 100
+      max_pages_per_mailbox: 1000
+      max_attachment_bytes: 26214400
+    include_names: []
+    max_file_bytes: 26214400
+    http_timeout_seconds: 30
+    throttle_max_wait_seconds: 60
+```
+
+**Toda chave é obrigatória; não há default.** `python main.py --config config.yaml --validate-config` confere se as chaves existem e, no modo estrito, se os hosts de login e do Graph estão aprovados. Valores, certificado e permissões só são conferidos quando a varredura roda.
+
+| Chave | Regra |
+| --- | --- |
+| `auth.mode` | Só `app_only`. `auth.token_cache_path` e `headers` são rejeitados. |
+| `auth.scopes` | Exatamente `https://<host do Graph>/.default`. |
+| `auth.credential.*` | Caminhos absolutos, o SHA-256 do certificado em DER (64 dígitos hexadecimais) e validade da asserção de 60 a 600 segundos. `private_key_passphrase_from_env` é o nome de uma variável ou `null`. |
+| `download_host_suffixes` | Pelo menos um sufixo. O e-mail é lido só do host do Graph, então o valor não amplia esta varredura. |
+| `mailboxes.source` | `group` com `group_id`, ou `list` com `mailbox_ids`. Só GUIDs de objeto, nunca endereços de e-mail. |
+| `mailboxes.max_mailboxes` | 1 a 100000. Um grupo com mais usuários que isso encerra o alvo com `config_error`. |
+| `messages.page_size` | 1 a 1000 mensagens por página. |
+| `messages.max_pages_per_mailbox` | 1 a 1000000. Também limita as listagens de anexos e de membros do grupo. |
+| `messages.max_attachment_bytes`, `max_file_bytes` | Até 2 GiB cada. O menor dos dois vale para cada anexo. |
+| `include_names` | Nomes exatos de arquivos anexos; `[]` significa sem filtro. |
+| `http_timeout_seconds`, `throttle_max_wait_seconds` | 1 a 600 cada. |
+
+**Permissões de aplicativo, com consentimento do administrador:**
+
+- `Mail.Read`, para o corpo e os anexos. `Mail.ReadBasic.All` não dá acesso ao corpo.
+- `GroupMember.ReadBasic.All`, só com `mailboxes.source: group`.
+- `User.Read.All`, só com `mailboxes.include_disabled: false`.
+
+`Mail.Read` permite que o aplicativo leia todas as caixas de correio do tenant; o bloco `mailboxes` limita o leitor, não o token. Para limitar o próprio aplicativo, o administrador do Exchange pode usar o [RBAC para Aplicativos](https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac), que o Data Boar não testou. Detalhes das permissões: [referência de permissões do Microsoft Graph](https://learn.microsoft.com/en-us/graph/permissions-reference). Passos do certificado: [M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md](ops/M365_GRAPH_APP_ONLY_RUNBOOK.pt_BR.md).
+
+**O que é lido:** o corpo de cada mensagem da caixa, sem filtro de pasta ou data, e os anexos com extensão em `file_scan.extensions` ou sem extensão. Os achados vão para **Filesystem findings**, com caminho `mailbox:<id>/message:<id>` e nome de arquivo `body` ou o nome do anexo.
+
+**O que não é lido nem registrado:** assunto, remetente e destinatários; anexos com outra extensão ou fora de `include_names`; membros do grupo que não são usuários, inclusive grupos aninhados; contas confirmadas como desabilitadas.
+
+**O que é registrado em `scan_failures`:**
+
+| Razão | Quando |
+| --- | --- |
+| `limit_reached` | Uma listagem atingiu `messages.max_pages_per_mailbox` antes do fim. |
+| `skipped` | Um anexo passa do limite de tamanho, ou foi listado sem nome, id ou tamanho. |
+| `permission_denied` | O Graph recusou uma caixa, uma listagem ou um anexo. Também a contagem de caixas puladas porque não foi possível confirmar que a conta está habilitada. |
+| `throttled`, `unreachable` | O Graph continuou limitando ou falhando, ou a rede falhou. |
+| `scope_violation` | O Graph devolveu uma listagem ou um link de próxima página inesperado. |
+| `auth_failed` | O token foi recusado. |
+| `config_error` | Uma chave do alvo é inválida, ou o certificado ou a chave privada não pôde ser usado, por exemplo SHA-256 errado ou chave dentro de uma árvore Git. Num host com etckeeper, `/etc` é uma árvore Git. |
+
+A falha de uma caixa, mensagem ou anexo não interrompe as demais. O alvo termina antes do fim com `auth_failed` ou `config_error`, após três requisições seguidas sem resposta utilizável ou quando a listagem do grupo falha.
+
+---
+
+### Opções globais (trecho)
+
+```yaml
+file_scan:
+  extensions: [.txt, .csv, .pdf, .docx, .xlsx]
+  recursive: true
+  scan_sqlite_as_db: true
+  sample_limit: 5   # tetos no estilo linhas (ex.: SQLite como banco por coluna, TOPN de Power BI / Dataverse)
+  file_sample_max_chars: 12000   # caracteres UTF-8 lidos por arquivo de texto (.txt, .md, …) em filesystem/compartilhamentos
+  # Opcional: varrer dentro de arquivos compactados (desligado por padrão)
+  # Com true, os candidatos (zip, tar, gz, bz2, xz, 7z etc.) são abertos, e os membros internos com
+  # extensão suportada são varridos como arquivos comuns. O caminho interno aparece nos achados como
+  # "backup.zip|inner/path/file.csv". Pode aumentar bastante o tempo de execução, o I/O em disco e o
+  # espaço temporário; ligue só quando precisar.
+  scan_compressed: false
+  # Opcional: tamanho descomprimido máximo por membro (bytes). Faixa de 1 MB a 500 MB; padrão 10 MB se omitido.
+  # Membros maiores são pulados (e registrados como archive_budget_exceeded, também quando a extensão do
+  # membro está fora de file_scan.extensions). Alias: scan_compressed_max_inner_size.
+  # max_inner_size: 50_000_000   # ex.: 50 MB
+  # Orçamentos agregados (#1233): ao exceder, para de abrir novos membros (fail-closed → scan_failures com
+  # razão archive_budget_exceeded). Conferidos pelos tamanhos declarados antes de materializar os bytes.
+  # max_members: 1000                  # padrão 1000; limitado a 1–100000
+  # max_total_uncompressed: 1000000000 # padrão 1 GiB; soma dos tamanhos declarados
+  # max_expansion_ratio: 200           # padrão 200; total descomprimido / tamanho do arquivo compactado
+  # Opcional: restringe os tipos de arquivo compactado a abrir; se omitido, vale a lista padrão.
+  # compressed_extensions: [".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z"]
+  # Para .7z, instale o extra opcional: pip install -e ".[compressed]" (ou uv sync --extra compressed).
+  # Opcional: senhas de arquivos protegidos (PDF e Office Open XML, ex.: .docx/.pptx/.xlsx/.xlsm)
+  # Chaves: extensão com ponto inicial (ex.: ".pdf", ".pptx", ".xlsx") ou "default"; valores: a senha.
+  # Sem senha correspondente, o arquivo cifrado é pulado (nenhum conteúdo é extraído).
+  # file_passwords:
+  #   ".pdf": "my-pdf-secret"
+  #   ".pptx": "presentation-pass"
+  #   ".xlsx": "workbook-pass"
+  #   default: "fallback-for-any-encrypted"
+
+```
+
+**O que cada chave faz:**
+
+- `targets` – alvos a escanear (bancos, diretórios, APIs, compartilhamentos). Não há limite rígido de alvos por varredura; listas muito grandes (ex.: centenas de bancos ou APIs) podem aumentar tempo e uso de memória—considere um escopo razoável por varredura.
+- `file_scan` – extensões, recursividade, `scan_sqlite_as_db`, `sample_limit` (estilo linhas/TOPN), `file_sample_max_chars` (orçamento de caracteres para `.txt`/`.md` em FS/shares), opcionalmente `scan_compressed` (varrer dentro de arquivos compactados, ex.: zip, tar, 7z — desligado por padrão), limites de tamanho (`max_inner_size`, faixa válida 1 MB–500 MB; padrão 10 MB), falha de `max_inner_size` também registrada em `scan_failures` (`archive_budget_exceeded`) para membro fora de `extensions`, orçamentos agregados anti zip-bomb (`max_members` padrão 1000, `max_total_uncompressed` padrão 1 GiB, `max_expansion_ratio` padrão 200; excedente → `scan_failures` com razão `archive_budget_exceeded`) e `compressed_extensions`, e `file_passwords` (senhas para PDF, Office Open XML — `.docx`, `.pptx`, `.xlsx`, `.xlsm` —, **Excel 97-2003 binário** — `.xls` via `msoffcrypto` `Xls97File` — e **ODF 1.4 `encrypted-package`** — `.odt`, `.ods`, `.odp` com AES-256-GCM + Argon2id). Para suporte a .7z instale o extra opcional: `pip install -e ".[compressed]"`. **Arquivos OpenDocument protegidos por senha no formato ODF 1.4 `encrypted-package` (LibreOffice 24.8+) são decifrados em memória** quando a senha correta é fornecida em `file_passwords`. Variantes antigas de cifragem ODF (ODF 1.2 por entrada AES-256-CBC / Blowfish CFB) permanecem **não suportadas** e registram `decrypt_error` em `scan_failures`. Um ODF cifrado nunca resulta em limpo: senha faltando ou errada, algoritmo não suportado, parâmetros KDF fora dos limites, entrada excessiva ou arquivo corrompido geram falha de scan. Bytes decifrados nunca tocam disco. Para varrer ODFs antigos cifrados, remova a senha antes do scan. Os estados de falha estão em *Arquivos protegidos por senha*, abaixo. **Amostragem em banco (SQL via SQLAlchemy + conector Snowflake):** a leitura por coluna usa `WHERE <coluna> IS NOT NULL` antes do teto de linhas, para colunas esparsas ainda gerarem amostra útil quando existir valor não nulo. Valores distintos são unidos com **U+241F** (símbolo de separador de unidade), não espaços, para regex de PAN só-de-forma não casar anos INTEGER ou IDs sequenciais (#1332 — `connectors/sample_value_dedup.py`). A variável de ambiente opcional **`DATA_BOAR_SQL_SAMPLE_LIMIT`** (inteiro entre **1** e **10000**) **substitui** `file_scan.sample_limit` nesses conectores quando definida — útil em produção sem editar o YAML. Opcional: bloco raiz **`sql_sampling.overrides`** com tetos por **`targets[].name`**, por tabela (`schema.tabela` ou só o nome da tabela) e padrões globais com **`fnmatch`** no nome da tabela (ex.: `*_audit`), nessa ordem, antes de cair no `file_scan.sample_limit`. É possível fatiar overrides em **arquivos** YAML à parte e referenciá-los com **`sql_sampling_file`** (um caminho) e/ou **`sql_sampling_files`** (lista; mesclagem em ordem; o YAML principal por cima ganha em chaves iguais; caminhos relativos ou absolutos têm de resolver **dentro** da pasta do config principal — `..` e absoluto fora dessa pasta são rejeitados). Só **`load_config`** / **`normalize_config(..., config_path=...)`** expandem esses arquivos. Há um exemplo YAML abaixo. Código: `core/sampling.py` / `core/sampling_policy.py` e `connectors/sql_sampling.py` — `SamplingManager` escolhe um **rótulo de estratégia** por dialeto (e metadados opcionais de tabela); `SQLConnector` / Snowflake / SQLite embutido no filesystem registra esse rótulo **uma vez por tabela** em INFO. Ponto legado: `SqlColumnSampleQueryBuilder.build` gera o mesmo SQL.
+- **Resiliência na amostragem SQL (alvos `type: database`):** o SQL gerado começa com o comentário de linha **`-- Data Boar Compliance Scan`** para rastreio em visões do motor. No alvo você pode definir **`sample_statement_timeout_ms`** ou **`sample_statement_timeout_seconds`** (**`0`** desliga); se omitido, o conector usa **5000 ms** por padrão. Esse orçamento aciona o hint **`/*+ MAX_EXECUTION_TIME(N) */`** no MySQL e **`SET LOCAL statement_timeout`** no PostgreSQL (transação curta por amostra). **No SQL Server não existe hint equivalente** (T-SQL não aceita `OPTION (MAX_EXECUTION_TIME = …)`); o orçamento fica registrado apenas no log de auditoria — para limitar leituras MSSQL use o **`connect_timeout`** do driver e o resource governor lado DBA. A variável de ambiente **`DATA_BOAR_SAMPLE_STATEMENT_TIMEOUT_MS`** sobrescreve o valor. Opcional: **`inter_query_delay_ms`** (pausa entre colunas). Estimativa de tamanho de tabela para modo “tabela grande” vem só de **estatísticas de dicionário** (`connectors/sql_table_row_estimate.py`), sem **`COUNT(*)`** na tabela de negócio.
+- **Aviso (scan_compressed):** Habilitar `scan_compressed: true` pode **aumentar bastante** o tempo de execução, I/O em disco e uso de espaço temporário. Use só quando precisar inspecionar o interior de arquivos compactados; na primeira vez, prefira um escopo menor (ex.: um diretório ou poucos caminhos). O parâmetro **`max_depth`** (padrão **3**, intervalo **0–10**) controla a profundidade máxima de recursão para arquivos aninhados (arquivos dentro de arquivos); `max_depth: 0` desliga a varredura de arquivos aninhados completamente; `max_depth: 1` varre os membros do arquivo superior e permite um nível de aninhamento dentro deles, `max_depth: 2` permite dois níveis, etc. Orçamentos agregados anti zip-bomb (`max_members` padrão 1000, `max_total_uncompressed` padrão 1 GiB de tamanhos declarados, `max_expansion_ratio` padrão 200 = total descomprimido acumulado ÷ **tamanho comprimido do arquivo raiz**) aplicam-se sempre ao varrer arquivos; ver [USAGE.md](USAGE.md). Arquivos aninhados dentro de **zip**, **tar** e **7z** são varridos recursivamente até `max_depth`, com as mesmas regras nos três formatos. A detecção de arquivo aninhado roda **antes** do filtro de conteúdo `extensions` e não consulta `extensions` nem `compressed_extensions`: um arquivo aninhado é aberto mesmo quando sua extensão não está em nenhuma das duas listas. Arquivos aninhados são detectados por **magic bytes** (`zip`, `7z`, `gz`, `bz2`, `xz`); um membro `gz`/`bz2`/`xz` cujo nome termina num sufixo da família tar (`.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tar.xz`, `.txz`) é aberto como tar comprimido, e um membro com nome `*.tar` é aberto como tar (tar não tem magic bytes). Membros com leitor de documento dedicado (`.docx`, `.xlsx`, `.pptx`, `.odt`, `.pdf`, …) só são entregues, com os dados, ao leitor de documento quando a extensão está em `extensions`, em qualquer profundidade, inclusive no limite. Um membro de **zip** que falha ao descomprimir registra **`archive_read_error`** em `scan_failures`, e a varredura segue para o próximo membro. Os membros de zip são descomprimidos em blocos pequenos, contando os bytes reais, porque o tamanho declarado nos cabeçalhos do zip não é confiável: um membro cujo fluxo tem mais bytes que o declarado ou que `max_inner_size`, cifrado ou não, registra **`archive_budget_exceeded`** com o nome do membro, e a varredura segue para o próximo; um fluxo menor que o declarado ou com CRC errado registra `archive_read_error` (`wrong_password` num membro cifrado lido com senha). Um membro `.gz`, `.bz2` ou `.xz` dentro de **zip**, **tar** ou **7z** (por exemplo `data.csv.gz`) é descomprimido como um arquivo só, com o nome sem o sufixo de compressão, e aparece como `outer.zip|data.csv.gz|data.csv`; ele só é lido se a extensão desse nome interno estiver em `extensions`, até `max_inner_size` (um fluxo maior registra `archive_budget_exceeded`), e os orçamentos agregados o contam como qualquer outro membro. O nome interno só define o escopo quando o nome do membro termina de fato em `.gz`, `.bz2` ou `.xz`; um membro reconhecido como comprimido pelos bytes mágicos com outro nome (por exemplo `report.csv`) tem o escopo e o nome no relatório dados por esse nome. Um membro comprimido cujo nome fica fora de `extensions`, inclusive outro arquivo compactado como `x.zip.gz`, não é lido e registra `archive_read_error` com o nome do membro. Um membro ZIP-LZMA com o cabeçalho de propriedades malformado registra `archive_read_error`, e a varredura segue para o próximo membro. Um tar comprimido (`.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tar.xz`, `.txz`), no topo ou aninhado, é descomprimido até o fim antes da leitura dos membros; um fluxo truncado ou corrompido registra **`archive_read_error`**, um fluxo que infla além do que resta de `max_total_uncompressed` ou de tamanho raiz × `max_expansion_ratio` registra **`archive_budget_exceeded`**, e nos dois casos nenhum membro dele é lido. Membros que são arquivos aninhados no limite de profundidade não são reabertos — registra-se `scan_failures` com razão `archive_budget_exceeded` (`max_depth exceeded`) e o membro é devolvido como arquivo opaco. Se a **extensão** sugere um arquivo suportado mas os **magic bytes** discordam, o arquivo **não** é expandido. Em alvos **filesystem** a execução grava `archive_type_mismatch` em `scan_failures`; SMB/WebDAV/SharePoint não expandem e hoje não emitem essa falha. `--content-type-check` **não** altera isso.
+- **`use_content_type` (opt-in):** Quando `true`, o scanner usa um helper de **magic bytes** para que **disfarce simples** (extensão no nome diferente do formato real) não vença só pela extensão: o **nome** pode sugerir um tipo (ex.: `.txt` ou extensão que não é de texto, como `.mp3`) e os **primeiros bytes** revelam outro (ex.: `%PDF-...`). Quem só segue a extensão se engana; com o flag, filesystem e compartilhamentos aplicam o **recorte PDF** (tratar como PDF quando o cabeçalho é PDF) e o **remapeamento de mídia rica** onde existir — ver [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md). Aumenta I/O e CPU por **arquivo**; o padrão é só por extensão. **CLI:** `--content-type-check` força isso numa execução one-shot. **API/dashboard:** `content_type_check: true` no corpo de **`POST /scan`** ou a caixa no dashboard aplica só àquela varredura; o `config.yaml` gravado não é alterado. **Arquivos compactados:** esta flag **não** escolhe o formato do arquivo pelo magic. Com `scan_compressed` ligado, um arquivo cuja **extensão** parece arquivo suportado mas o **magic** discorda (ex.: bytes gzip com nome `.tar.bz2`) **não** é expandido. Alvos **filesystem** gravam `scan_failures` com razão `archive_type_mismatch`; SMB/WebDAV/SharePoint não expandem e hoje não emitem essa falha.
+- **Rich media (opt-in, Pro com licensing enforced):** `file_scan.scan_rich_media_metadata: true` lê amostras limitadas de metadados: EXIF de imagens (Pillow), tags de áudio (**mutagen** — `uv pip install -e ".[richmedia]"`) e tags de vídeo com **ffprobe** (binário no `PATH`). `file_scan.scan_image_ocr: true` aciona **Tesseract** numa miniatura limitada (`pytesseract` + pacote do sistema `tesseract-ocr`). Ambas as flags exigem **`rich_media_metadata`** / **`ocr_images`** no `FEATURE_TIER_MAP` (**Pro ou superior**). Lab `licensing.mode: open` continua liberando. **Privacidade:** OCR lê **pixels visíveis**; habilite só onde houver base legal e política clara. Padrão **false** para ambos. `ocr_lang` (padrão `eng`) e `ocr_max_dimension` (padrão 2000, entre 256 e 8000) ajustam o OCR.
+- **Legendas (padrão):** `.srt`, `.vtt`, `.ass`, `.ssa` entram na lista padrão de extensões e são lidas como texto UTF-8 (normalização de tempos), sem flag extra.
+- **Formatos adicionais (Tier 1 “data soup”):** **`.epub`** (ZIP/XHTML, stdlib) permanece Community. **`.parquet`**, **`.feather`**, **`.orc`**, **`.avro`**, **`.dbf`** (`uv pip install -e ".[dataformats]"`) exigem a feature **`data_soup_formats`** (**Pro ou superior** com licensing enforced; OPEN no lab libera). Sem extras ou sem esse degrau, a extração fica vazia nesses binários (análise por caminho/nome continua). Inclua essas extensões em `file_scan.extensions` se usar lista explícita.
+- **Extensão `.doc` (extra opcional `legacy-doc`):** amostra de corpo usa **`mammoth`** quando você instala **`pip install -e ".[legacy-doc]"`** ou `uv sync --extra legacy-doc`. O mammoth mira **OOXML em ZIP** (mesma família que `.docx`); `.doc` **binário Word 97-2003** gera amostra de conteúdo **vazia** e, como não pode ser lido, fica registrado em `scan_failures`. O mesmo vale para outros documentos e formatos de dados: conteúdo ilegível grava `archive_read_error`, e um formato sem leitor instalado grava `missing_optional_dependency`. Veja [TROUBLESHOOTING.pt_BR.md](TROUBLESHOOTING.pt_BR.md) (*Arquivos `.doc` legados*).
+
+**Checagens de limite de arquivo para documentos Office e PDF:** Antes de abrir arquivos Office Open XML (`.docx`, `.xlsx`, `.xlsm`, `.pptx`) ou ODF (`.odt`, `.ods`, `.odp`) com seus respectivos leitores de documento, o conector aplica limites de nível de arquivo ao ZIP subjacente. Primeiro confere os tamanhos declarados; depois descomprime em blocos pequenos cada membro que não é cifrado no zip, contando os bytes reais, e um membro cujo fluxo tem mais bytes que o declarado registra `archive_budget_exceeded` antes de o leitor do documento abrir o arquivo. Qualquer outro erro ao descomprimir um membro (fluxo corrompido, CRC errado, método não suportado) registra esse membro em `scan_failures` (`archive_read_error`), e a checagem segue para o próximo membro: um membro ilegível nunca desliga a checagem dos outros. Só um arquivo que nem abre como ZIP (por exemplo um `.xls` antigo) fica para o leitor do documento. O caminho alternativo de senha de zip do `.pptx` e o leitor de `.epub` leem os membros do mesmo jeito, com o mesmo limite por parte. Para documentos Office, o limite padrão por parte é **200 MiB** (total acumulado também **200 MiB**); um `max_inner_size` configurado explicitamente sobrepõe esse padrão. Para arquivos PDF, apenas **`max_inner_size`** se aplica (via limites de configuração de stream do `pypdf`); os demais limites de arquivo (`max_members`, `max_total_uncompressed`, `max_expansion_ratio`) **não** se aplicam à estrutura do PDF. Os Form XObjects alcançáveis das 5 primeiras páginas são conferidos uma vez cada, também quando `/Resources` ou `/XObject` são objetos indiretos: um form acima de `max_inner_size` em qualquer nível de aninhamento, mais de **32** níveis de aninhamento ou mais de **1000** forms distintos registram `archive_budget_exceeded`. Se qualquer limite é excedido, uma entrada `scan_failures` com razão **`archive_budget_exceeded`** é registrada e o arquivo não é processado adiante. Isso impede que bombas ZIP/PDF contornem limites via o caminho do leitor de documento. Os mesmos limites se aplicam a arquivos aninhados varridos via `scan_compressed`.
+
+**Pré-checagens depois da decifragem e para `.doc` em ZIP:** um arquivo protegido por senha passa pelas mesmas checagens de um arquivo em claro, sobre os bytes decifrados e antes de qualquer biblioteca de documento abri-los. Isso vale para `.docx`, `.xlsx`, `.xlsm`, `.pptx` e para o pacote interno de um ODF 1.4 `encrypted-package`. Um `.doc` que na verdade é um ZIP passa pela mesma checagem antes de o `mammoth` lê-lo.
+
+- Um membro que descompacta além do tamanho declarado ou do limite por parte registra **`archive_budget_exceeded`**. Um membro corrompido registra **`archive_read_error`** e a checagem continua.
+- Um membro ZIP-LZMA cujo `dict_size` passa do teto, o maior entre o limite por parte e 64 MiB (200 MiB por padrão), registra **`archive_read_error`** e o arquivo inteiro é recusado.
+- Um `.xls` decifrado maior que o limite por parte (200 MiB por padrão, ou `max_inner_size`) registra **`archive_budget_exceeded`**.
+- Um `.pptx` ZipCrypto com a senha certa não registra **`encrypted_no_password`**. Sem senha, registra esse motivo uma vez por arquivo. Com senha errada, cada slide que não pôde ser lido registra **`wrong_password`**.
+
+**Extensão `.xls` (binário legado, não OOXML):** A extensão `.xls` **não** é Office Open XML — é o formato binário clássico Word 97-2003 / Excel 97-2003 (OLE2). A checagem de limite de arquivo tenta abri-lo como ZIP (OOXML) e, em caso de `BadZipFile`, pula a checagem de limite e deixa o leitor de documento tentar a amostragem. Arquivos `.xls` binários tipicamente geram conteúdo vazio; só análise por caminho/nome se aplica. Arquivos `.xls` cifrados (Excel 97-2003) **são** decifrados via `msoffcrypto` quando uma senha é fornecida em `file_passwords` (chave `".xls"` ou `"default"`); senha ausente registra `encrypted_no_password` e senha errada registra `wrong_password` em `scan_failures`. Uma planilha (`.xls`, `.xlsb`, ou `.xlsx`/`.xlsm` que não seja um pacote ZIP) maior em disco que `max_inner_size` (200 MiB por padrão) não é aberta: registra `archive_budget_exceeded`.
+
+- **Dicas de esteganografia (opt-in):** `file_scan.scan_for_stego: true`, **`--scan-stego`**, caixa no dashboard ou `scan_for_stego: true` em **`POST /scan`** acrescenta uma linha de **entropia de bytes** em imagens/áudio/vídeo (heurística fraca; não é extração de stego). Mesmo padrão de restauração após a execução que `scan_compressed` / `use_content_type`.
+- `report` – `output_dir` para relatórios/heatmaps (a pasta é criada se não existir); `formats` (padrão `[xlsx]`; inclua `ods` para planilha OpenDocument, que abre no LibreOffice Calc e no SoftMaker PlanMaker); opcionalmente `recommendation_overrides` (lista de mapeamentos por `norm_tag` para Base legal, Risco, Recomendação, Prioridade, Relevante para). O exemplo YAML abaixo inclui as categorias sensíveis; veja também [SENSITIVITY_DETECTION.pt_BR.md](SENSITIVITY_DETECTION.pt_BR.md).
+- **`jurisdiction_hints` (opt-in):** notas heurísticas na planilha **Report info** para DPO/advogado quando **metadados dos achados** (nomes de coluna/arquivo/caminho, tags) sugerem possível relevância a **EUA-CA (CCPA/CPRA)**, **Colorado** ou **Japão (APPI)**. Não é conclusão jurídica; taxa alta de falso positivo/negativo. Ative com `report.jurisdiction_hints.enabled: true`, **`--jurisdiction-hint`** na CLI, caixa no dashboard ou `"jurisdiction_hint": true` em **`POST /scan`**. Sub-chaves: `us_ca`, `us_co`, `jp` e limiares `min_score_*`. Não altera níveis de sensibilidade.
+- **`scan.validate_crypto` / `--validate-crypto` (opt-in):** validação de criptografia forte / controles. Desligado por padrão; sem mudança de comportamento quando off. Ative com `scan.validate_crypto: true`, CLI **`--validate-crypto`**, caixa no dashboard ou `"validate_crypto": true` em **`POST /scan`** / **`POST /scan_database`**. CLI / API / dashboard sobrescrevem o config nessa execução. **Fase 2 + Fase 3 (SQL + Mongo/Redis + SMB + REST/Power BI/Dataverse):** após conectar, probe best-effort de transporte; na Fase 3 (SQL/Mongo/Redis) inferência heurística por **padrão de nome** (contagem por categoria em **Inferred controls** — sem valores nem lista de nomes reais; não é certificação de compliance; exige revisão humana). Resultados em **`crypto_controls_audit`** e planilha Excel **Crypto & controls**. Ver [USAGE.md](USAGE.md) (*Strong crypto / controls*).
+- `api` – porta da API; opcionalmente `require_api_key`, `api_key` ou `api_key_from_env` para exigir chave de API (cabeçalho X-API-Key ou Authorization: Bearer); GET /health permanece público. Opcional **`api.trusted_hosts`** (string ou lista): nomes extras aceitos no cabeçalho Host (sem wildcards). Sempre entram `127.0.0.1`, `localhost`, `testserver` e `api.host` quando definido. Bind `0.0.0.0` **não** acrescenta DNS público. Reinicie `--web` após editar. **Em produção recomenda-se** `require_api_key: true` e chave forte via variável de ambiente (ex.: `api.api_key_from_env: "AUDIT_API_KEY"`) para não armazenar a chave no config. Ver [SECURITY.md](../SECURITY.md).
+- Por padrão, quando você inicia a API via CLI (`python main.py --web ...`), o servidor web faz bind em **`127.0.0.1` (loopback)**. A imagem Docker oficial define `API_HOST=0.0.0.0`, então um `docker run -p 8088:8088` simples escuta em todas as interfaces e **recusa a subida** (código 2), a menos que você exija uma chave de API. O caminho recomendado em container mantém o Data Boar em **`127.0.0.1` sem chave**: rode com `--network host -e API_HOST=127.0.0.1` (Linux) ou publique a porta pelo proxy sidecar do Caddy ([deploy/DEPLOY.pt_BR.md](deploy/DEPLOY.pt_BR.md) §3.1). As mensagens literais de recusa, o ajuste de permissão do `/data` (UID 65532) e o passo a passo da chave (por que, quando, gerar, configurar, usar, trocar, ganhos e perdas) estão em [TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md](ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.pt_BR.md) ([EN](ops/TROUBLESHOOTING_DOCKER_DEPLOYMENT.md)).
+
+- Se você estiver atrás de proxy reverso ou com restrições de rede específicas, ainda pode sobrescrever com `api.host` no config (por exemplo, `0.0.0.0` / `127.0.0.1`) — mas mantenha o padrão seguro em `127.0.0.1` a menos que o runtime esteja explicitamente cercado por regras de rede/Ingress. **`api.host` também é um nome de Host**, não só endereço de bind: clientes que chamam `https://dashboard.example.com` precisam desse nome (ou de um extra em **`api.trusted_hosts`**) mesmo com bind em `127.0.0.1` atrás do proxy. Wildcards em `trusted_hosts` são ignorados. Reinicie `--web` depois de mudar a lista.
+- `sqlite_path` – caminho do banco SQLite com resultados.
+- `scan` – `max_workers` para paralelismo.
+- `timeouts` – timeouts globais para conexões (ex.: `connect_seconds`, `read_seconds`); cada alvo pode sobrescrever com `connect_timeout`, `read_timeout` ou `timeout`. Ver abaixo.
+- `api.workers` – número de workers uvicorn (padrão 1; 2+ para mais requisições concorrentes).
+- Opcionais: **`sql_sampling`** (tetos hierárquicos de amostragem SQL/Snowflake; ver bullet `file_scan` acima e [USAGE.md](USAGE.md)), `ml_patterns_file`, `ml_patterns_files`, `dl_patterns_file`, `regex_overrides_file`, `regex_overrides_files`, `compliance_frameworks`, `sensitivity_detection` (termos ML/DL inline), `learned_patterns` (export de termos classificados), **`pattern_files_encoding`** (encoding dos arquivos de padrões; ver abaixo), **`findings_sink`** (eco pós-scan Pro/Enterprise). Também opcionais: **`notifications.findings_push`** (push SIEM/webhook Pro+, [§5.2](#push-de-achados-siem)) e **`ropa`** (insumos das evidências do RoPA, [§5.3](#export-de-evidências-do-ropa-pro)).
+- **Backend DL (extra opcional):** instale com `uv pip install -e ".[dl]"` (`sentence-transformers`). Com termos DL, a confiança combina com o ML. O job de CI **`test-dl`** instala `--extra dl` e exercita `SentenceTransformer.encode()` via `core/dl_backend.py` (não só import). A matriz pytest padrão e o job **`test-extras`** não instalam esse extra.
+- **Pedindo acesso à TI:** Quando for preciso solicitar permissões à equipe de TI (ex.: pastas compartilhadas, contas de banco, tokens de API), solicite o **mínimo** necessário. Veja [OPERATOR_IT_REQUIREMENTS.pt_BR.md](ops/OPERATOR_IT_REQUIREMENTS.pt_BR.md) para o checklist por fonte (somente leitura, sem admin), o que não precisamos e uma breve justificativa, alinhada a zero-trust ou IAM restrito. ([EN](ops/OPERATOR_IT_REQUIREMENTS.md))
+
+**Arquivos protegidos por senha (`file_passwords`):** alguns PDFs e arquivos do Office são cifrados com senha. Para varrê-los, defina **`file_scan.file_passwords`** como um mapa de extensão (ex.: `".pdf"`, `".docx"`, `".pptx"`, `".xlsx"`, `".xlsm"`) ou `"default"` para a senha. As chaves são normalizadas para minúsculas com ponto inicial. Sem senha correspondente, o arquivo cifrado é pulado (nenhum conteúdo é extraído), e `scan_failures` recebe a razão **`encrypted_no_password`** (alvos filesystem, NFS, SMB, WebDAV, SharePoint e Exchange Online; armazenamento de objetos registra **`extract_failed`**, com o motivo nos detalhes).
+
+Formatos suportados:
+- **PDF** (decifragem por senha via `pypdf`)
+- **Office Open XML** (via `msoffcrypto`): `.docx`, `.pptx`, `.xlsx`, `.xlsm` (cifragem no nível do documento)
+- **Excel 97-2003 binário** (via `msoffcrypto` `Xls97File`): `.xls`
+
+Estados de falha registrados em `scan_failures` (nos mesmos alvos):
+- **`encrypted_no_password`** — o arquivo está cifrado e não há senha em `file_passwords`
+- **`wrong_password`** — a senha fornecida não abre o arquivo cifrado
+- **`decrypt_error`** — outras falhas de decifragem (ex.: arquivo corrompido, pacote ou manifesto truncado ou ilegível, variante de cifragem não suportada)
+
+Em produção, use variáveis de ambiente ou um gerenciador de segredos, para não guardar senhas no arquivo de config.
+
+**Arquivos compactados protegidos por senha:** `file_passwords` também vale para ZIP e 7z quando `scan_compressed` está ligado. O suporte a ZIP se limita ao **ZipCrypto** (`zipfile` do Python); **ZIP cifrado com AES** não é suportado. Arquivos 7z precisam do extra opcional `pip install -e ".[compressed]"`.
+
+**Exemplo de `sql_sampling`:**
+
+```yaml
+# Opcional: tetos de linhas por convenção para SQL + Snowflake (DATA_BOAR_SQL_SAMPLE_LIMIT, se definida, ainda limita).
+# sql_sampling_file: configs/sampling_overrides.yaml   # fragmento opcional (YAML), mesclado antes do bloco inline abaixo
+# sql_sampling_files: [configs/team_a.yaml, configs/team_b.yaml]
+sql_sampling:
+  overrides:
+    targets:
+      legacy_oracle_db:
+        sample_limit: 5
+        tables:
+          "HR.PAYROLL": 2
+    patterns:
+      "*_audit": 100
+      "*_logs": 50
+```
+
+**Exemplo de `report`, `api`, `scan` e blocos opcionais:**
+
+```yaml
+report:
+  output_dir: .    # diretório do Excel/ODS e do heatmap PNG
+  # formats: [xlsx]          # acrescente ods para LibreOffice Calc / SoftMaker PlanMaker
+  # Opcional: texto de recomendação próprio por norma/framework (UK GDPR, PIPEDA ou categorias sensíveis)
+  recommendation_overrides:
+
+    - norm_tag_pattern: "UK GDPR"
+
+      base_legal: "UK GDPR Art. 4(1)"
+      risk: "Identificação do titular dos dados."
+      recommendation: "Aplicar as salvaguardas do UK GDPR e o registro na autoridade, se exigido."
+      priority: "ALTA"
+      relevant_for: "DPO, representante no Reino Unido"
+
+    - norm_tag_pattern: "PIPEDA"
+
+      base_legal: "PIPEDA s. 2 (informação pessoal)"
+      risk: "Informação pessoal nos termos da lei canadense."
+      recommendation: "Revisar consentimento e limitação de finalidade segundo a PIPEDA."
+      priority: "MÉDIA"
+      relevant_for: "DPO, Privacy Officer"
+    # Categorias sensíveis (LGPD Art. 5 II, 11; GDPR Art. 9) – veja SENSITIVITY_DETECTION.pt_BR.md
+    - norm_tag_pattern: "health"
+
+      base_legal: "LGPD Art. 5 II, 11 – dado de saúde; GDPR Art. 9"
+      risk: "Dado de saúde ou condição médica; exige tratamento especial e base legal."
+      recommendation: "Garantir base legal e consentimento; restringir acesso; considerar anonimização."
+      priority: "CRÍTICA"
+      relevant_for: "DPO, Compliance, área de saúde"
+
+    - norm_tag_pattern: "religious"
+
+      base_legal: "LGPD Art. 5 II, 11 – convicção religiosa; GDPR Art. 9"
+      risk: "Dado sensível; risco de discriminação e tratamento diferenciado."
+      recommendation: "Minimização; base legal e consentimento explícitos; acesso restrito."
+      priority: "CRÍTICA"
+      relevant_for: "DPO, Compliance, RH"
+
+    - norm_tag_pattern: "political"
+
+      base_legal: "LGPD Art. 5 II, 11 – filiação política; GDPR Art. 9"
+      risk: "Filiação ou opinião política; sensível nos dois regimes."
+      recommendation: "Minimizar; consentimento explícito e limitação de finalidade; restringir acesso."
+      priority: "CRÍTICA"
+      relevant_for: "DPO, Compliance, Jurídico"
+
+    - norm_tag_pattern: "PEP"
+
+      base_legal: "LGPD Art. 5 II; GDPR Art. 9 – listas de PEP e diligência reforçada"
+      risk: "Dado de pessoa politicamente exposta; escrutínio reforçado e limites de retenção."
+      recommendation: "Aplicar as políticas de PEP; limitar a retenção; documentar a base legal."
+      priority: "ALTA"
+      relevant_for: "DPO, Compliance, PLD/KYC"
+
+    - norm_tag_pattern: "race"
+
+      base_legal: "LGPD Art. 5 II, 11 – raça/origem; GDPR Art. 9"
+      risk: "Raça, cor da pele ou origem étnica; risco de discriminação."
+      recommendation: "Minimizar; consentimento explícito; restringir acesso e finalidade."
+      priority: "CRÍTICA"
+      relevant_for: "DPO, Compliance, RH"
+
+    - norm_tag_pattern: "union"
+
+      base_legal: "LGPD Art. 5 II, 11 – filiação sindical; GDPR Art. 9"
+      risk: "Filiação sindical; sensível nos dois regimes."
+      recommendation: "Minimizar; base legal e consentimento; acesso restrito."
+      priority: "ALTA"
+      relevant_for: "DPO, Compliance, RH"
+
+    - norm_tag_pattern: "genetic"
+
+      base_legal: "LGPD Art. 5 II, 11 – dados genéticos; GDPR Art. 9"
+      risk: "Dado genético; categoria especial; alto risco de reidentificação."
+      recommendation: "Minimização estrita; consentimento explícito; considerar armazenamento e controles de acesso separados."
+      priority: "CRÍTICA"
+      relevant_for: "DPO, Compliance, área de saúde"
+
+    - norm_tag_pattern: "biometric"
+
+      base_legal: "LGPD Art. 5 II, 11 – biometria; GDPR Art. 9"
+      risk: "Dado biométrico para identificação; irreversível se comprometido."
+      recommendation: "Limitação de finalidade; armazenamento seguro; base legal e consentimento."
+      priority: "CRÍTICA"
+      relevant_for: "DPO, Compliance, Segurança"
+
+    - norm_tag_pattern: "sex life"
+
+      base_legal: "LGPD Art. 5 II, 11 – vida sexual; GDPR Art. 9"
+      risk: "Vida sexual ou orientação sexual; altamente sensível."
+      recommendation: "Minimização estrita; consentimento explícito; as maiores restrições de acesso."
+      priority: "CRÍTICA"
+      relevant_for: "DPO, Compliance, Jurídico"
+
+api:
+  port: 8088
+  workers: 1       # workers do uvicorn; 1 = mínimo, 2+ para tráfego concorrente na API
+  # Opcional: liga o endpoint de varredura de texto pré-LLM (POST /scan-text). Desligado por padrão.
+  # scan_text: true
+  # Opcional: caminhos PEM do HTTPS (iguais a --https-cert-file / --https-key-file)
+  # https_cert_file: "/etc/data-boar/certs/fullchain.pem"
+  # https_key_file: "/etc/data-boar/certs/privkey.pem"
+  # Opcional: lista de SHA-256 aceitos do certificado (hex; valor único ou lista). Omitir = só observar.
+  # Basta um dos valores bater (seguro na troca de certificado). Divergência → confiança degradada.
+  # https_cert_fingerprint_sha256:
+  #   - "aabbccdd…64 caracteres hex…"
+  # Opcional: exige chave de API em todos os endpoints, menos GET /health (X-API-Key ou Authorization: Bearer)
+  # require_api_key: true
+  # api_key: "your-secret-key"              # ou use api_key_from_env para ler do ambiente
+  # api_key_from_env: "AUDIT_API_KEY"
+  # auth_failure_throttle:                  # ligado por padrão: 5 falhas / 60s → 429
+  #   max_failures: 5
+  #   window_seconds: 60
+  # trusted_proxy_cidrs:                    # desligado por padrão; o par precisa constar antes
+  #   - "10.0.0.0/8"                        # de X-Forwarded-For ser usado como origem
+  # webauthn:
+  #   additional_origins:                   # origens extras do dashboard atrás de proxy
+  #     - "https://dashboard.example"
+  # Opcional: nomes de Host aceitos pelo TrustedHostMiddleware (sem wildcard). Sempre somados a
+  # 127.0.0.1, localhost, testserver e api.host, quando definido. Reinicie --web após editar.
+  # trusted_hosts:
+  #   - "dashboard.example.com"
+  # POC opcional: GET /{locale}/assessment no dashboard (veja Dashboard web). Desligado por padrão.
+  # maturity_self_assessment_poc_enabled: true
+  # maturity_assessment_pack_path: /path/to/maturity_pack.yaml
+  # Opcional: HMAC por resposta gravada (defina a variável antes de iniciar). Não é criptografia; inibe edição casual do banco.
+  # maturity_integrity_secret_from_env: "DATA_BOAR_MATURITY_INTEGRITY_SECRET"
+  # (ou use o nome padrão DATA_BOAR_MATURITY_INTEGRITY_SECRET, sem esta chave)
+
+# Opcional: simula o plano comercial no laboratório (community | pro | enterprise). Sai do comportamento OPEN nas travas de recurso.
+# licensing:
+#   mode: enforced                 # veja LICENSING_SPEC.pt_BR.md — env / license_path / databoar/license.jwt canônico
+#   effective_tier: pro            # só simulação de laboratório; o dbtier do JWT vence com enforced
+
+# Enterprise opcional: plugin de remediação pós-varredura (in-process, nível de isolamento 1). Veja PLUGIN_SDK.pt_BR.md.
+# Exige effective_tier: enterprise (ou laboratório OPEN). Falha sem abortar a varredura.
+# remediation:
+#   enabled: false
+#   plugin: null           # "module.path:ClassName"
+#   verify_after: true
+#   config: {}
+
+# Opcional: detecção de possível dado de menor (LGPD Art. 14, GDPR Art. 8). Veja MINOR_DETECTION.pt_BR.md.
+# detection:
+#   minor_age_threshold: 18        # idade abaixo disso marca colunas de nascimento/idade como possível menor (padrão 18)
+#   minor_full_scan: false         # com true (só bancos), amostra de novo as colunas de nascimento/idade usando minor_full_scan_limit
+#   minor_full_scan_limit: 100     # máximo de linhas dessa passagem (só bancos; ignorado com minor_full_scan false)
+#   minor_cross_reference: true    # com true, o relatório cruza DOB_POSSIBLE_MINOR com identificador/saúde na mesma tabela/caminho e acrescenta "Minor confidence"
+
+sqlite_path: audit_results.db
+scan:
+  max_workers: 1   # 1 = sequencial; >1 = alvos em paralelo (limitado por I/O)
+  # validate_crypto: false   # opcional: validação de criptografia forte / controles (desligada por padrão; a CLI --validate-crypto prevalece)
+```
+
 ---
 
 ## 5. Baixando relatórios (resumo)
 
 ### Baixando relatórios (web) {#baixando-relatorios-web}
 
-Para **DPO, jurídico e outros leitores não técnicos** (veja [AUDIENCE_GUIDE.pt_BR.md](AUDIENCE_GUIDE.pt_BR.md)), use o navegador — o passo a passo com captura está também na [seção 2](#baixar-relatórios-pelo-painel-web).
+Para **DPO, jurídico e outros leitores não técnicos** (veja [AUDIENCE_GUIDE.pt_BR.md](AUDIENCE_GUIDE.pt_BR.md)), use o navegador — o passo a passo com captura está também na [seção 2](#web-dashboard).
 
 1. Abra **Relatórios** no menu superior (`/pt-br/reports` ou `/en/reports`).
 2. Clique em **Baixar** na linha da sessão desejada.
@@ -1680,35 +1877,114 @@ O Excel é salvo na pasta de downloads do navegador; o mapa de calor PNG é gera
 
 ### Evidência executiva, prioridades APG e `data-boar-report`
 
-Quando **`generate_report`** roda (CLI one-shot, **`GET /reports/{session_id}`**, **`GET /report`** ou **Baixar** no dashboard), o produto pode emitir:
+Quando o **`generate_report`** roda (CLI one-shot, **`GET /reports/{session_id}`**, **`GET /report`** ou **Download** no dashboard), o produto pode gravar, **no mesmo diretório do Excel** (`report.output_dir`):
 
-- **`POC_SUMMARY_<primeiros_16_chars_do_session_id>.md`** — Markdown para *stakeholder*: status, achados **agregados por sensibilidade** (só nomes de padrão e contagens), **três** prioridades de mitigação APG Fase A e um resumo curto de postura DBA/SRE. **Não** lista nomes de coluna, tabela, caminhos de arquivo nem conteúdo amostrado — dá para compartilhar com audiências que não devem ver detalhe operacional.
-- **`scan_manifest_<prefix>.yaml`** — manifesto de evidência (tetos de amostragem, timeouts, bullets de trilha de auditoria, *snapshot* de escopo, bloco opcional `apg_phase_a`).
+- **`POC_SUMMARY_<primeiros_16_chars_do_session_id>.md`** — Markdown com tom executivo: status, achados **agregados por sensibilidade** (só nomes de **padrão** e contagens), as **três** prioridades de mitigação da **APG Fase A** e um resumo curto de postura DBA/SRE. **Não** lista nomes de colunas, tabelas, caminhos de arquivo nem conteúdo amostrado — adequado para quem não deve ver detalhe operacional.
+- **`scan_manifest_<prefixo>.yaml`** — manifesto de evidência (tetos de amostragem, timeouts, bullets de auditoria, recorte de escopo, bloco opcional `apg_phase_a`).
 
-Falhar ao gravar esses arquivos é **não fatal**: Excel e heatmap ainda são gerados; veja os logs se o Markdown ou o YAML faltar.
+Se a gravação desses artefatos falhar, o fluxo **não** invalida o Excel nem o heatmap; veja os logs se o `.md` ou o `.yaml` não aparecerem.
 
-**Ponto de entrada no console** (instalado com o pacote `data-boar` em `[project.scripts]`):
+**Ponto de entrada no console** (instalado com o pacote PyPI **`data-boar`**, ver `[project.scripts]` no repositório):
 
 ```bash
 uv run data-boar-report --config config.yaml --session-id <session_id>
 ```
 
-Quando **`-o` / `--output` é omitido**, a CLI grava **`executive_report_<safe_prefix>.md`** ao lado do arquivo de config (evita despejar o relatório inteiro no stdout de CI). Use **`-o`** para um caminho explícito:
+Sem **`-o` / `--output`**, o CLI grava **`executive_report_<prefixo_seguro>.md`** ao lado do YAML de configuração (evita despejar o relatório completo no stdout em logs de CI). Com **`-o`**, define o caminho explicitamente:
 
 ```bash
-uv run data-boar-report --config config.yaml --session-id <session_id> -o Executive_summary.md
+uv run data-boar-report --config config.yaml --session-id <session_id> -o Resumo_executivo.md
 ```
 
 **Flags úteis:**
 
 | Flag | Significado |
 | --- | --- |
-| `--sqlite <path>` | Substitui `sqlite_path` do config (ex.: cópia do banco de auditoria no homelab). |
-| `--trial-rows-capped` | Acrescenta a mesma nota de “licença trial pode limitar linhas do Excel” do `POC_SUMMARY` empacotado quando você regenera a partir do SQLite. |
+| `--sqlite <caminho>` | Sobrescreve `sqlite_path` do config (ex.: cópia do banco de auditoria em outro host). |
+| `--trial-rows-capped` | Inclui a mesma nota sobre possível limite de linhas no Excel sob licença de avaliação, alinhada ao `POC_SUMMARY` gerado junto ao relatório. |
 
-**Requisitos:** o mesmo **`config.yaml`** das varreduras (para amostragem/timeouts do manifesto baterem com a política). O **`session_id`** precisa existir em `scan_sessions` / tabelas de achados.
+**Requisitos:** o mesmo **`config.yaml`** usado nas varreduras (para o manifesto refletir política de amostragem/timeouts) e um **`session_id`** que exista nas tabelas de sessão/achados.
 
-Privacidade e estrutura do Markdown: veja [Processamento local e privacidade (`data-boar-report`)](#processamento-local-e-privacidade-data-boar-report) na seção 3 e [REPORTS_AND_COMPLIANCE_OUTPUTS.pt_BR.md](REPORTS_AND_COMPLIANCE_OUTPUTS.pt_BR.md) ([EN](REPORTS_AND_COMPLIANCE_OUTPUTS.md)).
+#### Processamento local e privacidade (`data-boar-report`)
+
+O `data-boar-report` lê **apenas** o artefato **SQLite local** da varredura (`sqlite_path`, sobrescrevível com **`--sqlite`**). Ele **reagrega** metadados da sessão em Markdown/YAML **sem abrir conectores ao vivo**. Por desenho, o Markdown executivo padrão (**`POC_SUMMARY_*.md`**) traz **nomes de padrão, contagens, prioridades APG Fase A** e narrativa de postura — **não** valores amostrados brutos nem trechos livres de PII. Literais sensíveis ficam no nível de banco protegido (ou em exportações **redigidas** que **você** controla).
+
+**Estrutura (contrato “mesa” do PoC):** o Markdown segue hierarquia clara (**H1–H4**): status, achados por sensibilidade, **`## 3. Metodologia e segurança`** (amostragem, timeouts, comentário de rastreio, **`WITH (NOLOCK)`** no SQL Server quando esse motor aparece na sessão, mais bullets SRE/DBA do manifesto), depois **`## 4. Plano de ação (APG)`** com **Top 3** e **inventário completo por padrão** (achado → risco → recomendação técnica).
+
+**Ver também:** [REPORTS_AND_COMPLIANCE_OUTPUTS.pt_BR.md](REPORTS_AND_COMPLIANCE_OUTPUTS.pt_BR.md) (mapa de saídas).
+
+## Governance Lens (Pro) {#governance-lens-pro}
+
+Feature **Pro / Enterprise**: mapeia achados técnicos para narrativas de **gap de controle GRC** (COBIT 2019, ISO/IEC 27001, ISO/IEC 27014, ISO/IEC 38500, ITIL 4) e gera a aba **Governance View** no Excel mais um relatório **Markdown pronto para pandoc**.
+
+**Licenciamento:** exige licença **Pro** (`governance_lens_pro`). O mapa curado de produção **`governance_framework_map_pro.yaml` não é distribuído no pacote Open Core** — licenciados recebem em termos comerciais. O OSS inclui **`config/governance_framework_map_pro.example.yaml`** para lab e testes (`governance.map_file`).
+
+**Aviso:** a saída apoia inventário técnico e narrativa GRC; **não** constitui auditoria certificada nem parecer jurídico.
+
+### Config mínima
+
+```yaml
+governance:
+  enabled: true
+  tier: pro
+  map_file: config/governance_framework_map_pro.example.yaml   # lab; use mapa licenciado em produção
+```
+
+Defina `licensing.effective_tier: pro` em lab ou sua licença em produção. Ver [LICENSING_SPEC.md](LICENSING_SPEC.md).
+
+### Gerar Markdown (CLI)
+
+```bash
+python main.py --config config.yaml --governance-report ./relatorio_grc.md
+```
+
+Sessão opcional:
+
+```bash
+python main.py --config config.yaml --session <session_id> --governance-report ./relatorio_grc.md
+```
+
+Imprime o caminho gravado no **stdout**. Usa dados existentes no SQLite — **sem nova varredura**. Incompatível com `--web` (sai **2**).
+
+### Exportar DOCX (pandoc, instalado pelo operador)
+
+```bash
+pandoc relatorio_grc.md --defaults config/pandoc_governance.yaml -o relatorio_grc.docx
+```
+
+PDF (opcional): `pandoc relatorio_grc.md --defaults config/pandoc_governance.yaml -o relatorio_grc.pdf --to=pdf -V pdf-engine=lualatex`
+
+**Passo a passo:** [ops/GOVERNANCE_LENS_QUICKSTART.pt_BR.md](ops/GOVERNANCE_LENS_QUICKSTART.pt_BR.md) ([EN](ops/GOVERNANCE_LENS_QUICKSTART.md)). **Arquitetura:** [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md#governance-lens-architecture).
+
+## Governance Lens (Enterprise) {#governance-lens-enterprise}
+
+O tier **Enterprise** acrescenta módulos setoriais sobre o lens Pro: **BACEN Res. 4893/2021**, **FEBRABAN CPS 004** / Circular 3909 e **PCI-DSS v4.0** (Req. 3.4, 4.2, 10.2). Esses mapeamentos **não** entram no Open Core nem no Pro.
+
+**Licenciamento:** exige `governance.tier: enterprise` e `governance_lens_enterprise`. O arquivo curado de produção **`governance_framework_map_enterprise.yaml` não é versionado** no Git público (gitignore). O OSS inclui **`config/governance_framework_map_enterprise.example.yaml`** para lab/testes (`governance.enterprise_map_file`).
+
+Se o `tier` for **pro** e um mapa Enterprise for referenciado, o gerador registra **`Enterprise framework requires enterprise license tier`**, omite esses controles e segue (não falha).
+
+### Config mínima Enterprise
+
+```yaml
+governance:
+  enabled: true
+  tier: enterprise
+  map_file: config/governance_framework_map_pro.example.yaml
+  enterprise_map_file: config/governance_framework_map_enterprise.example.yaml   # lab; arquivo licenciado em produção
+```
+
+Defina `licensing.effective_tier: enterprise` em lab. Mesmo CLI do Pro (`--governance-report`). O template Markdown inclui seções BACEN / PCI-DSS / FEBRABAN só quando o Enterprise está habilitado.
+
+**Exemplos (heurístico — não é avaliação certificada):**
+
+- `LGPD_CPF` em alvo de banco não produtivo → BACEN 4893 Art. 4º (política de segurança cibernética).
+- PII em alvo de API → BACEN 4893 Art. 6º (plano de ação e resposta a incidentes).
+- `CREDIT_CARD` / `PCI_CARD` em qualquer alvo → BACEN 4893 Art. 4º + PCI-DSS Req. 3.4 (tornar o PAN ilegível).
+
+**Aviso:** igual ao Pro — não substitui fiscalização BACEN, auditoria FEBRABAN nem relatório de QSA PCI.
+
+---
 
 ### 5.1 Notificações ao operador (opcional) {#notificações-ao-operador-opcional}
 
@@ -1822,7 +2098,7 @@ notifications:
     # allow_private_networks: true   # só loopback de laboratório
 ```
 
-Exemplo ServiceNow: `provider: servicenow`, `base_url` da instância, `auth_env` / `user_env` para Basic auth, POST `/api/now/table/incident` e notas de trabalho no PATCH em duplicatas. Transporte: HTTPS obrigatório (`http` só em loopback), guarda SSRF + IP fixado, sem redirects, retries limitados. Links de dedupe ficam em SQLite auxiliar ao lado de `sqlite_path`, salvo `dedupe_db_path`. **Integração:** após cada varredura concluída, `notify_scan_complete_sync` dispara o ITSM via `utils/notify._maybe_sync_itsm` (mesmo caminho pós-scan que `findings_push`; fail-soft; desligado por padrão).
+Exemplo ServiceNow: `provider: servicenow`, `base_url` da instância, `auth_env` / `user_env` para Basic auth, POST `/api/now/table/incident` e notas de trabalho no PATCH em duplicatas. Transporte: HTTPS obrigatório (`http` só em loopback), guarda SSRF + IP fixado, sem redirects, retries limitados. Links de dedupe ficam em SQLite auxiliar ao lado de `sqlite_path`, salvo `dedupe_db_path`. Uma criação sem resposta clara não é reenviada: antes, o ticket é procurado pela impressão digital. Se a busca falhar, nenhum ticket é aberto para aquele achado, e cinco falhas seguidas param a sincronização. Achados acima de `max_findings` ficam de fora, e a sincronização é marcada como `partial`. **Integração:** após cada varredura concluída, `notify_scan_complete_sync` dispara o ITSM via `utils/notify._maybe_sync_itsm` (mesmo caminho pós-scan que `findings_push`; fail-soft; desligado por padrão).
 
 ### 5.3 Export de evidências do RoPA (Pro+) {#export-de-evidências-do-ropa-pro}
 
@@ -1849,6 +2125,154 @@ ropa:
 ```
 
 Chaves desconhecidas em `ropa:` são rejeitadas no carregamento (o `--validate-config` as reporta). Abas da planilha: `RoPA`, `Controller`, `Locations`, `Notes`; as células são sanitizadas contra injeção de fórmula.
+
+### Haiku (R1/beta6, x86_64)
+
+> ⚠️ **Release beta — Haiku OS não é produção.** Data Boar funciona no Haiku R1/beta6, mas o próprio OS é uma release beta. Use apenas em ambientes de teste, avaliação, ou desenvolvimento.
+
+O **Data Boar** é compatível com **Haiku OS** (R1/beta6 x86_64) via wheelhouse dedicado. Haiku publica wheels Python 3.14 e fornece pacotes pré-construídos para dependências essenciais.
+
+**Importante:** A validação "instala sem compilar" foi realizada na mesma VM onde os wheels foram compilados. Ela prova que o pip resolve, mas **não testa uma instalação Haiku limpa**. Outro agente deve validar numa VM Haiku limpa em outra sessão.
+
+#### Requisitos do sistema (HaikuPorts)
+
+Instale esses pacotes no Haiku:
+
+```bash
+pkgman install python3_14 python3_14_dev cmake ninja meson \
+  rust_bin libffi_devel openssl3_devel libsqlite3_dev \
+  openblas lapack gfortran omp \
+  hpkg_numpy
+```
+
+| Pacote | Wheels obrigatórios | Fonte |
+| --- | --- | --- |
+| `python3.14` | `data-boar`, todos os pacotes Python | HaikuPorts |
+| `python3_14_dev` | `pydantic-core`, extensões nativas | HaikuPorts |
+| `cmake`, `ninja`, `meson` | `pandas`, `matplotlib`, `scipy`, `scikit-learn` | HaikuPorts |
+| `rust_bin` | `cryptography`, `ruff` | HaikuPorts |
+| `libffi_devel`, `openssl3_devel`, `libsqlite3_dev` | `cffi`, `cryptography`, suporte SQLite | HaikuPorts |
+| `openblas`, `lapack`, `gfortran` | `scipy` (BLAS/LAPACK) | HaikuPorts |
+| `omp` | `scikit-learn` (OpenMP), `pythran` para `scipy` | HaikuPorts |
+| `hpkg_numpy` | `numpy` 2.5.3 (com fix do `ctype.h` do Haiku) | HaikuPorts |
+
+- **`python3.14`**: Interpretador Python.
+- **`pkgman`**: Gerenciador de pacotes do Haiku.
+- **`cmake` / `ninja` / `meson`**: Ferramentas de build para compilação nativa.
+- **`rust_bin`**: Compilador Rust para extensões nativas.
+- **`numpy` (do hpkg)**: O numpy HaikuPorts (2.5.3) resolve o problema dos macros do `ctype.h` (`isalpha`, `isalnum`, etc.) do Haiku que quebramariam o numpy 2.5.4 do PyPI.
+
+#### Ambiente virtual com site-packages do sistema
+
+Crie um ambiente virtual que inclua os pacotes do sistema:
+
+```bash
+python3 -m venv --system-site-packages venv
+source venv/bin/activate
+```
+
+**Importante:** Adicione `venv/bin` ao `PATH` para o Meson encontrar o `cython`:
+
+```bash
+export PATH="$(pwd)/venv/bin:$PATH"
+```
+
+#### Instalação via wheelhouse
+
+Baixe wheels do wheelhouse Haiku e instale:
+
+```bash
+# Criar diretório do wheelhouse
+mkdir -p ~/haiku-wheelhouse
+cd ~/haiku-wheelhouse
+
+# Download dos wheels (o wheelhouse real será publicado na URL do operador)
+# Use --find-links apontando para o local do wheelhouse Haiku
+pip install --no-index --find-links ~/haiku-wheelhouse data-boar
+
+# Instalar dependências, inclusive pandas, com --no-build-isolation
+# (cython deve estar disponível no PATH)
+pip install --no-index --find-links ~/haiku-wheelhouse pandas --no-build-isolation
+```
+
+**Pacotes disponíveis no wheelhouse Haiku:**
+- Pacotes Python: `data-boar`, `numpy`, `pandas`, `scikit-learn`, `scipy`, `matplotlib`, `pillow`, `cffi`, `cryptography`, `contourpy`, `greenlet`, `kiwisolver`, `lxml`, `markupsafe`, `pyyaml`, `regex`, `rpds-py`, `hypothesis`, `maturin`, `pydantic-core`, `odfpy`, `rapidfuzz`, `red_black_tree_mod`
+- Ferramentas de build: `cython` (necessário para compilação do pandas)
+
+#### Alternativa: índice no estilo PyPI
+
+Outra opção é usar o índice no estilo PyPI com `--extra-index-url`:
+
+```bash
+pip install data-boar --extra-index-url https://databoar.com.br/simple/
+```
+
+**Nota:** o próprio `data-boar` vem do PyPI. O índice lista wheels Haiku (`cp314`) de `scipy` e `scikit-learn`. Este caminho **não foi testado** de ponta a ponta; a instalação com `--find-links` acima é a que tem resultado registrado.
+
+#### Executar o demo
+
+Após a instalação, verifique com a demonstração zero-config:
+
+```bash
+python main.py --demo
+```
+
+Isso inicia uma varredura com dados de exemplo e abre o dashboard em `http://127.0.0.1:8088/`.
+
+#### Tag de plataforma
+
+O wheelhouse usa a tag de plataforma: `cp314-cp314-haiku_r1~beta6_x86_64`
+
+#### Estado atual
+
+**Todos os 23 wheels estão disponíveis** (71 MB, SHA256 conferido). O wheelhouse inclui:
+
+- Pacotes principais: `data-boar`, `numpy`, `pandas`, `scipy`, `scikit-learn`, `matplotlib`, `pillow`, `cffi`, `cryptography`, `contourpy`, `greenlet`, `kiwisolver`, `lxml`, `markupsafe`, `pyyaml`, `regex`, `rpds-py`, `hypothesis`, `maturin`, `pydantic-core`, `odfpy`, `rapidfuzz`, `red_black_tree_mod`
+- Ferramentas de build: `cython` (necessário para compilação do pandas)
+
+A instalação funciona ponta a ponta: `pip install --only-binary=:all: --find-links <wheelhouse> data-boar` conclui em ~69s em um venv limpo.
+
+#### Nota de validação
+
+A validação "sem compilação" foi realizada na mesma VM onde os wheels foram compilados. Uma instalação Haiku limpa deve ser testada separadamente.
+
+#### Variáveis de ambiente (requisitos específicos do Haiku)
+
+**IMPORTANTE:** Essas variáveis de ambiente devem ser definidas em sessões de shell não-login:
+
+- **`LIBRARY_PATH`**: Deve incluir os caminhos de biblioteca do sistema Haiku quando compilando extensões nativas:
+
+  ```bash
+  export LIBRARY_PATH="/boot/system/lib:$LIBRARY_PATH"
+  ```
+
+- **`PYTHONPATH`**: Quando construindo pandas a partir do código-fonte com `--no-build-isolation`, garanta que os site-packages do venv estejam disponíveis:
+
+  ```bash
+  export PYTHONPATH="$(pwd)/venv/lib/python3.14/site-packages:$PYTHONPATH"
+  ```
+
+**Nota:** Essas variáveis são necessárias para a compilação em tempo de build de extensões nativas no Haiku, particularmente quando construindo `pandas` a partir do código-fonte.
+
+#### Armadilhas de build (sessões não-login)
+
+Em sessões de shell não-login (SSH, tmux), essas variáveis podem estar ausentes e causar falhas de build:
+
+- **`LIBRARY_PATH`**: O runtime do Haiku pode não definir isso em shells não-login, causando `KeyError: 'LIBRARY_PATH'` quando extensões tentam localizar bibliotecas. Exporte explicitamente:
+
+  ```bash
+  export LIBRARY_PATH="/boot/system/lib:$LIBRARY_PATH"
+  ```
+
+- **`PYTHONPATH`**: Quando `meson` resolve o Python via `/bin/python3.14`, pode não ver o `Cython` do venv. Construa com `PYTHONPATH` definido:
+
+  ```bash
+  export PYTHONPATH="$(pwd)/venv/lib/python3.14/site-packages:$PYTHONPATH"
+  ```
+
+**Ordem de workaround:** Defina `LIBRARY_PATH` primeiro, depois `PYTHONPATH` quando necessário para builds.
+
+---
 
 ## 6. Infraestrutura como Código — OpenTofu / Terraform
 
@@ -1881,65 +2305,6 @@ Documentação do módulo: `deploy/opentofu/README.md` — decisão de desenho: 
 
 > OpenTofu >= 1.6 e Terraform >= 1.5 são compatíveis com este módulo (HCL idêntico).
 > Em hosts Docker remotos, defina `DOCKER_HOST` ou um túnel SSH antes de `tofu apply`.
-
-## T1 PostgreSQL features (posture, storage inventory, RAG detector)
-
-Essas funcionalidades enviadas no **épico #2410** e descritas no desenho **`docs/desenho/T1.6.md`** e no plano **`docs/plans/PLAN_POSTGRES_FAMILY_COMPAT.md`**.
-
-**Configuração hoje:** as lentes rodam **automaticamente no caminho principal de varredura SQL** em alvos `postgresql` / `postgres` quando o licenciamento permite — use `licensing.mode: open` (padrão em lab) ou `licensing.effective_tier: enterprise` (ou equivalente OPEN). **Não** há bloco YAML `scan.postgres_*` dedicado ainda. Detalhes: [TECH_GUIDE.pt_BR.md — T1 PostgreSQL features](TECH_GUIDE.pt_BR.md#t1-postgresql-features-posture-storage-inventory-rag-detector) ([EN](TECH_GUIDE.md#t1-postgresql-features-posture-storage-inventory-rag-detector)).
-
-**Variantes PostgreSQL (T1.7):** em um alvo `postgresql` você pode definir `variant: redshift` ou `variant: citus` para que a amostragem use os ramos T1.2 (Redshift: só LIMIT; Citus: probes compatíveis com PostgreSQL). O driver SQLAlchemy continua `postgresql`; `SET LOCAL statement_timeout` segue valendo na conexão pooled.
-
-### T1.3 — Postura / lente de exposição (Enterprise)
-
-A **lente de postura** (`core/postgres_posture.py`) roda após um scan SQL e enriquece `data_source_inventory.raw_details` com três sub-cargas: **exposição** (tabelas com RLS sinalizadas `public_readable`), **RAG** (tabelas com `vector` + `text` colunas) e **Fase A de Storage** (metadados de buckets Supabase). É **apenas-leitura no catalog do PostgreSQL**: consulta `pg_class`, `pg_policies`, `pg_proc` e `information_schema.table_privileges` usando o mesmo driver de leitura já usado pelo `SQLConnector` — sem amplificação de credenciais, sem mudança de schema, sem migração.
-
-- **Tier Enterprise:** a chave `postgres_exposure_lens` está definida como `Tier.ENTERPRISE` em `core/licensing/tier_features.py`; a funcionalidade está ativada por padrão no modo `open` e condicionada pelo tier efetivo em tiers restritos.
-- **Marcador `public_readable`:** quando uma tabela tem `relrowsecurity = false` (RLS desligado, o padrão do Postgres) e um achado de **sensibilidade HIGH**, a lente sinaliza `access_exposure_flag = public_readable`. Uma tabela com RLS e uma política permissiva (`USING (true)`) recebe `policy_risk = permissive_no_tenant`. Uma função `SECURITY DEFINER` cujo papel de grantee é ampla recebe `security_definer_exposed`. Um `PUBLIC` grant em `table_privileges` produz o mesmo flag `public_readable` (reutilizando o primitivo da issue #1083).
-- **Contrato fail-soft:** cada query da lente fica em seu próprio `try/except Exception`; uma falha transforma o status em `unavailable` com `error` definido pelo nome da exceção (nunca a mensagem da célula, no padrão #2370). As outras duas lentes continuam inalteradas.
-- **Somente catalogos:** a lente nunca lê dados de usuários — lê apenas metadados de catalog (`pg_class.relrowsecurity`, `pg_policies.qual`, `information_schema.table_privileges.grantee = 'PUBLIC'`). O flag `public_readable` significa "RLS está desligado ou o papel `PUBLIC` detém um grant: qualquer papel com acesso lê todas as linhas. É exposição na internet apenas onde uma camada de API (por exemplo Supabase PostgREST) serve a tabela. Este relatório é evidência, não conclusão jurídica." (nota fixa na planilha da aba).
-
-**Perguntas em aberto (para o PM; suposição adotada entre parênteses):**
-
-- **Q1** (cliente/produto) O marcador `public_readable` deve continuar com esse nome em Postgres não‑Supabase, ou o relatório deve mostrar o fato ("RLS off", "PUBLIC grant") em vez do rótulo? (Adotada: rótulo do T1.3 como está + nota fixa na aba. Se a resposta for "fato", muda o módulo T1.3 e as colunas da aba: R2.)
-- **Q2** (produto) Com a licença permitindo, a postura roda sempre ou só com opt‑in no config? (Adotada: sempre que o tier permite, como pede o aceite da #2432. Se for opt‑in, acrescenta‑se uma chave de config lida em `postgres_posture_allowed` e um DT.)
-- **Q3** (técnica) Na retomada, cobrir as tabelas concluídas antes lendo os achados HIGH da sessão no banco? (Adotada: não; `partial_resume` declarado.)
-
-### T1.4 — Inventário de Storage Supabase (Enterprise)
-
-Fase A do inventário de Storage Supabase (`core/postgres_storage_inventory.py`) lê as colunas de metadado de `storage.buckets` e uma amostra de `storage.objects` metadado — **nunca** corpos de objetos. É **fail-soft por design**: um `storage` schema ausente, erro de catalog ou falha HTTP significa "nenhuma linha / página vazia", nunca um scan quebrado. Fase B (content via a Storage API) fica fora do escopo deste suite de aceitação.
-
-- **Tier Enterprise:** a funcionalidade fica atrás da chave `postgres_exposure_lens` Enterprise; a query SQL e a fallback REST exigem ambos o allowlist de host `*.supabase.co` (review #2415).
-- **Consulta de buckets:** `_BUCKETS_QUERY` seleciona `id`, `name`, `public`, `file_size_limit` e `allowed_mime_types` em `storage.buckets` (schema Supabase atual; fixtures de aceitação alinhados nesta branch). A fase B (corpo de objetos via Storage API) continua fora da fase A de postura.
-- **Contrato fail-soft:** `_fetch_all` captura qualquer exceção e retorna `[]`; `_require_supabase_host` levanta `ValueError` se o host não for `*.supabase.co`; os caminhos REST fazem *stream-read* com caps de byte (review #2415) e abortam antes de bufferizar além do cap.
-
-### T1.5 — Detetor RAG / pgvector (Enterprise)
-
-O detetor RAG (`core/rag_table_detector.py`) sinaliza tabelas que têm tanto uma coluna `vector` (`udt_name = 'vector'`) quanto um coluna text/varchar/bytea irmã na mesma tabela (o padrão "embedding + content"). Reutiliza `core/postgres_exposure_lens.py` da T1.3 para o sinal RLS / política permissiva. O detetor é **call‑scoped**: toda chamada sem o parâmetro `exposure_lens` sempre usa o módulo canonical default, nunca a lente que uma chamada anterior deixou para trás (review #2416).
-
-- **Tier Enterprise:** a funcionalidade fica atrás da chave `postgres_exposure_lens` Enterprise; no modo `open` roda por padrão; em tiers restritos fica condicionada pelo `effective_tier`.
-- **Caso positivo:** uma tabela com colunas `embedding vector(1536)` e `content text` é sinalizada como tabela RAG; o detetor também identifica a coluna text (a que vai para `scan_column`), nunca a coluna vector.
-- **Casos negativos:** uma tabela apenas de vector (sem irmã text) não é sinalizada; uma tabela apenas de text (sem coluna vector) não é sinalizada.
-- **Injeção de dependência call‑scope:** o detetor aceita um parâmetro `exposure_lens` (ou um constructor / setter de nível de módulo) para que o teste QA possa injetar um stub; uma chamada sem o parâmetro sempre usa o módulo canonical default, nunca a lente deixada para trás por uma chamada anterior.
-
-### T1.5b — Sonda de exposição em vetores (opt‑in, issue #2488)
-
-Bloco raiz `vector_probe:` no YAML fica **desligado por padrão** (`enabled: false`). Com `enabled: true`, o passo de postura Postgres (depois que os achados de coluna do mesmo target foram gravados) enriquece cada linha **RAG** em `postgres_posture.rag.tables` e a aba Excel **PostgreSQL exposure**:
-
-| Sinal | Significado |
-| ----- | ----------- |
-| **Derived from PII** (V1) | Existia achado de banco MEDIUM/HIGH na coluna **texto** irmã dessa tabela neste target de scan. |
-| **V2 score / row ids** | Embeddings canário (somente leitura) comparados a uma amostra limitada do vetor (`max_sample_rows`, `time_budget_seconds`). Saída: apenas scores numéricos e identificadores de linha — nunca literais de vetor nem valores da coluna texto. |
-
-Use `embedding_url: stub://8` em lab/demo sem HTTP. Endpoints HTTPS de embedding são do operador; o produto não embute credenciais de fornecedor.
-
-**Evidência, não conclusão:** score alto não prova dado sensível no embedding; score baixo **não** certifica coluna vetorial “limpa”. Ver disclaimer em `core/vector_exposure_probe.py`. Demo: `scripts/demo_vector_probe.py` com `DATABASE_URL` após aplicar `tests/fixtures/pgvector_synthetic/schema.sql`.
-
-**Perguntas em aberto (para o PM; suposição adotada entre parênteses):**
-
-- **Q1** (cliente/produto) O marcador `public_readable` deve continuar com esse nome em Postgres não‑Supabase, ou o relatório deve mostrar o fato ("RLS off", "PUBLIC grant") em vez do rótulo? (Adotada: rótulo do T1.3 como está + nota fixa na aba. Se a resposta for "fato", muda o módulo T1.3 e as colunas da aba: R2.)
-- **Q2** (produto) Com a licença permitindo, a postura roda sempre ou só com opt‑in no config? (Adotada: sempre que o tier permite, como pede o aceite da #2432. Se for opt‑in, acrescenta‑se uma chave de config lida em `postgres_posture_allowed` e um DT.)
-- **Q3** (técnica) Na retomada, cobrir as tabelas concluídas antes lendo os achados HIGH da sessão no banco? (Adotada: não; `partial_resume` declarado.)
 
 ## 7. Referência rápida
 

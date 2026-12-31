@@ -58,7 +58,7 @@ The report is written under `report.output_dir` in config (e.g. `/data`); copy i
 
 You can run the application **without cloning the repository** by using the published image on Docker Hub:
 
-- **Docker Hub:** [hub.docker.com/r/fabioleitao/data_boar](https://hub.docker.com/r/fabioleitao/data_boar) — **`fabioleitao/data_boar:latest`** and **`fabioleitao/data_boar:1.8.0`**
+- **Docker Hub:** [hub.docker.com/r/fabioleitao/data_boar](https://hub.docker.com/r/fabioleitao/data_boar) — **`fabioleitao/data_boar:latest`** and **`fabioleitao/data_boar:1.8.1.post1`**
 
 Example:
 
@@ -76,7 +76,7 @@ Ensure `/data/config.yaml` exists (e.g. copy from `deploy/config.example.yaml` i
 - **Dockerfile** at repo root. Build (Data Boar branding): `docker build -t fabioleitao/data_boar:latest .` or a local tag: `docker build -t data_boar:latest .`
 - **Public image**: You can also push to GitHub Container Registry (ghcr.io) or your own Docker Hub account and use that name in Compose/Swarm/Kubernetes.
 
-**Image footprint:** The Dockerfile uses a **multi-stage build** on **`python:3.13-slim`** (see repo `Dockerfile`; aligns with `requires-python >=3.12` and CI on 3.12/3.13). The first stage installs build tools (gcc, dev headers) and compiles Python extensions; the final stage copies only the installed packages and app code and installs **runtime** libraries (e.g. `libpq5`, `libffi8`, `unixodbc`, `libmariadb3`). Build tools and `-dev` packages are not included in the final image, reducing size and attack surface while keeping the same behaviour (all DB connectors, reports, API).
+**Image footprint:** The Dockerfile uses a **multi-stage build**. The builder stage (`python:3.14-slim`) installs free-threaded **CPython 3.14** (`cp314t`) through `uv`, the build tools and the Python packages. An assembler stage collects the interpreter and the runtime libraries (e.g. `libpq5`, `libffi8`, `unixodbc`, `libmariadb3`). The final stage is **distroless** (`gcr.io/distroless/cc-debian13:nonroot`): no shell, no package manager, no build tools, running as uid 65532. The entrypoint starts Python with the GIL on (`PYTHON_GIL=1`) unless the license tier is Enterprise. **CPU:** the image needs **x86-64-v2** or newer. Outside the container, `requires-python` is still `>=3.12`.
 
 ## 1. Build and push image (public repository)
 
@@ -93,12 +93,12 @@ docker push ghcr.io/fabioleitao/data_boar:latest
 
 ```bash
 # From repo root
-docker build -t fabioleitao/data_boar:latest -t fabioleitao/data_boar:1.8.0 .
+docker build -t fabioleitao/data_boar:latest -t fabioleitao/data_boar:1.8.1.post1 .
 docker login
 # Username: fabioleitao (or your Docker Hub username)
 # Password: your Docker Hub password or Access Token
 docker push fabioleitao/data_boar:latest
-docker push fabioleitao/data_boar:1.8.0
+docker push fabioleitao/data_boar:1.8.1.post1
 ```
 
 Then in `deploy/docker-compose.yml` set `image:` to your pushed image (e.g. `fabioleitao/data_boar:latest` or `ghcr.io/fabioleitao/...`).
@@ -107,10 +107,10 @@ Then in `deploy/docker-compose.yml` set `image:` to your pushed image (e.g. `fab
 
 ```bash
 uv run pytest -v -W error
-docker build -t fabioleitao/data_boar:latest -t fabioleitao/data_boar:1.8.0 .
+docker build -t fabioleitao/data_boar:latest -t fabioleitao/data_boar:1.8.1.post1 .
 docker login              # username: fabioleitao, password: your token
 docker push fabioleitao/data_boar:latest
-docker push fabioleitao/data_boar:1.8.0
+docker push fabioleitao/data_boar:1.8.1.post1
 ```
 
 See also [DOCKER_SETUP.md](../DOCKER_SETUP.md).
@@ -484,7 +484,7 @@ Typical deployments keep all durable state under **`/data`** (volume or bind mou
 #### Operational notes
 
 - Prefer **API keys from environment** (`api.api_key_from_env`) so secrets are not only in files you include in file-level backups—see [SECURITY.md](../../SECURITY.md).
-- For long-term recovery, record the **image tag or digest** you ran (e.g. `fabioleitao/data_boar:1.8.0`) alongside the data backup so you can match behaviour when restoring.
+- For long-term recovery, record the **image tag or digest** you ran (e.g. `fabioleitao/data_boar:1.8.1.post1`) alongside the data backup so you can match behaviour when restoring.
 
 **Português (Brasil):** [DEPLOY.pt_BR.md §9](DEPLOY.pt_BR.md#9-backup-e-restore-dados-persistentes).
 

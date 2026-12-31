@@ -30,7 +30,7 @@
    - Planilha **Executive summary** (visão agregada).
    - Planilhas **Database findings** / **Filesystem findings** / **Application findings** (detalhe colunar: alvo, localização, padrão, sensibilidade, `norm_tag`, texto de recomendação quando configurado). Achados de API/CRM não vão para Filesystem. Planilhas de filesystem vazias são omitidas.
    - **Report info** (sessão, versão, notas opcionais de jurisdição quando habilitadas — heurística, não conclusão jurídica).
-   - Planilhas opcionais: **Trends**, **Cross-ref data – ident. risk**, **Suggested review (LOW)**, **Data source inventory**, **Scan failures**.
+   - Planilhas opcionais: **Trends**, **Cross-ref data – ident. risk**, **Suggested review (LOW)**, **Data source inventory**, **Scan failures**. A **Trends** só compara com sessões anteriores do mesmo escopo de varredura, ou de escopo desconhecido.
 3. A imagem do **heatmap** é gravada junto ao workbook.
 4. **Markdown executivo + manifesto** (`POC_SUMMARY_*.md`, `scan_manifest_*.yaml`) são *best-effort*: falha **não** bloqueia o XLSX (ver [USAGE.pt_BR.md](USAGE.pt_BR.md), bloco *Resumo executivo*; [EN](USAGE.md), seção 5).
 5. **Operadores** combinam Excel + heatmap + **JSON de trilha** opcional e **Markdown de mesa** opcional para governança e **preparação** a auditoria — ainda sem substituir assessoria ou fluxo GRC enterprise.

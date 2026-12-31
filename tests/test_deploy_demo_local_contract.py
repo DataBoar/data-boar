@@ -52,7 +52,7 @@ def test_images_are_pinned_never_latest():
     for key, ref in imgs.items():
         assert ":latest" not in ref, key
         if key == "IMG_BOAR":  # published by version tag (matches deploy/demo quadlets)
-            assert re.search(r":\d+\.\d+\.\d+$", ref), ref
+            assert re.search(r":\d+\.\d+\.\d+(?:\.post\d+)?$", ref), ref
         else:
             assert _DIGEST.search(ref), (key, ref)
 

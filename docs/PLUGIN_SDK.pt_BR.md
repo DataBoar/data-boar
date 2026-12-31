@@ -1,10 +1,10 @@
-# Plugin SDK — plugins de remediação Enterprise (L1)
+# Plugin SDK — plugins de remediação Enterprise (nível de isolamento 1)
 
 **English:** [PLUGIN_SDK.md](PLUGIN_SDK.md)
 
 Guia para parceiros que implementam plugins de **remediação pós-scan** contra o hook do host entregue no GitHub **#606** ([ADR-0059](adr/ADR-0059-remediation-plugin-architecture.md)).
 
-**Escopo deste documento:** apenas **L1 in-process Python** (`RemediationPlugin`). Isolamento de processo (L2) e contratos de linguagem / sidecar (L3) ficam no épico **#865** — cite como evolução futura, não como API carregável hoje.
+**Escopo deste documento:** apenas o **nível de isolamento 1, Python in-process** (`RemediationPlugin`). Isolamento de processo (nível 2) e contratos de linguagem / sidecar (nível 3) ficam no épico **#865** — cite como evolução futura, não como API carregável hoje. Não confunda com os **níveis de exportação** L1 e L3 de `--export-l1` e `--export-l3` ([USAGE.pt_BR.md](USAGE.pt_BR.md)).
 
 **Fora deste guia:** plugins **YAML de padrões** (regex / termos ML / DL) usam `config/plugin_schema.yaml` e a [ADR-0052](adr/ADR-0052-yaml-plugin-system-centralized-schema.md). How-to do autor: [PLUGIN_AUTHOR_GUIDE.pt_BR.md](PLUGIN_AUTHOR_GUIDE.pt_BR.md) ([EN](PLUGIN_AUTHOR_GUIDE.md)). Eles ensinam novos formatos ao detector; **não** executam código de remediação.
 
@@ -77,7 +77,7 @@ import json
 from pathlib import Path
 
 class StealthizerPlugin:
-    """Classe mínima conforme RemediationPlugin (L1)."""
+    """Classe mínima conforme RemediationPlugin (nível de isolamento 1)."""
 
     @property
     def name(self) -> str:
@@ -203,11 +203,11 @@ Você pode habilitar `remediation:` e rodar um scan / regenerate-report. **Até 
 
 ---
 
-## Segurança (fronteira de trust L1)
+## Segurança (fronteira de confiança do nível de isolamento 1)
 
-- O plugin roda **no mesmo processo Python** do Data Boar (L1). Trate como **código totalmente confiável** naquele host: pode ler memória, FS e rede no que o usuário do processo permitir.
+- O plugin roda **no mesmo processo Python** do Data Boar (nível de isolamento 1). Trate como **código totalmente confiável** naquele host: pode ler memória, FS e rede no que o usuário do processo permitir.
 - **Não** carregue wheels de terceiros não auditados em hosts Enterprise de produção sem revisão de supply-chain (pin, hash, índice privado).
-- Evolução recomendada (**#865**): sandbox L2 / sidecar L3 para isolar código do parceiro. Este SDK **não** oferece esse isolamento hoje.
+- Evolução recomendada (**#865**): sandbox (nível 2) ou sidecar (nível 3) para isolar código do parceiro. Este SDK **não** oferece esse isolamento hoje.
 - Findings e relatórios de remediação são confidenciais mesmo como “só metadata” — mantenha-os na tenancy do cliente.
 
 ---
@@ -229,8 +229,8 @@ Discovery e reporting ficam no Data Boar; o **como** remediar fica no IP do parc
 
 - [USAGE.pt_BR.md](USAGE.pt_BR.md) ([EN](USAGE.md)) — CLI/config do operador; seção Enterprise de remediação
 - [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md) ([EN](TECH_GUIDE.md)) — install, config, extensibilidade
-- [ADR-0059](adr/ADR-0059-remediation-plugin-architecture.md) — L1 protocol-based, fail-graceful, gate Enterprise
+- [ADR-0059](adr/ADR-0059-remediation-plugin-architecture.md) — protocol-based, nível de isolamento 1, fail-graceful, gate Enterprise
 - [ADR-0052](adr/ADR-0052-yaml-plugin-system-centralized-schema.md) — plugins YAML de **padrão** (outra superfície)
 - [use-cases/USE_CASE_SCAN_AND_REMEDIATE.pt_BR.md](use-cases/USE_CASE_SCAN_AND_REMEDIATE.pt_BR.md) ([EN](use-cases/USE_CASE_SCAN_AND_REMEDIATE.md))
 - [use-cases/USE_CASE_TOKENIZED_FINDINGS.pt_BR.md](use-cases/USE_CASE_TOKENIZED_FINDINGS.pt_BR.md) ([EN](use-cases/USE_CASE_TOKENIZED_FINDINGS.md))
-- GitHub **#606** (hook), **#611** (este guia), **#1443** (fiação do findings path), **#653** (verify_after), épico **#865** (L2/L3)
+- GitHub **#606** (hook), **#611** (este guia), **#1443** (fiação do findings path), **#653** (verify_after), épico **#865** (níveis de isolamento 2 e 3)

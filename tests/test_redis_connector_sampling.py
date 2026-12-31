@@ -96,7 +96,7 @@ def test_redis_type_failure_records_unreachable_and_continues_loop():
     client = MagicMock()
     client.scan_iter.return_value = iter(["u:fail", "u:1001"])
     client.type.side_effect = [RedisTimeoutError("timed out"), "string"]
-    client.get.return_value = "529.982.247-25"
+    client.getrange.return_value = "529.982.247-25"
 
     _run_with_client(client, _mk_scanner(value_hits=True), dbm, value_sample_limit=5)
 
@@ -107,7 +107,7 @@ def test_redis_type_failure_records_unreachable_and_continues_loop():
     assert "u:fail" in unreachable[0].args[2]
     error_level = [c for c in dbm.save_failure.call_args_list if c.args[1] == "error"]
     assert not error_level
-    client.get.assert_called_once()
+    client.getrange.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -119,7 +119,7 @@ def test_redis_type_failure_records_unreachable_and_continues_loop():
                 setattr(client, "type", MagicMock(return_value="string")),
                 setattr(
                     client,
-                    "get",
+                    "getrange",
                     MagicMock(return_value="529.982.247-25 plain@example.invalid"),
                 ),
             ),
@@ -239,7 +239,7 @@ def test_redis_all_dispatched_types_leave_value_not_sampled_empty():
         return str(key).split(":", 1)[1]
 
     client.type.side_effect = _type_side_effect
-    client.get.return_value = "529.982.247-25"
+    client.getrange.return_value = "529.982.247-25"
     client.hscan.return_value = (0, {"cpf": "529.982.247-25"})
     client.lrange.return_value = ["529.982.247-25"]
     client.sscan.return_value = (0, ["529.982.247-25"])
@@ -298,7 +298,7 @@ def test_redis_per_key_limit_follows_sample_limit():
     )
     conn._client = client
     client.type.return_value = "string"
-    client.get.return_value = None
+    client.getrange.return_value = None
     with patch.object(conn, "connect"):
         conn.run()
 

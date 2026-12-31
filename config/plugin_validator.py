@@ -274,6 +274,14 @@ def _validate_typed_list(
             ],
         )
 
+    if items is None:  # the key is present but empty
+        items = []
+    if not isinstance(items, list):
+        return PluginValidationResult(
+            valid=False,
+            issues=[f"Pattern items must be a list; got {type(items).__name__}."],
+        )
+
     issues: list[str] = []
     for idx, item in enumerate(items):
         if not isinstance(item, dict):

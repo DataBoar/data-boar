@@ -21,6 +21,7 @@ from urllib.parse import urlparse
 import yaml
 
 from config.scan_defaults import clamp_file_sample_max_chars
+from connectors.url_guard import OPT_IN_KEY, strict_opt_in
 from utils.audit_log_display import assign_unique_audit_log_names
 from utils.file_encoding import read_text_auto_encoding
 
@@ -59,6 +60,8 @@ def _warn_if_env_from_key_unset_or_empty(
 CREDENTIAL_ENV_PREFIXES = ("DATA_BOAR_", "REST_API_", "API_")
 _CREDENTIAL_ENV_TAG = "#1977"
 _REST_TARGET_TYPES = frozenset({"api", "rest", "rest_api", "http", "https"})
+# Login and Graph hosts come from the target YAML (2206.1, #2261).
+_M365_GRAPH_KINDS = frozenset({"sharepoint_online", "exchange_online"})
 
 # Connectors that fall back to a default env name when the YAML names none.
 _DEFAULT_ENV_CREDENTIALS: dict[str, tuple[tuple[str, str], ...]] = {
@@ -109,6 +112,7 @@ BOAR_INTERNAL_ENV_NAMES = frozenset(
 OPERATIONAL_ENV_NAMES = frozenset(
     {
         "DATA_BOAR_BASE",
+        "DATA_BOAR_DL_ALLOW_DOWNLOAD",
         "DATA_BOAR_EXTRAS_DIR",
         "DATA_BOAR_IMAGE_VARIANT",
         "DATA_BOAR_OTEL_ENABLED",
@@ -282,7 +286,7 @@ def _credential_destination_groups(cfg: dict[str, Any]) -> list[set[str]] | None
         return None
     if kind == "datadog":
         return None
-    if kind == "sharepoint_online":
+    if kind in _M365_GRAPH_KINDS:
         # Login and Graph hosts come from the target YAML (2206.1, #2261); the
         # operator list approves them (see _vendor_fixed_destination_groups).
         return None
@@ -473,7 +477,7 @@ def _vendor_fixed_destination_groups(cfg: dict[str, Any]) -> list[set[str]]:
         return [{_operator_host_key(raw)}]
     if kind == "powerbi" and not str(auth.get("token_url") or "").strip():
         return [{"login.microsoftonline.com"}]
-    if kind == "sharepoint_online":
+    if kind in _M365_GRAPH_KINDS:
         # Two distinct destinations, both from the YAML: the bearer token goes to
         # the Graph host and the device code exchange to the login host. An
         # absent host is an empty group, so strict mode fails closed.
@@ -789,8 +793,9 @@ if json is not None:
 
 
 def _load_yaml_mapping(
-    path: Path, *, kind: str = "sql_sampling fragment"
+    path: Path, *, kind: str = "sql_sampling fragment", allow_list: bool = False
 ) -> dict[str, Any]:
+    """Root mapping of a YAML or JSON file; with *allow_list*, a list root gives {}."""
     text = read_text_auto_encoding(path)
     suffix = path.suffix.lower()
     try:
@@ -807,7 +812,7 @@ def _load_yaml_mapping(
         # walks ``__cause__`` into HTTP config-save banners (#1550).
         fmt = "JSON" if suffix == ".json" else "YAML"
         raise ValueError(f"{kind} is not valid {fmt}: {path.name}") from None
-    if loaded is None:
+    if loaded is None or (allow_list and isinstance(loaded, list)):
         return {}
     if not isinstance(loaded, dict):
         raise ValueError(f"{kind} must be a mapping: {path.name}")
@@ -997,11 +1002,29 @@ def _merge_recommendation_override_rows(
 
 
 def _recommendation_overrides_from_sample_file(path: Path) -> list[dict[str, Any]]:
-    root = _load_yaml_mapping(path, kind="compliance sample")
+    # A plain list of patterns is a valid pattern file: it has no overrides.
+    root = _load_yaml_mapping(path, kind="compliance sample", allow_list=True)
     raw = root.get("recommendation_overrides")
     if not isinstance(raw, list):
         return []
     return [dict(row) for row in raw if isinstance(row, dict)]
+
+
+def _warn_missing_pattern_files(out: dict[str, Any]) -> None:
+    """The scan runs without a pattern file it cannot find: say so on load."""
+    for key, label in (
+        ("patterns_plugin_file", "patterns_plugin_file"),
+        ("regex_overrides_files", "regex_overrides_file(s)"),
+        ("ml_patterns_files", "ml_patterns_file(s)"),
+        ("dl_patterns_file", "dl_patterns_file"),
+    ):
+        for path in _as_nonempty_str_list(out.get(key)):
+            if not os.path.isfile(path):
+                _logger.warning(
+                    "%s: pattern file not found: %s. Its patterns are not applied.",
+                    label,
+                    path,
+                )
 
 
 def _compose_pattern_file_lists(
@@ -1524,7 +1547,7 @@ def normalize_findings_push(raw: Any) -> dict[str, Any]:
         ),
         "timeout_seconds": _push_int(raw, "timeout_seconds", 15, 1, 120),
         "max_attempts": _push_int(raw, "max_attempts", 3, 1, 5),
-        "allow_private_networks": bool(raw.get("allow_private_networks", False)),
+        "allow_private_networks": strict_opt_in(raw.get("allow_private_networks")),
         "payload_template": payload_template,
         **hec,
     }
@@ -1673,7 +1696,7 @@ def normalize_itsm(raw: Any) -> dict[str, Any]:
         "max_findings": _itsm_int(raw, "max_findings", 100, 1, 10_000),
         "timeout_seconds": _itsm_int(raw, "timeout_seconds", 15, 1, 120),
         "max_attempts": _itsm_int(raw, "max_attempts", 3, 1, 5),
-        "allow_private_networks": bool(raw.get("allow_private_networks", False)),
+        "allow_private_networks": strict_opt_in(raw.get("allow_private_networks")),
         "dedupe_db_path": dedupe_db_path,
         "dedupe_secret_env": dedupe_secret_env,
     }
@@ -1775,10 +1798,10 @@ def _normalize_config_body(
 
     # Targets: prefer 'targets'; fallback: build from 'databases' + file_scan
     if "targets" in data:
-        out["targets"] = list(data["targets"])
+        out["targets"] = list(data["targets"] or [])
     else:
         out["targets"] = []
-        for db in data.get("databases", []):
+        for db in data.get("databases") or []:
             out["targets"].append(
                 {
                     "name": db.get("name", "unknown"),
@@ -1791,8 +1814,8 @@ def _normalize_config_body(
                     "database": db.get("database", ""),
                 }
             )
-        fs = data.get("file_scan", {})
-        for directory in fs.get("directories", []):
+        fs = data.get("file_scan") or {}
+        for directory in fs.get("directories") or []:
             out["targets"].append(
                 {
                     "name": Path(directory).name or "filesystem",
@@ -2014,15 +2037,17 @@ def _normalize_config_body(
     for t in out.get("targets") or []:
         if not isinstance(t, dict):
             continue
+        if OPT_IN_KEY in t:
+            t[OPT_IN_KEY] = strict_opt_in(t[OPT_IN_KEY])
         if _credential_target_kind(t) == "object_storage":
             # Driver-generic branch (#2306, section 3): runs before the generic branches
             # and never copies a credential value into the target dict.
             _gate_object_storage_credentials(t)
             continue
-        if _credential_target_kind(t) == "sharepoint_online":
+        if (m365_kind := _credential_target_kind(t)) in _M365_GRAPH_KINDS:
             # No env secret, but a runtime bearer token: the operator host list
             # approves the YAML login and Graph hosts (#2103 semantics, 2206.1).
-            assert_explicit_destination_allowlisted(t, "sharepoint_online target")
+            assert_explicit_destination_allowlisted(t, f"{m365_kind} target")
             # Design T8.4 §2: the key passphrase name goes through the same gate
             # as other non-REST names; the value is read by the connector only
             # when it opens the key, never copied into the config.
@@ -2125,7 +2150,7 @@ def _normalize_config_body(
     }
 
     # Report
-    out["report"] = data.get("report", {})
+    out["report"] = data.get("report") or {}
     if "output_dir" not in out["report"]:
         out["report"]["output_dir"] = "."
     raw_formats = out["report"].get("formats")
@@ -2189,7 +2214,7 @@ def _normalize_config_body(
     }
 
     # API
-    out["api"] = data.get("api", {})
+    out["api"] = data.get("api") or {}
     if "port" not in out["api"]:
         out["api"]["port"] = 8088
     if "workers" not in out["api"]:
@@ -2246,8 +2271,12 @@ def _normalize_config_body(
         "api_key_roles": list(rb_raw.get("api_key_roles") or _default_rbac_roles),
     }
     # Safe-by-default for POST /scan_database: ad-hoc targets are opt-in.
-    out["api"]["allow_adhoc_targets"] = bool(
+    out["api"]["allow_adhoc_targets"] = strict_opt_in(
         out["api"].get("allow_adhoc_targets", False)
+    )
+    # Private or loopback hosts in ad-hoc targets need their own opt-in.
+    out["api"]["allow_adhoc_private_networks"] = strict_opt_in(
+        out["api"].get("allow_adhoc_private_networks", False)
     )
     # Trust forwarded proto headers only from explicitly trusted reverse proxies.
     tpc_raw = out["api"].get("trusted_proxy_cidrs")
@@ -2323,6 +2352,7 @@ def _normalize_config_body(
         out,
         config_path=Path(config_path) if config_path is not None else None,
     )
+    _warn_missing_pattern_files(out)
 
     # Encoding for pattern files (regex_overrides_file, ml_patterns_file, dl_patterns_file). Default utf-8.
     # Use utf-8, utf-8-sig, cp1252, latin_1, or iso-8859-1 for legacy/multilingual environments.
@@ -2543,7 +2573,7 @@ def _normalize_config_body(
             t[_name] = _val
 
     # Parallel/sequential
-    out["scan"] = data.get("scan", {})
+    out["scan"] = data.get("scan") or {}
     if "max_workers" not in out["scan"]:
         out["scan"]["max_workers"] = 1  # 1 = sequential; >1 = parallel
     # Clamp max_workers to a safe range to avoid accidental huge parallelism
@@ -2802,7 +2832,7 @@ def _normalize_config_body(
         ).strip(),
         "on_conflict": conflict,
         "include_sample_content": bool(sink_raw.get("include_sample_content", False)),
-        "allow_private_networks": bool(sink_raw.get("allow_private_networks", False)),
+        "allow_private_networks": strict_opt_in(sink_raw.get("allow_private_networks")),
     }
     for env_key in ("user_from_env", "pass_from_env"):
         sink_env_name = _nonempty_env_name(out["findings_sink"].get(env_key))

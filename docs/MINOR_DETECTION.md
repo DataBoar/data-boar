@@ -101,7 +101,9 @@ The detector looks for **DOB- or age-like** column names (and sample content). R
 | Date of birth | date of birth, birth date, birthdate | data de nascimento, nascimento, data de nasc.  | DOB, DDN, DN, NASC, DTN |
 | Age           | age, person age                      | idade, idade_atual, idade_pessoa, faixa etária | AGE, IDD                |
 
-**Date formats** in sample text: `dd/mm/yyyy`, `yyyy-mm-dd`, `mm/dd/yyyy` (and common variants). **Numeric age**: integers in the sample (e.g. 0–120) when the column name suggests age.
+Short names (DOB, DDN, DN, DTN, AGE, IDD) count only as a whole word of the column name, so `message` or `dns` do not match.
+
+**Date formats** in sample text: `dd/mm/yyyy`, `dd-mm-yyyy`, `dd.mm.yyyy`, `yyyy-mm-dd` (with or without a time), `mm/dd/yyyy` (and common variants). **Numeric age**: integers in the sample (e.g. 0–120) when the column name suggests age.
 
 If a column name does **not** suggest DOB or age, a value like `17` or a date in the sample will **not** by itself trigger possible-minor (avoids false positives on generic numeric/date columns).
 

@@ -9,6 +9,7 @@ Esta página traz **dicas curtas** para problemas comuns. Para **análise de cau
 ## Onde ver o que deu errado
 
 - **Relatório Excel — planilha "Scan failures":** Cada alvo com falha tem **Target**, **Reason** (ex.: `unreachable`, `auth_failed`, `timeout`), **Details** (mensagem da exceção) e **Suggested next step** (dica curta gerada pela aplicação). Comece por aqui após uma execução.
+- **Valores mascarados em Details:** `***REDACTED***` substitui senhas, tokens, cabeçalhos de credencial e formas de dado pessoal (CPF, CNPJ, e-mail, cartão, telefone) nos detalhes de falha e nos logs. Ver isso não significa que a credencial está errada. Veja [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md#mascaramento-de-segredos-em-logs-e-falhas).
 - **Dashboard:** Contagem de "Scan failures" e sessões recentes; baixe o relatório da sessão para abrir a planilha Scan failures.
 - **Log de auditoria:** `audit_YYYYMMDD.log` (caminho no config ou no diretório de saída dos relatórios). Download em **Reports → sessão → Download log** ou API `GET /logs/{session_id}`. Contém entradas de conexão e falha com nome do alvo e texto do erro.
 - **Respostas da API:** `POST /scan` e `/start` exigem `Content-Type: application/json` (**HTTP 415** sem isso, mesmo com corpo vazio) e recusam `Sec-Fetch-Site: cross-site` (**HTTP 403**). `/scan_database` é endpoint de corpo JSON e não está nesse mesmo gate same-site. `POST /scan`, `/start` e `/scan_database` retornam **409** (`Audit already in progress.`) quando este processo já **reservou** o único slot de `AuditEngine` **no aceite da requisição**, não quando a thread em background começa depois. **429** é o teto separado de `rate_limit`. Endpoints de sessão/relatório retornam 404 com mensagem clara quando a sessão ou o relatório não existir. **HTTP 400** com **`Host`** inválido/não confiável é o **`TrustedHostMiddleware`** (`api.trusted_hosts` / `api.host`) — não é chave de API ausente; inclua o nome que os clientes realmente enviam e **reinicie** `--web`.
@@ -30,6 +31,16 @@ A aplicação mapeia **reasons** de falha para um **Suggested next step** no rel
 | **error** com **`#2007`** em Details        | URL de token Power BI / Dataverse não é `https://login.microsoftonline.com` (ou traz userinfo). O conector recusa o POST do client secret. Não é 401 remoto. | [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md) (*Power BI*) · [Credenciais](TROUBLESHOOTING_CREDENTIALS_AND_AUTH.pt_BR.md) |
 | **missing_optional_dependency**              | Extra opcional ausente no venv (`nosql` para Mongo/Redis, `shares` para SMB/WebDAV). **Não** é queda de TCP. Instale com `uv pip install -e ".[<extra>]"` (ou `uv sync --extra <extra>`). O sentinel RC trata isso como falha, não SKIP. | [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md) (*Bancos*) · [LAB_COMPLETAO_RUNBOOK.pt_BR.md](ops/LAB_COMPLETAO_RUNBOOK.pt_BR.md) |
 | **redis_value_not_sampled**                  | O `TYPE` Redis não era string/hash/list/set/zset/stream (contagens no JSON **Details**). Não é falha de TCP. A varredura de nomes ainda rodou. Aumente cobertura convertendo esses tipos ou aceite a lacuna. | [USAGE.pt_BR.md](USAGE.pt_BR.md) (*Redis*) · [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md) |
+| **archive_read_error** | Um arquivo, ou um membro dentro de um arquivo compactado, não pôde ser lido: corrompido, truncado ou fora do formato que a extensão indica. O conteúdo **não** foi varrido. Abra-o manualmente, troque a cópia danificada e rode de novo. | [USAGE.pt_BR.md](USAGE.pt_BR.md) (*Notas sobre configuração*) |
+| **archive_budget_exceeded** | Um limite de tamanho, quantidade, razão ou profundidade parou a leitura (proteção contra zip bomb). O que ficou de fora **não** foi varrido. Se o arquivo é legítimo, aumente o limite correspondente em `file_scan`: `max_inner_size`, `max_members`, `max_total_uncompressed`, `max_expansion_ratio`. | [USAGE.pt_BR.md](USAGE.pt_BR.md) (*Notas sobre configuração*) |
+| **archive_type_mismatch** | A extensão indica arquivo compactado, mas os primeiros bytes dizem outra coisa; por isso ele não foi aberto como tal. Confira o tipo real e renomeie. Registrado só em alvos `filesystem` e `nfs`. | [USAGE.pt_BR.md](USAGE.pt_BR.md) (*Notas sobre configuração*) |
+| **encrypted_no_password** | O arquivo ou membro está cifrado e não há senha configurada. Inclua a senha em `file_scan.file_passwords` (por extensão ou `default`). | [USAGE.pt_BR.md](USAGE.pt_BR.md) (*Notas sobre configuração*) |
+| **wrong_password** | Há senha configurada, mas ela não abre este arquivo. Confira a entrada dessa extensão em `file_scan.file_passwords`. | [USAGE.pt_BR.md](USAGE.pt_BR.md) (*Notas sobre configuração*) |
+| **sampling_error** | Uma coluna ou tabela não pôde ser amostrada (erro de SQL, permissão ou conexão), ou uma leitura de Power BI ou SQLite parou antes do fim. Details traz a tabela e a coluna. Essa parte **não** foi avaliada. Confira a permissão de leitura e o dialeto. | [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md) (*Bancos*) |
+| **image_probe_error** | A checagem de imagens dentro de uma coluna de banco falhou. A detecção de texto ainda rodou nessa coluna; só a presença de imagens não foi avaliada. Confira a permissão de leitura e o dialeto. | [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md) (*Bancos*) |
+| **extract_failed** | Só em armazenamento de objetos: o objeto foi baixado, mas não pôde ser lido por inteiro. Os motivos acima aparecem em Details. Os achados já feitos são mantidos, mas o objeto não conta como varrido. | [USAGE.pt_BR.md](USAGE.pt_BR.md) (*Armazenamento de objetos*) |
+
+Nenhum desses motivos é resultado limpo: o item não foi verificado (por inteiro). Em documentos, **missing_optional_dependency** também indica que o leitor daquele formato não está instalado; em alvos filesystem, **permission_denied** indica que o processo não consegue ler aquele caminho.
 
 ---
 
@@ -137,9 +148,9 @@ Use quando **qualquer** destes casos se aplicar:
 
 **Release hospedado (verificado):** [wheelhouse-x86-64-v1-2026-07-29](https://github.com/DataBoar/data-boar-site/releases/tag/wheelhouse-x86-64-v1-2026-07-29) em `DataBoar/data-boar-site` — **54** assets `.whl`, `SHA256SUMS` anexo. Texto completo de instalação/verificação também no asset `README.md` do release.
 
-**`boar_fast_filter` não está no PyPI.** O wheel publicado de `data-boar` é `py3-none-any` com **zero** extensões compiladas — toda instalação só-PyPI usa o fallback de pré-filtro em Python puro. Hoje o wheelhouse é o **único** canal do acelerador Rust (`cp38-abi3`, um wheel por libc).
+**O `boar_fast_filter` real não está no PyPI.** O nome `boar-fast-filter` está reservado lá por um pacote provisório (0.0.1) que traz só um aviso; não instale pelo PyPI. O wheel publicado de `data-boar` é `py3-none-any` com **zero** extensões compiladas — toda instalação só-PyPI usa o fallback de pré-filtro em Python puro. Hoje o wheelhouse é o **único** canal do acelerador Rust (`cp38-abi3`, um wheel por libc).
 
-#### Índice remoto (--extra-index-url)
+#### Índice remoto (--index-url)
 
 O índice PEP 503 **`simple/`** do wheelhouse hospedado vive em **`DataBoar/data-boar-site`** ([PR #21](https://github.com/DataBoar/data-boar-site/pull/21); rastreio no produto [#1445](https://github.com/DataBoar/data-boar/issues/1445)). URL canônica:
 
@@ -149,13 +160,21 @@ O índice PEP 503 **`simple/`** do wheelhouse hospedado vive em **`DataBoar/data
 
 ```bash
 # Resolve um pacote do wheelhouse pelo nome normalizado (exemplo: acelerador Rust)
-pip install --extra-index-url https://databoar.com.br/simple/ boar-fast-filter
+pip install --index-url https://databoar.com.br/simple/ boar-fast-filter
 
 # Depois que o pipx instalou data-boar — inject a partir do índice remoto
-pipx runpip data-boar install --extra-index-url https://databoar.com.br/simple/ boar-fast-filter
+pipx runpip data-boar install --index-url https://databoar.com.br/simple/ boar-fast-filter
 ```
 
-**Empate (tie-breaker):** `--extra-index-url` **mescla** candidatos com o PyPI; **não** prefere o wheelhouse. Quando os dois publicam a **mesma versão e a mesma platform tag** (ex.: numpy `2.5.1` manylinux/musllinux), o pip ainda pode instalar o wheel do **PyPI** (x86-64-v2+ / SIGILL em hosts min-spec). Para o stack de ML em musl ou **x86-64-v1**, mantenha o contrato de dois passos `--force-reinstall` / `--no-index` na subseção seguinte (pasta local ou wheels baixados). Versões locais PEP 440 (`+x86v1`) continuam no restante do #1182 — o índice sozinho **não** fecha essa lacuna.
+`--index-url` substitui o PyPI naquele comando; use só para pacotes hospedados neste índice. O `data-boar` não está lá. Para o stack de ML em musl ou **x86-64-v1**, siga a instalação em dois passos abaixo.
+
+**Decisão (#2480):** instale o `boar-fast-filter` com `--index-url`, nunca com `--extra-index-url`, que mistura candidatos do PyPI. O nome também está reservado no PyPI: a versão `0.0.1` de lá é um pacote de aviso, não o acelerador.
+
+Este índice também hospeda builds do Data Boar de pacotes de terceiros (`numpy`, `scipy`, `pandas`, `cryptography` e outros), com os mesmos nomes do PyPI. O que isso significa para você:
+
+- Com `--index-url`, tudo naquele comando vem deste índice; você está confiando nos builds do Data Boar.
+- Com `--extra-index-url`, o pip não prefere nenhum dos dois: um pacote de terceiro pode vir de qualquer um. O comando do Alpine acima funciona assim, porque o próprio `data-boar` vem do PyPI.
+- Quando a origem importar, use a instalação em dois passos abaixo, com os arquivos conferidos contra o `SHA256SUMS` da release.
 
 Regenere a árvore HTML no repositório do **site** (`scripts/build-wheelhouse-index.py`) após cada release do wheelhouse. A árvore do produto **não** hospeda um builder duplicado.
 
@@ -163,7 +182,7 @@ Regenere a árvore HTML no repositório do **site** (`scripts/build-wheelhouse-i
 
 Os nomes de arquivo batem com o PyPI (`numpy-2.5.1-cp312-cp312-musllinux_1_2_x86_64.whl`, etc.), então o pip ainda pode escolher o wheel **upstream** no passo 1. A instalação real tem **dois passos forçados** após o download (mais inject do acelerador):
 
-- `--find-links` aceita **pasta local**, **URL direta de `.whl`** ou **página HTML de links** — **não** a página de **release** do GitHub. Com ~50 wheels, baixe para uma pasta primeiro (ou use o [índice remoto](#índice-remoto---extra-index-url) para resolver pelo nome e ainda force-reinstall o stack de ML abaixo).
+- `--find-links` aceita **pasta local**, **URL direta de `.whl`** ou **página HTML de links** — **não** a página de **release** do GitHub. Com ~50 wheels, baixe para uma pasta primeiro (ou use o [índice remoto](#índice-remoto---index-url) para resolver pelo nome e ainda force-reinstall o stack de ML abaixo).
 
 ```bash
 TAG=wheelhouse-x86-64-v1-2026-07-29

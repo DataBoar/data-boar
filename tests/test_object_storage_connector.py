@@ -947,7 +947,9 @@ def test_D2306_58_sqlite_passa_pelo_leitor_de_banco(
     assert hasattr(mod, "_scan_sqlite_file_as_db")
     calls: list[Path] = []
 
-    def fake_sqlite(path: Path, _scanner: Any, _limit: int) -> list[dict[str, Any]]:
+    def fake_sqlite(
+        path: Path, _scanner: Any, _limit: int, **_kw: Any
+    ) -> list[dict[str, Any]]:
         calls.append(path)
         return [
             {

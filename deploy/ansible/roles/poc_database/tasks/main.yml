@@ -4,7 +4,11 @@
 
 - name: Set port based on db_type
   ansible.builtin.set_fact:
-    _poc_port: "{{ 5432 if poc_db_type == 'postgres' else 3306 }}"
+    # The containers below publish 15432 and 13306 on the host.
+    _poc_port: >-
+      {{ (15432 if poc_db_type == 'postgres' else 13306)
+      if poc_db_docker_enabled | bool
+      else (5432 if poc_db_type == 'postgres' else 3306) }}
 
 - name: Pull database Docker image
   community.docker.docker_image:
@@ -19,7 +23,7 @@
     state: started
     restart_policy: unless-stopped
     ports:
-      - "15432:5432"
+      - "{{ poc_db_bind_address }}:15432:5432"
     env:
       POSTGRES_DB: "{{ poc_db_name }}"
       POSTGRES_USER: "{{ poc_db_user }}"
@@ -35,7 +39,7 @@
     state: started
     restart_policy: unless-stopped
     ports:
-      - "13306:3306"
+      - "{{ poc_db_bind_address }}:13306:3306"
     env:
       MARIADB_DATABASE: "{{ poc_db_name }}"
       MARIADB_USER: "{{ poc_db_user }}"

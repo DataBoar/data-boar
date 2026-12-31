@@ -5,14 +5,18 @@ from __future__ import annotations
 from typing import Any
 
 import pandas as pd
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
 def excel_sanitize_cell(value: object) -> object:
-    """Prefix formula-like string values so Excel/openpyxl treat them as literal text."""
-    if isinstance(value, str) and value.startswith(FORMULA_PREFIXES):
-        return "'" + value
+    """Drop control characters openpyxl rejects, then prefix formula-like strings as text."""
+    if isinstance(value, str):
+        # Removal comes first: it may leave a formula prefix at the start.
+        value = ILLEGAL_CHARACTERS_RE.sub("", value)
+        if value.startswith(FORMULA_PREFIXES):
+            return "'" + value
     return value
 
 

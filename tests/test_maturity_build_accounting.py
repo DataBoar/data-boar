@@ -5,6 +5,7 @@ Ensures published post rows (not preceding unpublished fix rows) anchor `N` coun
 
 from __future__ import annotations
 
+import re
 import tomllib
 from pathlib import Path
 
@@ -35,6 +36,9 @@ LINE_180_GA_MATURITY_BUILD = 200
 # manifest (-alpha/TAMPER on install). Map: docs/releases/1.8.1.post1.md.
 LINE_181_POST1_FIX_COUNT = 1
 LINE_181_POST1_MATURITY_BUILD = LINE_180_GA_MATURITY_BUILD + LINE_181_POST1_FIX_COUNT
+# Fixes on main after post1, one per row of docs/releases/1.8.1.post2.md.
+LINE_181_POST2_FIX_COUNT = 55
+LINE_181_POST2_MATURITY_BUILD = LINE_181_POST1_MATURITY_BUILD + LINE_181_POST2_FIX_COUNT
 
 
 def _load_pyproject() -> dict:
@@ -59,15 +63,26 @@ def test_post12_canonical_map_arithmetic_is_internally_consistent() -> None:
     assert POST7_MATURITY_BUILD + POST8_FIX_COUNT == POST8_MATURITY_BUILD
 
 
-def test_pyproject_maturity_build_matches_181_post1() -> None:
+def test_pyproject_maturity_build_matches_181_post2_fixes() -> None:
     data = _load_pyproject()
     version = data.get("project", {}).get("version")
     maturity = data.get("tool", {}).get("databoar", {}).get("maturity_build")
-    assert version == "1.8.1.post1"
-    assert maturity == LINE_181_POST1_MATURITY_BUILD
-    assert maturity == 201
-    assert maturity == LINE_180_GA_MATURITY_BUILD + LINE_181_POST1_FIX_COUNT
+    assert version == "1.8.1.post2"
+    assert LINE_181_POST1_MATURITY_BUILD == 201
+    assert maturity == LINE_181_POST2_MATURITY_BUILD
+    assert maturity == 256
     assert maturity != POST12_MATURITY_BUILD  # must not carry .263 across lines
     assert maturity != LINE_180_RC_MATURITY_BUILD  # GA band reset, not rc+1
     assert maturity > LINE_180_BETA_MATURITY_BUILD
     assert maturity > LINE_180_RC_MATURITY_BUILD
+
+
+def test_post2_map_has_one_row_per_fix() -> None:
+    note = Path(__file__).resolve().parents[1] / "docs/releases/1.8.1.post2.md"
+    rows = re.findall(
+        r"(?m)^\| \*\(fix[^|]*\| \*\*`\.(\d+)`\*\*", note.read_text("utf-8")
+    )
+    first = LINE_181_POST1_MATURITY_BUILD + 1
+    assert [int(r) for r in rows] == list(
+        range(first, LINE_181_POST2_MATURITY_BUILD + 1)
+    )

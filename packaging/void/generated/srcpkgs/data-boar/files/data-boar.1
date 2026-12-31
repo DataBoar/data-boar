@@ -150,9 +150,9 @@ is set.
 Defaults to
 .IR 8088 .
 Ignored in one\-shot mode.
-Can be overridden by
+When this flag is omitted,
 .B api.port
-in the configuration file.
+in the configuration file is used instead of the default.
 .
 .TP
 .BI "\-\-host " ADDR
@@ -202,6 +202,10 @@ Explicit risk acceptance: serve the dashboard over plaintext HTTP (no TLS betwee
 in the configuration instead of this flag. The default Docker image command passes this flag so the container runs without mounted certificates.
 .
 .TP
+.B \-\-version
+Show the public product version and exit. No scan and no API start.
+.
+.TP
 .B \-\-validate\-config
 Pre\-flight validation: parse the main configuration file (YAML or JSON), check connector type/driver recognition and required keys per target; warn on unset
 .BR *_from_env
@@ -226,7 +230,7 @@ Cannot be combined with
 .TP
 .B \-\-resume
 .I SESSION
-Resume an interrupted SQL/Snowflake scan: skip tables already completed in that session UUID, continue the rest (#1330). A completed session is a no\-op (does not re\-scan). Cannot be combined with
+Resume an interrupted SQL/Snowflake scan: skip tables already completed in that session UUID, continue the rest (#1330). In a completed session only tables that were not fully read are scanned again; without one it is a no\-op. Cannot be combined with
 .BR \-\-plan ", " \-\-web ", " \-\-reset\-data ", " \-\-validate\-config ", " \-\-diff ", or " \-\-prefilter\-status .
 .
 .TP
@@ -455,6 +459,13 @@ JSON grant for
 .BR \-\-export\-l3 .
 .
 .TP
+.B \-\-l3\-column NAME
+Project only this column of the grant. Repeatable. A name outside the grant is refused (exit
+.BR 4 ).
+Requires
+.BR \-\-export\-l3 .
+.
+.TP
 .B \-\-l3\-persist PATH
 Explicitly write L3 JSON (raw values) to
 .BR PATH .
@@ -486,6 +497,37 @@ Unknown session UUID exits
 .B 2 .
 Cannot be combined with
 .BR \-\-web ", " \-\-reset\-data ", " \-\-export\-audit\-trail ", " \-\-validate\-config ", " \-\-diff ", or " \-\-export\-dsar .
+.
+.TP
+.B \-\-export\-remediation\-manifest PATH
+Write a remediation\-plugin JSON manifest (schema v1) for the session given by
+.B \-\-session
+to
+.BR PATH .
+Metadata only: no raw PII and no credentials. Enterprise feature (open in licensing.mode off / OPEN).
+Cannot be combined with
+.BR \-\-web ", " \-\-reset\-data ", " \-\-export\-audit\-trail ", " \-\-export\-dsar ", " \-\-validate\-config ", " \-\-diff ", or " \-\-regenerate\-report .
+.
+.TP
+.B \-\-governance\-report [PATH]
+Write a Governance Lens GRC report in Markdown for an existing SQLite session.
+.B PATH
+is optional; the default is under
+.BR report.output_dir .
+Use
+.B \-\-session
+to pick a session; otherwise the latest one is used. Requires
+.B governance.enabled
+and the Pro+ tier. Cannot be combined with
+.BR \-\-web ", " \-\-reset\-data ", or other export modes."
+.
+.TP
+.B \-\-scan\-stdin
+Read text from standard input and print JSON with finding classes and counts only, never the matched values. Maximum input 10MB; a larger input exits
+.BR 1 .
+Prints an empty
+.B findings
+list when no PII is detected. The program exits after this scan; no target is read and no API starts.
 .
 .TP
 .B \-\-scan\-compressed

@@ -903,7 +903,7 @@ def test_ci_yml_has_windows_test_job() -> None:
     assert isinstance(win, dict), "ci.yml must define test-windows job"
     assert win.get("runs-on") == "windows-latest"
     # Cap hung runners (GH/outage class); do not soft-fail — Windows must stay green.
-    assert win.get("timeout-minutes") == 40
+    assert win.get("timeout-minutes") == 60
     assert win.get("continue-on-error") in (None, False)
     env = win.get("env") or {}
     assert "UV_PYTHON" in env, "Windows job must pin UV_PYTHON to matrix Python"

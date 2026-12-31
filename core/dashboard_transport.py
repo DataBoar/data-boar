@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from connectors.url_guard import strict_opt_in
 from core.forwarded_headers import forwarded_proto_posture
 
 ENV_MODE = "DATA_BOAR_DASHBOARD_TRANSPORT"
@@ -166,7 +167,7 @@ def resolve_web_listen_options(
     api_cfg = api_cfg or {}
     cert_s = (https_cert_file_cli or api_cfg.get("https_cert_file") or "").strip()
     key_s = (https_key_file_cli or api_cfg.get("https_key_file") or "").strip()
-    allow_api = bool(api_cfg.get("allow_insecure_http", False))
+    allow_api = strict_opt_in(api_cfg.get("allow_insecure_http", False))
     insecure = allow_insecure_http_cli or allow_api
 
     cert_path = Path(cert_s).expanduser().resolve() if cert_s else None

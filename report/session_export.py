@@ -23,6 +23,7 @@ from report.executive_pdf import write_executive_pdf
 from report.executive_report import generate_executive_report
 from report.generator import generate_report, generate_session_heatmap
 from report.safe_prefix import safe_session_prefix
+from report.dl_status import dl_not_run_reason
 from report.scan_evidence import _aggregate_apg, _build_manifest
 
 ExportFormat = Literal[
@@ -177,6 +178,7 @@ def export_session_formats(
 
         db_rows, fs_rows, app_rows, fail_rows = mgr.get_findings(sid)
         meta = _session_meta(mgr, sid)
+        meta["dl_not_run_reason"] = dl_not_run_reason(mgr, sid)
         about = get_about_info()
         manifest = _build_manifest_dict(
             session_id=sid,
@@ -205,6 +207,7 @@ def export_session_formats(
                         fs_rows=fs_rows,
                         fail_rows=fail_rows,
                         report_rows_capped=trial_rows_capped,
+                        app_rows=app_rows,
                     ),
                     encoding="utf-8",
                 )

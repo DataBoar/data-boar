@@ -188,34 +188,56 @@ def _should_skip_schema(
     return key in skip_schemas
 
 
-def _tables_from_schema(inspector: Any, schema: str) -> list[dict[str, Any]]:
-    """Return list of {schema, table, columns} for the given schema; empty list on error."""
-    out = []
+def _tables_from_schema(
+    inspector: Any,
+    schema: str | None,
+    failures: list[str] | None = None,
+    unread_tables: list[tuple[str, str]] | None = None,
+) -> list[dict[str, Any]]:
+    """Return list of {schema, table, columns}; what cannot be read goes to *failures*.
+
+    *unread_tables* gets the (schema, table) of each table whose columns failed.
+    """
+    out: list[dict[str, Any]] = []
+    unread = failures if failures is not None else []
+    prefix = f"{schema}." if schema else ""
+    kwargs = {"schema": schema} if schema else {}
     try:
-        for table in inspector.get_table_names(schema=schema):
+        tables = inspector.get_table_names(**kwargs)
+    except Exception as exc:
+        unread.append(
+            f"{schema or 'database'}: table list not read ({type(exc).__name__})"
+        )
+        return out
+    for table in tables:
+        try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", category=SAWarning)
-                columns = inspector.get_columns(table, schema=schema)
-            out.append(
-                {
-                    "schema": schema or "",
-                    "table": table,
-                    "columns": [
-                        {
-                            "name": c["name"],
-                            "type": str(c["type"]),
-                            **(
-                                {"udt_name": str(c["udt_name"])}
-                                if c.get("udt_name") is not None
-                                else {}
-                            ),
-                        }
-                        for c in columns
-                    ],
-                }
-            )
-    except Exception:
-        pass
+                columns = inspector.get_columns(table, **kwargs)
+        except Exception as exc:
+            # Type only: a driver message can carry cell content (#2370).
+            unread.append(f"{prefix}{table}: columns not read ({type(exc).__name__})")
+            if unread_tables is not None:
+                unread_tables.append((schema or "", table))
+            continue
+        out.append(
+            {
+                "schema": schema or "",
+                "table": table,
+                "columns": [
+                    {
+                        "name": c["name"],
+                        "type": str(c["type"]),
+                        **(
+                            {"udt_name": str(c["udt_name"])}
+                            if c.get("udt_name") is not None
+                            else {}
+                        ),
+                    }
+                    for c in columns
+                ],
+            }
+        )
     return out
 
 
@@ -256,35 +278,15 @@ def _enrich_postgresql_udt_names(engine: Any, tables: list[dict[str, Any]]) -> N
         pass
 
 
-def _discover_fallback_no_schemas(inspector: Any) -> list[dict[str, Any]]:
+def _discover_fallback_no_schemas(
+    inspector: Any,
+    failures: list[str] | None = None,
+    unread_tables: list[tuple[str, str]] | None = None,
+) -> list[dict[str, Any]]:
     """When no schemas (e.g. SQLite), get tables without schema."""
-    out = []
     if not hasattr(inspector, "get_table_names"):
-        return out
-    try:
-        for table in inspector.get_table_names():
-            columns = inspector.get_columns(table)
-            out.append(
-                {
-                    "schema": "",
-                    "table": table,
-                    "columns": [
-                        {
-                            "name": c["name"],
-                            "type": str(c["type"]),
-                            **(
-                                {"udt_name": str(c["udt_name"])}
-                                if c.get("udt_name") is not None
-                                else {}
-                            ),
-                        }
-                        for c in columns
-                    ],
-                }
-            )
-    except Exception:
-        pass
-    return out
+        return []
+    return _tables_from_schema(inspector, None, failures, unread_tables)
 
 
 def _resolve_driver(target_driver: str | None) -> tuple[str, str]:
@@ -799,6 +801,8 @@ class SQLConnector:
         self._stop = threading.Event()
         # (schema, table) left in_progress by an interrupted run of this session.
         self._resume_partial: set[tuple[str, str]] = set()
+        self._discovery_failures: list[str] = []
+        self._unread_tables: list[tuple[str, str]] = []
         self._table_row_cache: dict[tuple[str, str], int | None] = {}
         self._sample_statement_timeout_ms = _resolve_sample_statement_timeout_ms(
             self.config
@@ -898,12 +902,24 @@ class SQLConnector:
         dialect = self.engine.dialect.name if self.engine else ""
         skip_schemas = _get_skip_schemas(dialect)
         result = []
+        failures: list[str] = []
+        unread: list[tuple[str, str]] = []
         for schema in inspector.get_schema_names():
             if _should_skip_schema(schema, dialect, skip_schemas):
                 continue
-            result.extend(_tables_from_schema(inspector, schema))
+            result.extend(_tables_from_schema(inspector, schema, failures, unread))
         if not result:
-            result = _discover_fallback_no_schemas(inspector)
+            fallback_failures: list[str] = []
+            fallback_unread: list[tuple[str, str]] = []
+            result = _discover_fallback_no_schemas(
+                inspector, fallback_failures, fallback_unread
+            )
+            failures = failures or fallback_failures
+            # A table the fallback did read is scanned now, under its other key.
+            read_now = {item["table"] for item in result}
+            unread = [t for t in unread or fallback_unread if t[1] not in read_now]
+        self._discovery_failures = failures
+        self._unread_tables = unread
         if self.engine and (dialect or "").lower() in ("postgresql", "postgres"):
             _enrich_postgresql_udt_names(self.engine, result)
         return result
@@ -920,16 +936,20 @@ class SQLConnector:
         *,
         audit_log_name: str | None = None,
         udt_name: str | None = None,
-    ) -> None:
-        """Sample column, run detection, optionally full-scan for minor; save finding and log."""
+    ) -> bool:
+        """Sample column, run detection, optionally full-scan for minor; save finding and log.
+
+        True when a sample of the column failed: its table stays open for ``--resume``.
+        """
         if self.skip_column_for_sampling(cname, ctype, udt_name=udt_name):
-            return
+            return False
         if self._inter_query_delay_s > 0:
             time.sleep(self._inter_query_delay_s)
         try:
             sample = self.sample(schema, table, cname)
         except ColumnSampleError:
-            return
+            return True
+        sample_failed = False
         if self._image_blob.get("enabled"):
             self._probe_image_column(
                 target_name,
@@ -948,7 +968,7 @@ class SQLConnector:
             res["sensitivity_level"] == "LOW"
             and res.get("pattern_detected") != SUGGESTED_REVIEW_PATTERN
         ):
-            return
+            return False
         norm_tag = res.get("norm_tag", "")
         if "DOB_POSSIBLE_MINOR" in (
             res.get("pattern_detected") or ""
@@ -957,7 +977,7 @@ class SQLConnector:
             try:
                 full_sample = self.sample(schema, table, cname, limit=full_scan_limit)
             except ColumnSampleError:
-                pass
+                sample_failed = True
             else:
                 full_res = self.scanner.scan_column(
                     cname, full_sample, connector_data_type=ctype
@@ -1000,6 +1020,7 @@ class SQLConnector:
             sink.log_finding(*log_args)
         else:
             _emit_log_finding(*log_args)
+        return sample_failed
 
     def _save_image_presence_finding(
         self,
@@ -1573,14 +1594,18 @@ class SQLConnector:
 
     def _scan_table_recorded(
         self, item: dict[str, Any], ctx: _ScanContext, sink: _TableSink
-    ) -> None:
-        """Pool worker: sample and detect one table; writes go to *sink* only."""
+    ) -> bool:
+        """Pool worker: sample and detect one table; writes go to *sink* only.
+
+        True when a column could not be sampled.
+        """
+        table_failed = False
         self._tls.sink = sink
         try:
             for col in item["columns"]:
                 if self._stop.is_set():
                     raise _PoolStopped
-                self._process_one_finding(
+                if self._process_one_finding(
                     ctx.target_name,
                     ctx.server_ip,
                     ctx.engine_name,
@@ -1590,9 +1615,11 @@ class SQLConnector:
                     col["type"],
                     audit_log_name=ctx.audit_name,
                     udt_name=col.get("udt_name"),
-                )
+                ):
+                    table_failed = True
         finally:
             self._tls.sink = None
+        return table_failed
 
     def _run_table_pool(
         self,
@@ -1610,7 +1637,7 @@ class SQLConnector:
         single writer per target. The in-flight window bounds memory.
         """
         window = workers * _INTRA_TARGET_WINDOW_FACTOR
-        pending: deque[tuple[Future[None], _TableSink, int, dict[str, Any]]] = deque()
+        pending: deque[tuple[Future[bool], _TableSink, int, dict[str, Any]]] = deque()
         self._stop.clear()
         pool = ThreadPoolExecutor(
             max_workers=workers, thread_name_prefix=INTRA_TARGET_THREAD_PREFIX
@@ -1632,7 +1659,7 @@ class SQLConnector:
 
     def _drain_table(
         self,
-        entry: tuple[Future[None], _TableSink, int, dict[str, Any]],
+        entry: tuple[Future[bool], _TableSink, int, dict[str, Any]],
         ctx: _ScanContext,
         identifier_names: list[str],
     ) -> None:
@@ -1645,7 +1672,8 @@ class SQLConnector:
         sink.replay(self.db_manager)
         if exc is not None:
             raise exc
-        self._complete_table(item, ctx)
+        if not fut.result():
+            self._complete_table(item, ctx)
 
     def run(self) -> None:
         """Connect, discover, sample each column, detect, save_finding; on error save_failure."""
@@ -1669,6 +1697,10 @@ class SQLConnector:
             self._save_inventory_snapshot(target_name, engine_name)
             self._save_crypto_controls_audit(target_name)
             discovered = self.discover()
+            for detail in self._discovery_failures:
+                self.db_manager.save_failure(
+                    target_name, SCAN_FAILURE_REASON_SAMPLING_ERROR, detail
+                )
             progress = self._scan_progress
             if progress is not None and getattr(progress, "enabled", False):
                 progress.set_tables_total(len(discovered), target_name=target_name)
@@ -1683,6 +1715,11 @@ class SQLConnector:
                 self._resume_partial = self.db_manager.list_in_progress_sql_tables(
                     target_name
                 )
+                # Left in_progress, so ``--resume`` reads them again.
+                for schema, table in self._unread_tables:
+                    self.db_manager.mark_sql_table_in_progress(
+                        target_name, schema, table
+                    )
             work = [
                 (table_index, item)
                 for table_index, item in enumerate(discovered, start=1)
@@ -1696,11 +1733,12 @@ class SQLConnector:
             else:
                 for table_index, item in work:
                     self._begin_table(table_index, item, ctx)
+                    table_failed = False
                     for col in item["columns"]:
                         cname = col["name"]
                         if cname:
                             identifier_names.append(str(cname))
-                        self._process_one_finding(
+                        if self._process_one_finding(
                             target_name,
                             server_ip,
                             engine_name,
@@ -1710,8 +1748,11 @@ class SQLConnector:
                             col["type"],
                             audit_log_name=audit_name,
                             udt_name=col.get("udt_name"),
-                        )
-                    self._complete_table(item, ctx)
+                        ):
+                            table_failed = True
+                    # A failed table stays in_progress, so resume retries it.
+                    if not table_failed:
+                        self._complete_table(item, ctx)
             self._save_postgres_posture(
                 target_name,
                 engine_name,

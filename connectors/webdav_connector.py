@@ -6,8 +6,10 @@ Requires optional dependency: pip install webdavclient3 (or uv pip install -e ".
 
 import os
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from core.connector_registry import register
 from core.archives import (
@@ -20,8 +22,10 @@ from core.archives import (
 
 from connectors.filesystem_connector import (
     SUPPORTED_EXTENSIONS,
+    _is_unread_encrypted_odf,
     _read_text_sample,
     _scan_sqlite_file_as_db,
+    remote_read_barrier,
     scan_archive_at_path,
 )
 from core.content_type import (
@@ -51,37 +55,37 @@ def _normalize_extensions(extensions: Any) -> set[str]:
     return {e if e.startswith(".") else f".{e.lstrip('*')}" for e in exts}
 
 
-def _list_webdav_recursive(client: Any, path: str) -> list[str]:
-    """Return list of remote file paths (relative)."""
-    out = []
+def _list_webdav(
+    client: Any,
+    folder: str,
+    base_path: str,
+    *,
+    recursive: bool,
+    on_error: Callable[[str, Exception], None],
+) -> list[str]:
+    """Return file paths relative to base_url; a folder that fails goes to *on_error*.
+
+    webdavclient3 items carry ``path`` (absolute on the server) and ``isdir``.
+    """
     try:
-        items = client.list(path, get_info=True)
-    except Exception:
-        return out
-    if not items:
-        return out
+        items = client.list(folder, get_info=True)
+    except Exception as exc:
+        on_error(folder, exc)
+        return []
+    own = f"{base_path}/{folder}".strip("/")
+    out: list[str] = []
     for item in items:
-        if isinstance(item, dict):
-            name = (item.get("name") or item.get("href", "")).strip("/")
-            if not name:
-                continue
-            rel = (path + "/" + name).strip("/") if path else name
-            content_length = item.get("content_length")
-            is_file = content_length is not None and str(content_length).isdigit()
-            if is_file:
-                out.append(rel)
-            else:
-                out.extend(_list_webdav_recursive(client, rel))
-        else:
-            name = str(item).strip("/")
-            if not name:
-                continue
-            rel = (path + "/" + name).strip("/") if path else name
-            if rel.endswith("/"):
-                rel = rel.rstrip("/")
-                out.extend(_list_webdav_recursive(client, rel))
-            else:
-                out.append(rel)
+        href = (item.get("path") or "").strip("/")
+        # The listed folder comes back as an entry when base_url has a path.
+        if not href or href == own:
+            continue
+        rel = f"{folder}/{href.rsplit('/', 1)[-1]}".strip("/")
+        if not item.get("isdir"):
+            out.append(rel)
+        elif recursive:
+            out.extend(
+                _list_webdav(client, rel, base_path, recursive=True, on_error=on_error)
+            )
     return out
 
 
@@ -207,30 +211,35 @@ class WebDAVConnector:
         except Exception as e:
             self.db_manager.save_failure(target_name, "error", str(e))
             return
-        if path_in_share:
-            list_path = path_in_share
-        else:
-            list_path = ""
-        try:
-            if recursive:
-                files = _list_webdav_recursive(client, list_path)
-            else:
-                items = client.list(list_path, get_info=True)
-                files = []
-                for item in items:
-                    if isinstance(item, dict):
-                        cl = item.get("content_length")
-                        if cl is not None and str(cl).isdigit():
-                            name = (item.get("name") or item.get("href", "")).strip("/")
-                            if name:
-                                files.append(name)
-                    elif isinstance(item, str) and item.strip("/"):
-                        files.append(item.strip("/"))
-        except Exception as e:
-            self.db_manager.save_failure(target_name, "unreachable", str(e))
-            return
-        for rel_path in files:
-            name = rel_path.split("/")[-1] if "/" in rel_path else rel_path
+
+        def _listing_failed(folder: str, exc: Exception) -> None:
+            # Never str(exc): the library puts the response body in it.
+            code = getattr(exc, "code", None)
+            reason, status = "unreachable", ""
+            if isinstance(code, int):
+                reason = {401: "auth_failed", 403: "permission_denied"}.get(
+                    code, reason
+                )
+                status = f", HTTP {code}"
+            self.db_manager.save_failure(
+                target_name,
+                reason,
+                f"/{folder}: folder not listed ({type(exc).__name__}{status})",
+            )
+
+        files = _list_webdav(
+            client,
+            path_in_share,
+            unquote(urlsplit(base_url).path),
+            recursive=recursive,
+            on_error=_listing_failed,
+        )
+
+        def _save_read_failure(reason: str, detail: str) -> None:
+            self.db_manager.save_failure(target_name, reason, detail)
+
+        for remote in files:
+            name = remote.rsplit("/", 1)[-1]
             ext = Path(name).suffix.lower()
             if ext not in self.extensions and not (
                 self.scan_compressed
@@ -239,7 +248,6 @@ class WebDAVConnector:
                 )
             ):
                 continue
-            remote = rel_path if not list_path else f"{list_path}/{rel_path}"
             with tempfile.NamedTemporaryFile(
                 suffix=archive_temp_suffix(name, ext, self.compressed_extensions),
                 delete=False,
@@ -256,6 +264,10 @@ class WebDAVConnector:
                 except Exception:
                     pass
                 continue
+            reasons: set[str] = set()
+            on_read_barrier = remote_read_barrier(
+                _save_read_failure, remote, temp_path, reasons
+            )
             try:
                 if (
                     self.scan_compressed
@@ -290,7 +302,10 @@ class WebDAVConnector:
                     )
                 elif self.scan_sqlite_as_db and ext in SQLITE_EXTENSIONS:
                     for finding in _scan_sqlite_file_as_db(
-                        Path(temp_path), self.scanner, self.sample_limit
+                        Path(temp_path),
+                        self.scanner,
+                        self.sample_limit,
+                        on_read_barrier=on_read_barrier,
                     ):
                         self.db_manager.save_finding(
                             "filesystem",
@@ -323,7 +338,14 @@ class WebDAVConnector:
                         ocr_max_dimension=self.ocr_max_dimension,
                         ocr_lang=self.ocr_lang,
                         scan_for_stego=self.scan_for_stego,
+                        on_read_barrier=on_read_barrier,
+                        max_inner_size=self.max_inner_size,
+                        max_members=self.max_members,
+                        max_total_uncompressed=self.max_total_uncompressed,
+                        max_expansion_ratio=self.max_expansion_ratio,
                     )
+                    if _is_unread_encrypted_odf(effective_ext, text, reasons):
+                        continue
                     res = self.scanner.scan_file_content(text, Path(remote))
                     if res is not None:
                         self.db_manager.save_finding(

@@ -13,16 +13,21 @@ import os
 import re
 import tempfile
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
-from urllib.parse import quote
+from typing import IO, Any, Literal
+from urllib.parse import quote, unquote
 
 import httpx
 
 from connectors import m365_app_only_auth
 from connectors import url_guard
-from connectors.filesystem_connector import SUPPORTED_EXTENSIONS, _read_text_sample
+from connectors.filesystem_connector import (
+    SUPPORTED_EXTENSIONS,
+    _read_text_sample,
+    remote_read_barrier,
+)
 from core.about import get_http_user_agent
 from core.connector_registry import missing_required_keys, register
 
@@ -41,7 +46,13 @@ _LOGGED_SUBJECT = re.compile(r"(?i)\bsubject\s*[:=]")
 
 THROTTLE_BACKOFF_SECONDS = (1, 2, 4, 8, 16)
 SERVER_ERROR_BACKOFF_SECONDS = (1, 2, 4)
+REFRESH_MARGIN_SECONDS = 300
+_TARGET_ENDING_REASONS = frozenset({"auth_failed", "config_error"})
+_MAX_CONSECUTIVE_EXHAUSTED = 3  # requests in a row with no answer end the target
 OAUTH_PATH = "oauth2/v2.0"
+_TOO_LARGE = (
+    "attachment larger than messages.max_attachment_bytes or max_file_bytes; not read"
+)
 MESSAGES_SELECT = m365_app_only_auth.GRAPH_MAIL_MESSAGES_SELECT
 
 REQUIRED_KEYS = [
@@ -398,6 +409,13 @@ def _safe_next_link(link: Any, host: str, prefix: bytes) -> httpx.URL | None:
     return url
 
 
+def _collection(url: httpx.URL) -> list[str]:
+    """Decoded path segments; a GUID has no case, every other id does."""
+    path = url.raw_path.split(b"?", 1)[0].decode("ascii")
+    segments = [unquote(segment) for segment in path.split("/")]
+    return [s.lower() if _GUID.fullmatch(s) else s for s in segments]
+
+
 def _retry_after_seconds(resp: httpx.Response) -> int | None:
     raw = (resp.headers.get("retry-after") or "").strip()
     if raw.isdigit():
@@ -486,12 +504,19 @@ class ExchangeOnlineConnector:
         ext = extensions or SUPPORTED_EXTENSIONS
         self.extensions = {e if e.startswith(".") else f".{e}" for e in ext}
         self.file_passwords = file_passwords or {}
+        fs_opts = target_config.get("file_scan") or {}
+        self.max_inner_size = fs_opts.get("max_inner_size")
+        self.max_members = fs_opts.get("max_members")
+        self.max_total_uncompressed = fs_opts.get("max_total_uncompressed")
+        self.max_expansion_ratio = fs_opts.get("max_expansion_ratio")
         self._name = str(target_config.get("name") or "exchange_online")
         self._transport = _transport
         self._sleep = _sleep
         self._monotonic = _monotonic
         self._settings: _Settings | None = None
         self._access_token_value: str | None = None
+        self._token_expires_at = 0.0
+        self._exhausted_in_a_row = 0
         self._tmpdir: str | None = None
         self._user_agent = get_http_user_agent()
 
@@ -501,6 +526,7 @@ class ExchangeOnlineConnector:
     def run(self) -> None:
         _install_mail_log_scrubber()
         stats = {"listed": 0, "scanned": 0, "attachments": 0}
+        unconfirmed = 0
         try:
             self._settings = validate_exchange_target(self.config)
         except ExchangeOnlineError as failure:
@@ -511,17 +537,28 @@ class ExchangeOnlineConnector:
             self._tmpdir = tempfile.mkdtemp(prefix="databoar-exchange-")
             self._fetch_token(client)
             for mailbox_id in self._resolve_mailbox_ids(client):
-                if (
-                    not self._settings.mailboxes.include_disabled
-                    and not self._account_enabled(client, mailbox_id)
-                ):
-                    continue
-                for message in self._iter_messages(client, mailbox_id):
-                    stats["listed"] += 1
-                    self._scan_message(client, mailbox_id, message, stats)
+                try:
+                    if not self._settings.mailboxes.include_disabled:
+                        enabled = self._account_enabled(client, mailbox_id)
+                        if enabled is None:
+                            unconfirmed += 1
+                        if not enabled:
+                            continue
+                    for message in self._iter_messages(client, mailbox_id):
+                        stats["listed"] += 1
+                        self._scan_message(client, mailbox_id, message, stats)
+                except ExchangeOnlineError as failure:
+                    self._record_or_end(failure)
         except ExchangeOnlineError as failure:
             self._save_failure(failure.reason, failure.detail)
         finally:
+            if unconfirmed:
+                self._save_failure(
+                    "permission_denied",
+                    "cannot confirm the account is enabled "
+                    f"(mailboxes.include_disabled is false): {unconfirmed} "
+                    + ("mailbox" if unconfirmed == 1 else "mailboxes"),
+                )
             client.close()
             if self._tmpdir and os.path.isdir(self._tmpdir):
                 for name in os.listdir(self._tmpdir):
@@ -567,12 +604,15 @@ class ExchangeOnlineConnector:
     def _fetch_token(self, client: httpx.Client) -> None:
         settings = self._settings
         assert settings is not None
-        assertion = m365_app_only_auth.sign_client_assertion(
-            settings.cred_paths,
-            client_id=settings.client_id,
-            tenant=settings.tenant,
-            login_host=settings.login_host,
-        )
+        try:
+            assertion = m365_app_only_auth.sign_client_assertion(
+                settings.cred_paths,
+                client_id=settings.client_id,
+                tenant=settings.tenant,
+                login_host=settings.login_host,
+            )
+        except ValueError as problem:
+            raise ExchangeOnlineError("config_error", str(problem)) from None
         request = client.build_request(
             "POST",
             f"https://{settings.login_host}/{settings.tenant}/{OAUTH_PATH}/token",
@@ -600,6 +640,8 @@ class ExchangeOnlineConnector:
                 "auth_failed", "token endpoint returned no access token"
             )
         self._access_token_value = token
+        lifetime = _bounded_int(body.get("expires_in"), 1, 86_400, 3600)
+        self._token_expires_at = self._monotonic() + lifetime
 
     def _send(
         self,
@@ -608,20 +650,22 @@ class ExchangeOnlineConnector:
         *,
         service: str,
         where: str | None = None,
+        stream: bool = False,
     ) -> httpx.Response:
         settings = self._settings
         assert settings is not None
         problem = _check_read_request_allowed(settings, request.method, request.url)
         if problem:
             raise ExchangeOnlineError("scope_violation", problem)
+        prefix = f"{where}: " if where else ""
         cap = settings.throttle_max_wait
         throttled = 0
         failed = 0
         while True:
             try:
-                resp = client.send(request)
+                resp = client.send(request, stream=stream)
             except (httpx.HTTPError, httpx.InvalidURL, ValueError) as network:
-                prefix = f"{where}: " if where else ""
+                self._exhausted_in_a_row += 1
                 raise ExchangeOnlineError(
                     "unreachable",
                     f"{prefix}network error contacting {service} "
@@ -637,9 +681,10 @@ class ExchangeOnlineConnector:
                 resp.close()
                 self._sleep(min(wait, cap))
                 if throttled >= len(THROTTLE_BACKOFF_SECONDS):
+                    self._exhausted_in_a_row += 1
                     raise ExchangeOnlineError(
                         "throttled",
-                        f"{service} kept throttling the requests (HTTP {status})",
+                        f"{prefix}{service} kept throttling the requests (HTTP {status})",
                     )
                 continue
             if status >= 500:
@@ -647,31 +692,48 @@ class ExchangeOnlineConnector:
                 resp.close()
                 self._sleep(min(SERVER_ERROR_BACKOFF_SECONDS[failed - 1], cap))
                 if failed >= len(SERVER_ERROR_BACKOFF_SECONDS):
+                    self._exhausted_in_a_row += 1
                     raise ExchangeOnlineError(
                         "unreachable",
-                        f"{service} kept failing (HTTP {status})",
+                        f"{prefix}{service} kept failing (HTTP {status})",
                     )
                 continue
+            self._exhausted_in_a_row = 0
             return resp
 
     def _graph_get(
-        self, client: httpx.Client, url: httpx.URL, *, where: str
+        self,
+        client: httpx.Client,
+        url: httpx.URL,
+        *,
+        where: str,
+        stream: bool = False,
     ) -> httpx.Response:
-        settings = self._settings
-        assert settings is not None
-        token = self._access_token_value
-        if not token:
-            raise ExchangeOnlineError("auth_failed", "no access token in memory")
-        request = client.build_request(
-            "GET",
-            url,
-            headers={
-                "Authorization": f"Bearer {token}",
-                "User-Agent": self._user_agent,
-                "Accept": "application/json",
-            },
+        """GET with a per-request bearer; one new token and one retry on 401."""
+        for attempt in (1, 2):
+            if (
+                attempt == 2
+                or self._monotonic() >= self._token_expires_at - REFRESH_MARGIN_SECONDS
+            ):
+                self._fetch_token(client)
+            request = client.build_request(
+                "GET",
+                url,
+                headers={
+                    "Authorization": f"Bearer {self._access_token_value}",
+                    "User-Agent": self._user_agent,
+                    "Accept": "application/json",
+                },
+            )
+            resp = self._send(
+                client, request, service="Microsoft Graph", where=where, stream=stream
+            )
+            if resp.status_code != 401:
+                return resp
+            resp.close()
+        raise ExchangeOnlineError(
+            "auth_failed", "Microsoft Graph rejected the access token"
         )
-        return self._send(client, request, service="Microsoft Graph", where=where)
 
     def _graph_json(
         self, client: httpx.Client, url: httpx.URL, where: str
@@ -731,7 +793,7 @@ class ExchangeOnlineConnector:
             if link is None:
                 break
             next_url = _safe_next_link(link, settings.graph_host, settings.graph_prefix)
-            if next_url is None:
+            if next_url is None or _collection(next_url) != _collection(url):
                 raise ExchangeOnlineError(
                     "scope_violation",
                     "mailboxes.group_id: unexpected @odata.nextLink rejected",
@@ -744,7 +806,8 @@ class ExchangeOnlineConnector:
             url = next_url
         return members
 
-    def _account_enabled(self, client: httpx.Client, mailbox_id: str) -> bool:
+    def _account_enabled(self, client: httpx.Client, mailbox_id: str) -> bool | None:
+        """``None`` when Graph does not say (refused, missing or malformed answer)."""
         settings = self._settings
         assert settings is not None
         url = httpx.URL(
@@ -754,13 +817,14 @@ class ExchangeOnlineConnector:
         resp = self._graph_get(client, url, where=mailbox_id)
         try:
             if resp.status_code != 200:
-                return False
+                return None
             body = resp.json()
         except ValueError:
-            return False
+            return None
         finally:
             resp.close()
-        return isinstance(body, dict) and body.get("accountEnabled") is True
+        enabled = body.get("accountEnabled") if isinstance(body, dict) else None
+        return enabled if isinstance(enabled, bool) else None
 
     def _iter_messages(self, client: httpx.Client, mailbox_id: str) -> Any:
         settings = self._settings
@@ -769,22 +833,42 @@ class ExchangeOnlineConnector:
             f"{settings.graph_root}/users/{quote(mailbox_id, safe='')}/messages"
             f"?$select={MESSAGES_SELECT}&$top={settings.page_size}"
         )
+        yield from self._iter_rows(client, url, mailbox_id)
+
+    def _iter_rows(
+        self, client: httpx.Client, url: httpx.URL, where: str
+    ) -> Iterator[dict[str, Any]]:
+        """Rows of a paged listing; one that cannot be read to its end raises."""
+        settings = self._settings
+        assert settings is not None
         pages = 0
         while True:
-            body = self._graph_json(client, url, mailbox_id)
+            body = self._graph_json(client, url, where)
             pages += 1
             values = body.get("value")
             if not isinstance(values, list):
-                break
+                raise ExchangeOnlineError(
+                    "scope_violation",
+                    f"{where}: 200 response without a list 'value'",
+                )
             for row in values:
                 if isinstance(row, dict):
                     yield row
             link = body.get("@odata.nextLink")
             if link is None:
-                break
+                return
             next_url = _safe_next_link(link, settings.graph_host, settings.graph_prefix)
-            if next_url is None or pages >= settings.max_pages:
-                break
+            if next_url is None or _collection(next_url) != _collection(url):
+                raise ExchangeOnlineError(
+                    "scope_violation",
+                    f"{where}: unexpected @odata.nextLink rejected",
+                )
+            if pages >= settings.max_pages:
+                raise ExchangeOnlineError(
+                    "limit_reached",
+                    f"{where}: messages.max_pages_per_mailbox reached "
+                    f"({settings.max_pages}); listing stopped before the end",
+                )
             url = next_url
 
     def _scan_message(
@@ -805,7 +889,10 @@ class ExchangeOnlineConnector:
                 stats["scanned"] += 1
                 self._scan_text(text, loc, "body")
         if message.get("hasAttachments") is True:
-            self._scan_attachments(client, mailbox_id, message_id, loc, stats)
+            try:
+                self._scan_attachments(client, mailbox_id, message_id, loc, stats)
+            except ExchangeOnlineError as failure:
+                self._record_or_end(failure)
 
     def _scan_text(self, text: str, location: str, label: str) -> None:
         res = self.scanner.scan_file_content(text, Path(label))
@@ -835,15 +922,10 @@ class ExchangeOnlineConnector:
         assert settings is not None
         url = httpx.URL(
             f"{settings.graph_root}/users/{quote(mailbox_id, safe='')}/messages/"
-            f"{quote(message_id, safe='')}/attachments"
+            f"{quote(message_id, safe='')}/attachments?$select=id,name,size"
         )
-        body = self._graph_json(client, url, location)
-        rows = body.get("value")
-        if not isinstance(rows, list):
-            return
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
+        incomplete = 0
+        for row in self._iter_rows(client, url, location):
             name = row.get("name")
             size = row.get("size")
             att_id = row.get("id")
@@ -852,41 +934,94 @@ class ExchangeOnlineConnector:
                 or not isinstance(att_id, str)
                 or not isinstance(size, int)
             ):
+                incomplete += 1
                 continue
             if settings.include_names and name not in settings.include_names:
                 continue
             ext = Path(name).suffix.lower()
             if ext and ext not in self.extensions:
                 continue
+            where = f"{location}/{name}"
             if size > settings.max_attachment_bytes or size > settings.max_file_bytes:
+                self._save_failure("skipped", f"{where}: {_TOO_LARGE}")
                 continue
             value_url = httpx.URL(
                 f"{settings.graph_root}/users/{quote(mailbox_id, safe='')}/messages/"
                 f"{quote(message_id, safe='')}/attachments/"
                 f"{quote(att_id, safe='')}/$value"
             )
-            resp = self._graph_get(client, value_url, where=location)
-            try:
-                if resp.status_code != 200:
-                    continue
-                payload = resp.content
-            finally:
-                resp.close()
-            if len(payload) > settings.max_attachment_bytes:
-                continue
             assert self._tmpdir is not None
-            temp_path = os.path.join(self._tmpdir, f"att-{att_id}")
-            with open(temp_path, "wb") as handle:
-                handle.write(payload)
-            stats["attachments"] += 1
-            text = _read_text_sample(
-                Path(temp_path),
-                ext or ".txt",
-                self.file_sample_max_chars,
-                self.file_passwords,
+            fd, temp_path = tempfile.mkstemp(dir=self._tmpdir, prefix="att-")
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    self._download_attachment(client, value_url, where, handle)
+                stats["attachments"] += 1
+                text = _read_text_sample(
+                    Path(temp_path),
+                    ext or ".txt",
+                    self.file_sample_max_chars,
+                    self.file_passwords,
+                    on_read_barrier=remote_read_barrier(
+                        self._save_failure, where, temp_path, set()
+                    ),
+                    max_inner_size=self.max_inner_size,
+                    max_members=self.max_members,
+                    max_total_uncompressed=self.max_total_uncompressed,
+                    max_expansion_ratio=self.max_expansion_ratio,
+                )
+                if text:
+                    self._scan_text(text, location, name)
+            except ExchangeOnlineError as failure:
+                self._record_or_end(failure)
+            finally:
+                try:
+                    os.unlink(temp_path)
+                except OSError:
+                    pass
+        if incomplete:
+            self._save_failure(
+                "skipped",
+                f"{location}: {incomplete} attachments listed without name, id or "
+                "size; not read",
             )
-            if text:
-                self._scan_text(text, location, name)
+
+    def _download_attachment(
+        self, client: httpx.Client, url: httpx.URL, where: str, out: IO[bytes]
+    ) -> None:
+        """Stream one attachment to *out*, aborting above the size limits."""
+        settings = self._settings
+        assert settings is not None
+        cap = min(settings.max_attachment_bytes, settings.max_file_bytes)
+        total = 0
+        resp = self._graph_get(client, url, where=where, stream=True)
+        try:
+            if resp.status_code != 200:
+                raise ExchangeOnlineError(
+                    "permission_denied",
+                    f"{where}: graph returned HTTP {resp.status_code}",
+                )
+            for chunk in resp.iter_bytes():
+                total += len(chunk)
+                if total > cap:
+                    raise ExchangeOnlineError("skipped", f"{where}: {_TOO_LARGE}")
+                out.write(chunk)
+        except httpx.HTTPError as network:
+            raise ExchangeOnlineError(
+                "unreachable",
+                f"{where}: download interrupted ({type(network).__name__})",
+            ) from None
+        finally:
+            resp.close()
+
+    def _record_or_end(self, failure: ExchangeOnlineError) -> None:
+        """Record a failure of one mailbox, message or attachment; re-raise one that
+        would repeat for the whole target."""
+        if (
+            failure.reason in _TARGET_ENDING_REASONS
+            or self._exhausted_in_a_row >= _MAX_CONSECUTIVE_EXHAUSTED
+        ):
+            raise failure
+        self._save_failure(failure.reason, failure.detail)
 
     def _save_failure(self, reason: str, detail: str) -> None:
         if self.db_manager is not None:

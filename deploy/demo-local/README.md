@@ -19,7 +19,7 @@ deploy/demo-local/down.sh                  # remove containers + every ephemeral
 | `Lab_Redis` | `redis:7.4.12-alpine` | 48 MiB | `lab-smoke-stack/init/redis/01_lab_smoke_seed.sh` |
 | `Lab_Mongo` | `mongo:7.0.48` (WiredTiger cache 0.25 GB) | 256 MiB | `lab-smoke-stack/init/mongodb/01_lab_smoke_seed.js` |
 | `WebDAV_Demo`, `REST_Demo` (optional, `--no-web` skips) | one `httpd:2.4-alpine` with `mod_dav` | 48 MiB | `seed_web.py` |
-| Data Boar | `docker.io/fabioleitao/data_boar:1.8.0` + `/extras`, or `uv run python main.py --web` | 700 MiB | - |
+| Data Boar | `docker.io/fabioleitao/data_boar:1.8.1.post1` + `/extras`, or `uv run python main.py --web` | 700 MiB | - |
 
 Every container: `--memory`, `--cap-drop all`, `no-new-privileges`, published on
 `127.0.0.1` only. `Supabase_Simulated` is a **local** PostgreSQL 17 database; it
@@ -33,17 +33,19 @@ Ports and paths can be overridden with `DEMO_LOCAL_*_PORT`, `DEMO_LOCAL_STATE`,
 
 ## Container mode needs the `/extras` overlay
 
-The 1.8.0 image is free-threaded CPython 3.14 without pip and without the
+The 1.8.1.post1 image is free-threaded CPython 3.14 without pip and without the
 `nosql`, `shares` and `compressed` extras. `build-extras.sh` builds them
 (`extras.txt`, versions from `uv.lock`) as cp314t wheels with `uv pip install
 --target`, drops what the image already ships (the overlay comes first on
 `PYTHONPATH`) and refuses any non-cp314t or abi3 module. `up.sh` runs it with
 `--ensure` (cached in `~/.cache/databoar-demo-local/extras`).
 
-The image also predates `0f9e931f` (SMB port passed to `walk/scandir/open_file`),
-so it dials port 445 whatever the target says. While that holds, container mode
-mounts the repo's `connectors/smb_connector.py` read-only over the image file.
-`DEMO_LOCAL_NO_SMB_PATCH=1` runs the unpatched image (SMB then fails).
+The pinned image already has `0f9e931f` (SMB port passed to
+`walk/scandir/open_file`), so nothing is mounted over it. `lib.sh` checks the image
+at start: one without that fix dials port 445 whatever the target
+says, and container mode then mounts the repo's `connectors/smb_connector.py`
+read-only over the image file. `DEMO_LOCAL_NO_SMB_PATCH=1` skips the check and the
+mount (SMB then fails on an image without the fix).
 
 ## Rehearsal
 

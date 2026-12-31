@@ -158,4 +158,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
 
 # Probe process then execve with PYTHON_GIL=1 unless Enterprise (#1409).
 ENTRYPOINT ["/usr/local/bin/python3.14t", "-m", "core.licensing.gil_container_gate"]
-CMD ["main.py", "--config", "/data/config.yaml", "--web", "--port", "8088", "--allow-insecure-http"]
+CMD ["main.py", "--config", "/data/config.yaml", "--web", "--allow-insecure-http"]

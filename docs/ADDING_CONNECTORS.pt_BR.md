@@ -376,6 +376,8 @@ customizados onde CPF/CNPJ costumam aparecer) e amostra objetos com paginação 
 **descoberta** de propriedades. Sem os escopos de schema, campos customizados (onde CPF/CNPJ
 costumam ficar) nem entram na lista — e portanto nunca são amostrados (lacuna silenciosa).
 
+**Limite de leitura:** são lidas no máximo 100 páginas de 100 objetos por tipo de objeto. Se ainda faltarem amostras de alguma propriedade, `scan_failures` recebe `limit_reached`.
+
 > **O nome da env var tem que bater exatamente.** Por padrão o conector lê
 > ``HUBSPOT_PRIVATE_APP_TOKEN`` (ou o nome em ``token_from_env`` /
 > ``auth.token_from_env``). Um nome *parecido mas errado* (por exemplo ``HUBSPOT_ACCESS_TOKEN``)

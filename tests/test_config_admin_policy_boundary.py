@@ -295,6 +295,7 @@ def _base_api(*, rbac_enabled: bool) -> dict:
         "https_cert_fingerprint_sha256": "ab",
         "allow_insecure_http": False,
         "allow_adhoc_targets": False,
+        "allow_adhoc_private_networks": False,
         "api_key_from_env": "DATA_BOAR_DEMO_API_KEY",
         "auth_failure_throttle": {"max_failures": 5, "window_seconds": 60},
         "maturity_assessment_pack_path": "pack",

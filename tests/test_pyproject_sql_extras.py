@@ -61,14 +61,14 @@ def test_sql_optional_extras_present() -> None:
     assert not missing, f"missing SQL extras in pyproject.toml: {missing}"
 
 
-def test_maturity_build_matches_181_post1() -> None:
-    """ADR-0073: post1 fix band — manifest missing from the PyPI wheel (docs/releases/1.8.1.post1.md)."""
+def test_maturity_build_matches_181_post2() -> None:
+    """ADR-0073: post2 fix band — one octet per fix (docs/releases/1.8.1.post2.md)."""
     data = _load_pyproject()
     maturity = data.get("tool", {}).get("databoar", {}).get("maturity_build")
-    assert maturity == 201
+    assert maturity == 256
 
 
-def test_version_is_181_post1_not_phantom_175() -> None:
+def test_version_is_181_post2_not_phantom_175() -> None:
     version = _load_pyproject().get("project", {}).get("version")
-    assert version == "1.8.1.post1"
+    assert version == "1.8.1.post2"
     assert not str(version).startswith("1.7.5")

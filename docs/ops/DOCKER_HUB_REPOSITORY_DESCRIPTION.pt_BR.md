@@ -8,6 +8,16 @@
 
 ---
 
+## Descrição curta (campo do Docker Hub, cerca de 100 caracteres)
+
+No Hub, cole a linha em inglês do documento EN. Equivalente em pt-BR, só para referência:
+
+```text
+Data Boar — descoberta de dados e governança de risco corporativas (LGPD, GDPR, CCPA).
+```
+
+---
+
 ## O que faz
 
 - **Chega nas suas fontes:** arquivos, **SQL**, **NoSQL**, **APIs**, **Power BI**, **Dataverse**, **SharePoint**, **SMB/NFS** e mais. Varre dentro de arquivos compactados (zip, tar, gz, 7z com extra opcional) e lida com encodings multilíngues e legados.
@@ -23,19 +33,19 @@
 
 ## Qual imagem puxar? (escolha)
 
-A imagem **1.8.0** **já está no Hub** (`latest` e `1.8.0`, mesmo digest, **2026-11-01**).
+A imagem **1.8.1.post1** **já está no Hub** (`latest` e `1.8.1.post1`, mesmo digest, **2026-12-24**).
 
 **Uma imagem publicada, CPython free-threaded (`cp314t`).** No-GIL em runtime é **só Enterprise**: o entrypoint do container define `PYTHON_GIL=1` nos demais tiers. Não force `PYTHON_GIL=0`.
 
-**Imagem atual no Hub (release `1.8.0`):** **`latest`** e **`1.8.0`** apontam para o **mesmo digest** (Linux/amd64, enviada **2026-11-01**):
+**Imagem atual no Hub (release `1.8.1.post1`):** **`latest`** e **`1.8.1.post1`** apontam para o **mesmo digest** (Linux/amd64, enviada **2026-12-24**):
 
-`sha256:1f7a8a32b2fced12969382579721d6311a6b4f3fd98d2e6ffca921da47ec6ebc` (~**281 MB** comprimido no Hub).
+`sha256:18e17ac45ae05090f1b473f4ddb7d1e3ffb81ed09a04129bc1fa4dd110c0bb83` (Linux/amd64).
 
 **Requisito de CPU mudou:** esta imagem exige **x86-64-v2 ou mais recente** (SSE4.2 / POPCNT). **Não** roda em CPU antiga sem POPCNT (por exemplo máquinas classe Celeron 900). Nesses hosts, fixe a tag **`1.7.4.post12`** (imagem GIL, roda em qualquer x86-64).
 
 **Forma do runtime:** build multi-stage → **`python:3.14-slim`** + CPython 3.14 free-threaded (instalado com `uv`) → **`gcr.io/distroless/cc-debian13:nonroot`** (uid **65532**, sem shell / sem apt). **`boar_fast_filter`** (acelerador Rust) vem **embutido**. SQLAlchemy é puro-Python nesta imagem (sem extensão C), então o import não religa o GIL.
 
-**Release:** [GitHub Release v1.8.0](https://github.com/DataBoar/data-boar/releases/tag/v1.8.0) · PyPI [`data-boar 1.8.0`](https://pypi.org/project/data-boar/1.8.0/). Confirme o **`pyproject.toml`** e as [GitHub Releases](https://github.com/DataBoar/data-boar/releases) para o pareamento exato.
+**Release:** [GitHub Release v1.8.1.post1](https://github.com/DataBoar/data-boar/releases/tag/v1.8.1.post1) · PyPI [`data-boar 1.8.1.post1`](https://pypi.org/project/data-boar/1.8.1.post1/). Confirme o **`pyproject.toml`** e as [GitHub Releases](https://github.com/DataBoar/data-boar/releases) para o pareamento exato.
 
 Não existe tag **`-nogil`** no Hub. A **`1.7.4.post12`** histórica é GIL e roda em qualquer x86-64.
 
@@ -45,9 +55,30 @@ Não existe tag **`-nogil`** no Hub. A **`1.7.4.post12`** histórica é GIL e ro
 
 | Tag | Papel |
 | --- | ----- |
-| **`fabioleitao/data_boar:latest`** | Build publicado mais recente (mesmo digest que **`1.8.0`**) |
-| **`fabioleitao/data_boar:1.8.0`** | Imagem imutável atual (free-threaded **`cp314t`** / distroless / **x86-64-v2+**) |
+| **`fabioleitao/data_boar:latest`** | Build publicado mais recente (mesmo digest que **`1.8.1.post1`**) |
+| **`fabioleitao/data_boar:1.8.1.post1`** | Imagem imutável atual (free-threaded **`cp314t`** / distroless / **x86-64-v2+**) |
+| **`fabioleitao/data_boar:1.8.0`** | Imagem GA estável anterior (2026-11-01, histórica) |
 | **`fabioleitao/data_boar:1.7.4.post12`** | Imagem anterior: GIL, roda em qualquer x86-64 (**popcnt=0**); fixe-a em CPU antiga |
 | **`fabioleitao/data_boar:1.7.4`** | Imagem GA de junho/2026 (histórica) |
+
+## Início rápido
+
+Prepare um diretório com `config.yaml` e monte-o em `/data`. O comando `docker run` atual está no [documento EN](DOCKER_HUB_REPOSITORY_DESCRIPTION.md) e em [DEPLOY.pt_BR.md](../deploy/DEPLOY.pt_BR.md).
+
+## Autoria e segurança
+
+- **Autor / copyright:** **Fabio Leitao** — [LICENSE](https://github.com/DataBoar/data-boar/blob/main/LICENSE) (BSD-3-Clause).
+- **Perfil profissional:** acrescente a URL do LinkedIn no editor da **Full description** do Hub ao publicar (não coloque URLs de perfil pessoal neste arquivo versionado).
+- **Segurança:** relato de vulnerabilidades — [SECURITY.md](https://github.com/DataBoar/data-boar/blob/main/SECURITY.md).
+
+---
+
+## Checklist do mantenedor (contra drift)
+
+1. Envie as tags da imagem conforme [DOCKER_IMAGE_RELEASE_ORDER.pt_BR.md](DOCKER_IMAGE_RELEASE_ORDER.pt_BR.md) (tags **estáveis** / **`.postN`**, que o cliente pode puxar; pushes de prévia **`-beta`** / **`-rc`** **não** exigem atualizar o texto público do Hub).
+2. No Docker Hub, em **Repository → General → Edit**, cole a **Short** (uma linha) e a **Full** (o bloco inteiro do documento EN). **Substitua a Full description inteira**; não corrija um parágrafo no meio, senão seções antigas sobrevivem.
+3. Depois de colar, abra a página pública e **confira visualmente** a seção de escolha da imagem (não só a tabela de tags) e a prévia da Short.
+4. Atualize [today-mode/PUBLISHED_SYNC.pt_BR.md](today-mode/PUBLISHED_SYNC.pt_BR.md) ([EN](today-mode/PUBLISHED_SYNC.md)), protegido por **`tests/test_published_sync.py`**.
+5. Revise os textos voltados ao **cliente**: a linha de release atual em [README.md](../../README.md) / [README.pt_BR.md](../../README.pt_BR.md), o checklist do [VERSIONING.md](../VERSIONING.md) e os rascunhos de marcos ou redes sociais que citem uma versão.
 
 **Checklist / versão nos artefatos:** [VERSIONING.md](../VERSIONING.md) · [PUBLISHED_SYNC.md](today-mode/PUBLISHED_SYNC.md).

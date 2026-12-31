@@ -14,7 +14,7 @@ from __future__ import annotations
 import hmac
 import json
 import logging
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -35,7 +35,7 @@ from core.webauthn_rp.settings import (
     user_id_bytes,
     webauthn_block,
 )
-from core.forwarded_headers import forwarded_proto_posture
+from core.forwarded_headers import client_host_for_auth, forwarded_proto_posture
 
 router = APIRouter(prefix="/auth/webauthn", tags=["webauthn"])
 
@@ -113,13 +113,36 @@ def _enforce_first_passkey_registration_auth(request: Request) -> None:
         )
     expected = (api_cfg.get("api_key") or "").strip()
     provided = _provided_api_key(request)
-    if not provided or not hmac.compare_digest(provided, expected):
+    if not provided or not hmac.compare_digest(
+        provided.encode("utf-8"), expected.encode("utf-8")
+    ):
         raise HTTPException(
             status_code=401,
             detail=(
                 "Missing or invalid API key for first passkey registration. (#1553)"
             ),
         )
+
+
+def _store_challenge(
+    request: Request, kind: Literal["reg", "auth"], challenge: bytes
+) -> str:
+    """Keep the challenge and return its state token, or answer 429 when full."""
+    token = challenges.new_state_token()
+    try:
+        challenges.put_pending(
+            token=token,
+            kind=kind,
+            challenge=challenge,
+            client=client_host_for_auth(request, _get_config()),
+        )
+    except challenges.TooManyPendingError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many pending WebAuthn requests. Try again later.",
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
+    return token
 
 
 @router.post("/registration/options")
@@ -141,12 +164,7 @@ async def registration_options(request: Request) -> JSONResponse:
     for row in dbm.webauthn_list_credentials():
         cid = row["credential_id"]
         if isinstance(cid, (bytes, memoryview)):
-            exclude.append(
-                PublicKeyCredentialDescriptor(
-                    id=bytes(cid),
-                    type="public-key",
-                )
-            )
+            exclude.append(PublicKeyCredentialDescriptor(id=bytes(cid)))
     options = generate_registration_options(
         rp_id=rp_id,
         rp_name=rp_name,
@@ -157,8 +175,7 @@ async def registration_options(request: Request) -> JSONResponse:
     )
     chal_raw = options.challenge
     chal = bytes(chal_raw) if not isinstance(chal_raw, bytes) else chal_raw
-    token = challenges.new_state_token()
-    challenges.put_pending(token=token, kind="reg", challenge=chal)
+    token = _store_challenge(request, "reg", chal)
     payload = json.loads(options_to_json(options))
     resp = JSONResponse(content={"options": payload, "state": token})
     return resp
@@ -222,7 +239,7 @@ async def registration_verify(request: Request) -> JSONResponse:
 
 
 @router.post("/authentication/options")
-async def authentication_options() -> JSONResponse:
+async def authentication_options(request: Request) -> JSONResponse:
     wa, _secret = _wa_secret_or_raise()
     dbm = _get_engine().db_manager
     rows = dbm.webauthn_list_credentials()
@@ -231,18 +248,14 @@ async def authentication_options() -> JSONResponse:
             status_code=404, detail="No passkey registered yet. Use registration first."
         )
     rp_id = str(wa.get("rp_id") or "localhost")
-    allow = [
-        PublicKeyCredentialDescriptor(id=bytes(r["credential_id"]), type="public-key")
-        for r in rows
-    ]
+    allow = [PublicKeyCredentialDescriptor(id=bytes(r["credential_id"])) for r in rows]
     options = generate_authentication_options(
         rp_id=rp_id,
         allow_credentials=allow,
     )
     chal_raw = options.challenge
     chal = bytes(chal_raw) if not isinstance(chal_raw, bytes) else chal_raw
-    token = challenges.new_state_token()
-    challenges.put_pending(token=token, kind="auth", challenge=chal)
+    token = _store_challenge(request, "auth", chal)
     payload = json.loads(options_to_json(options))
     return JSONResponse(content={"options": payload, "state": token})
 

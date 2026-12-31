@@ -12,7 +12,7 @@ Runbook de **uma página** para laboratório: Postgres/pgvector sintético, cami
 | **V2 score** | `v2_score`, `v2_rows_sampled`, `v2_nearest_row_ids`, `vector_probe_v2_status` nessas linhas |
 | Push S1 (opcional) | Um POST para mock em loopback com corpo `payload_template` (`new_items`, array `findings` só com metadados) |
 
-**Embeddings V2:** sem um `vector_probe.embedding_url` HTTPS real num config de varredura completa, a demo usa **`stub://8`** — vetores unitários determinísticos, **sem HTTP ao modelo do cliente**. Score alto é **evidência para revisão**, não prova de dado sensível no embedding; score baixo não certifica coluna “limpa”. Ver [USAGE.pt_BR.md — T1.5b](USAGE.pt_BR.md#t15b--sonda-de-exposição-vetorial-opt-in-issue-2488) e `core/vector_exposure_probe.py`.
+**Embeddings V2:** sem um `vector_probe.embedding_url` HTTPS real num config de varredura completa, a demo usa **`stub://8`** — vetores unitários determinísticos, **sem HTTP ao modelo do cliente**. Score alto é **evidência para revisão**, não prova de dado sensível no embedding; score baixo não certifica coluna “limpa”. Ver [USAGE.pt_BR.md — T1.5b](USAGE.pt_BR.md#sonda-de-exposição-em-vetores-opt-in-issue-2488) e `core/vector_exposure_probe.py`.
 
 ---
 
@@ -198,7 +198,7 @@ Pare o mock com Ctrl+C. Remova o contêiner do banco (`podman rm -f demo-pgvecto
 
 ## Referências
 
-- Config e disclaimer da sonda: [USAGE.pt_BR.md — T1.5b](USAGE.pt_BR.md#t15b--sonda-de-exposição-vetorial-opt-in-issue-2488)
+- Config e disclaimer da sonda: [USAGE.pt_BR.md — T1.5b](USAGE.pt_BR.md#sonda-de-exposição-em-vetores-opt-in-issue-2488)
 - Push / `payload_template`: [USAGE.pt_BR.md §5.2](USAGE.pt_BR.md#push-de-achados-siem)
 - Script: `scripts/demo_vector_probe.py`
 - Fixture: `tests/fixtures/pgvector_synthetic/schema.sql`

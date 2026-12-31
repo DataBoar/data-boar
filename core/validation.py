@@ -31,6 +31,7 @@ _PII_LOG_PATTERNS: tuple[Pattern[str], ...] | None = None
 # Rule 3: JSON/dict-repr quoted pairs - closed key list from code grep (C2 rule 3)
 _SECRET_JSON_KEYS = (
     "password",
+    "pass",
     "passwd",
     "secret",
     "client_secret",
@@ -166,9 +167,11 @@ def redact_secrets_for_log(text: str | None) -> str:
         return ""
 
     out = text
-    # Rule 1: Connection URL with user:password@ (e.g. postgresql://u:secret@host/db)
+    # Rule 1: Connection URL with user:password@ (e.g. postgresql://u:secret@host/db).
+    # An unescaped "@" in the password extends the userinfo up to the last "@" before
+    # the path, so the tail of the password is never printed as part of the host.
     out = re.sub(
-        r"([a-z][a-z0-9+.-]*://)([^@\s]+)(@[^\s]+)",
+        r"([a-z][a-z0-9+.-]*://)([^@\s]+(?:@[^@\s/?#]*)*)(@[^\s]+)",
         r"\1***REDACTED***\3",
         out,
         flags=re.IGNORECASE,

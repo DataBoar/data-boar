@@ -1081,3 +1081,19 @@ def test_session_pid_column_migrates_legacy_db(tmp_path):
             assert rec.finished_at is not None
     finally:
         db.dispose()
+
+
+def test_failure_hint_limit_reached_fits_every_connector():
+    """Object storage, Microsoft 365, MongoDB, HubSpot and Datadog all record it."""
+    hint = failure_hint("limit_reached")
+    for name in (
+        "max_objects",
+        "max_download_bytes",
+        "max_object_bytes",
+        "messages.max_pages_per_mailbox",
+        "max_depth",
+        "MongoDB",
+        "HubSpot",
+    ):
+        assert name in hint
+    assert "partial" in hint

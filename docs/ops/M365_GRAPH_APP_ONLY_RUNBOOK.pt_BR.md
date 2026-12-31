@@ -57,7 +57,42 @@ Se a chave privada for cifrada, defina `auth.credential.private_key_passphrase_f
 
 Crie um YAML fora do repositório. **Toda chave é obrigatória**; chave ausente falha com `config_error` citando a chave. Referência completa: [USAGE.pt_BR.md](../USAGE.pt_BR.md).
 
-Use o mesmo exemplo do runbook em inglês, com placeholders `<TENANT_ID>`, `<APP_CLIENT_ID>`, `<GROUP_OBJECT_GUID>` e `<64_HEX_SHA256_OF_CERT_DER>`.
+```yaml
+targets:
+  - name: m365-onedrive-rh
+    type: sharepoint_online
+    auth:
+      mode: app_only
+      tenant: <TENANT_ID>
+      client_id: <APP_CLIENT_ID>
+      login_host: login.microsoftonline.com
+      scopes: https://graph.microsoft.com/.default
+      credential:
+        type: certificate
+        certificate_path: /etc/databoar/m365/app-cert.pem
+        private_key_path: /etc/databoar/m365/app-key.pem
+        private_key_passphrase_from_env: null
+        certificate_sha256: <64_HEX_SHA256_OF_CERT_DER>
+        assertion_lifetime_seconds: 300
+    graph:
+      base_url: https://graph.microsoft.com/v1.0
+    download_host_suffixes: [".sharepoint.com"]
+    drive: users
+    users:
+      source: group
+      group_id: <GROUP_OBJECT_GUID>
+      include_disabled: false
+      max_users: 500
+      root_folder: /
+      exclude_folders: []
+    include_names: []
+    max_depth: 32
+    max_file_bytes: 104857600
+    page_size: 200
+    max_pages_per_folder: 10000
+    http_timeout_seconds: 30
+    throttle_max_wait_seconds: 120
+```
 
 Para `users.source: list`, troque `group_id` por `user_ids: [<GUID>, ...]` (somente IDs de objeto, não UPN nem e-mail).
 

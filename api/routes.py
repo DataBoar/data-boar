@@ -701,6 +701,7 @@ def _save_config_yaml(yaml_content: str) -> None:
 API_EDITABLE_KEYS = frozenset({"port", "workers"})
 API_ADMIN_ONLY_KEYS = frozenset(
     {
+        "allow_adhoc_private_networks",
         "allow_adhoc_targets",
         "allow_insecure_http",
         "api_key",
@@ -854,6 +855,7 @@ def _raise_if_license_blocks_scan() -> None:
     from core.licensing.guard import get_license_guard
 
     g = get_license_guard(_get_config())
+    g.reevaluate()
     if g.allows_scan():
         return
     c = g.context
@@ -872,7 +874,9 @@ def _raise_if_feature_blocked(feature: str) -> None:
     """403 when the runtime tier denies a Pro/Enterprise feature."""
     from core.licensing.errors import FeatureTierBlockedError
     from core.licensing.feature_gate import require_feature
+    from core.licensing.guard import get_license_guard
 
+    get_license_guard(_get_config()).reevaluate()
     try:
         require_feature(_get_config(), feature)
     except FeatureTierBlockedError as exc:
@@ -2249,7 +2253,7 @@ async def download_heatmap_by_session(session_id: str):
 
 
 @app.get("/logs", responses=_NOT_FOUND_404)
-async def download_latest_log(request: Request):
+def download_latest_log(request: Request):
     """
     Download the most recent audit_YYYYMMDD.log from the configured audit-log directory.
     """
@@ -2273,7 +2277,7 @@ async def download_latest_log(request: Request):
 
 
 @app.get("/logs/{session_id}", responses=_SESSION_RESPONSES)
-async def download_log_for_session(session_id: str, request: Request):
+def download_log_for_session(session_id: str, request: Request):
     """
     Download audit log for session_id.
 
@@ -2377,6 +2381,52 @@ def _scan_database_matches_configured_target(request_body: DatabaseConfig) -> bo
     return _find_matching_configured_db_target(request_body) is not None
 
 
+# Drivers that open a local path. They have no network peer for the SSRF guard.
+_FILE_PATH_DB_DRIVERS = frozenset({"sqlite", "duckdb"})
+
+
+def _scan_database_allows_private(
+    request_body: DatabaseConfig, api_cfg: dict[str, Any]
+) -> bool:
+    """
+    Decide allow_private_networks for POST /scan_database, or raise HTTP 400.
+
+    The request body can only ask. The permission comes from the operator
+    config: a fully matching target (#1556) or api.allow_adhoc_private_networks.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9_.+-]*", request_body.driver.strip()):
+        raise HTTPException(
+            status_code=400,
+            detail="driver must be a plain name such as postgresql+psycopg2.",
+        )
+    matched = _find_matching_configured_db_target(request_body)
+    if (
+        matched is None
+        and _normalized_db_driver(request_body.driver) in _FILE_PATH_DB_DRIVERS
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "This driver opens a file on the server, so it is not accepted "
+                "for an ad-hoc target. Configure it under targets."
+            ),
+        )
+    if matched and bool(matched.get("allow_private_networks", False)):
+        return True
+    if not request_body.allow_private_networks:
+        return False
+    if not bool(api_cfg.get("allow_adhoc_private_networks", False)):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "allow_private_networks is not accepted from the request body. "
+                "Set it on the matching configured target, or set "
+                "api.allow_adhoc_private_networks: true."
+            ),
+        )
+    return True
+
+
 @app.post("/scan_database", responses=_SCAN_START_RESPONSES)
 async def scan_database(config: DatabaseConfig, background_tasks: BackgroundTasks):
     """One-off scan of a single database (body: name, host, port, user, password, database, optional driver). Starts in background; returns session_id. HTTP 409 if a scan is already running."""
@@ -2412,22 +2462,22 @@ async def scan_database(config: DatabaseConfig, background_tasks: BackgroundTask
             "pass": config.password,
             "database": config.database,
         }
-        if config.allow_private_networks:
+        if _scan_database_allows_private(config, api_cfg):
             target["allow_private_networks"] = True
-        else:
-            # Inherit opt-in only from a *fully* matching configured target (#1556).
-            # Name-only match would let an ad-hoc body reuse another target's name and
-            # steal allow_private_networks (Security Agent HIGH on PR #1584).
-            matched = _find_matching_configured_db_target(config)
-            if matched and bool(matched.get("allow_private_networks", False)):
-                target["allow_private_networks"] = True
         # Defense-in-depth SSRF guard before background work (#1556).
         from connectors.sql_connector import _build_url, _guard_sql_connection_url
 
         try:
             _guard_sql_connection_url(_build_url(target), target)
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            # The guard speaks to whoever edits a target; an API caller has none.
+            detail = str(exc).replace(
+                "add 'allow_private_networks: true' to this target",
+                "the operator sets api.allow_adhoc_private_networks: true and the "
+                "caller sends allow_private_networks: true in the request body, or "
+                "the operator sets it on the matching configured target",
+            )
+            raise HTTPException(status_code=400, detail=detail) from exc
         from core.session import new_session_id
         from core.validation import sanitize_tenant_technician
 
@@ -2456,14 +2506,20 @@ async def scan_database(config: DatabaseConfig, background_tasks: BackgroundTask
             jurisdiction_hint=jh_db,
         )
 
+        from core.licensing import get_license_guard
+
+        guard = get_license_guard(cfg_snap)
+
         def run_one_target():
             status = "completed"
+            guard.scan_started(session_id)
             try:
                 engine._run_target(target)
             except KeyboardInterrupt:
                 status = "interrupted"
                 raise
             finally:
+                guard.scan_finished()
                 engine.clear_running()
                 engine.db_manager.finish_session(session_id, status)
                 if jh_db:

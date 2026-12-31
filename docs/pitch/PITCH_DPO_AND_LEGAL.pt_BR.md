@@ -37,7 +37,7 @@ Conforme o **[ADR 0025](../adr/ADR-0025-compliance-positioning-evidence-inventor
 - **Não** é motor de parecer jurídico (sem “violação”, sem “precisa notificar”, sem juízo de admissibilidade).
 - **Não** é suíte DFIR, write-blocker nem lacre de peça em juízo.
 
-**O que oferece:** artefatos de inventário de **grau forense** (achados só de metadados, trilha de sessão, manifesto) para **apoio a compliance** e **pasta da assessoria**. O [ADR 0027](../adr/ADR-0027-commercial-tier-boundaries-licensing-docs-and-future-jwt-claims.md) é o limite documental das faixas comerciais (open core vs Pro/Enterprise nos docs públicos de licença — **sem** preço de cliente nesta página).
+**O que oferece:** artefatos de **inventário** (achados só de metadados, trilha de sessão, manifesto) para **apoio a compliance** e **pasta da assessoria**. O [ADR 0027](../adr/ADR-0027-commercial-tier-boundaries-licensing-docs-and-future-jwt-claims.md) é o limite documental das faixas comerciais (open core vs Pro/Enterprise nos docs públicos de licença — **sem** preço de cliente nesta página).
 
 Responsabilidade compartilhada: [DECISION_MAKER_VALUE_BRIEF.pt_BR.md](../DECISION_MAKER_VALUE_BRIEF.pt_BR.md). Saídas e manifestos: [REPORTS_AND_COMPLIANCE_OUTPUTS.pt_BR.md](../REPORTS_AND_COMPLIANCE_OUTPUTS.pt_BR.md).
 
@@ -57,14 +57,14 @@ Faltar uma perna vira deck de slides, não pacote anexável. Continua sendo **ev
 
 ---
 
-## Diferenciais (scanner genérico vs este produto)
+## O que o Data Boar produz
 
-| Aspecto                    | Scanner genérico típico                  | Data Boar                                                                                                         |
-| -------                    | -----------------------                  | ---------                                                                                                         |
-| Cadeia de custódia         | Em geral nenhuma além de um CSV          | `scan_manifest` + id de sessão + janela UTC + **hash de escopo** — **insumo** de custódia, não lacre              |
-| Alinhamento jurídico       | Em geral não declarado                   | **Ponteiros** aos arts. 158-A–F do CPP e à ISO/IEC 27037 — **linguagem de alinhamento**, não certificado jurídico |
-| Postura de admissibilidade | Conveniência operacional                 | **Grau de apoio a evidência**: método e limites documentados; a assessoria argumenta admissibilidade              |
-| Trilha de auditoria        | Muitas vezes um log que ninguém reproduz | SQLite da sessão + artefatos de relatório + bullets de auditoria — **repetível**, não “imutável via SSH”          |
+| Aspecto | O que o Data Boar produz |
+| --- | --- |
+| Cadeia de custódia | `scan_manifest` + id de sessão + janela UTC + **hash de escopo** — **insumo** de custódia, não lacre |
+| Alinhamento jurídico | **Ponteiros** aos arts. 158-A–F do CPP e à ISO/IEC 27037 — **linguagem de alinhamento**, não certificado jurídico |
+| Postura de admissibilidade | **Grau de apoio a evidência**: método e limites documentados; a assessoria argumenta admissibilidade |
+| Trilha de auditoria | SQLite da sessão + artefatos de relatório + bullets de auditoria — **repetível**, não “imutável via SSH” |
 
 ---
 

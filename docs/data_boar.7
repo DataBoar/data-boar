@@ -289,6 +289,17 @@ or
 Any other value, or no value, leaves the decision to the licensed tier and the installed accelerator.
 Class: gate.
 .TP
+.B DATA_BOAR_DL_ALLOW_DOWNLOAD
+.BR 1 ,
+.BR true ,
+.B yes
+or
+.B on
+(any case) allow the optional deep-learning step to download its model when the
+model is not in the local cache; anything else keeps the download off, and the
+step does not run without a local model.
+Class: gate.
+.TP
 .B DATA_BOAR_EXTRAS_DIR
 Directory searched for optional extras (built-in default
 .IR /extras ).

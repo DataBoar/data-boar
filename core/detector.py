@@ -54,7 +54,6 @@ from utils.file_encoding import read_text_with_encoding
 from utils.luhn_card import (
     CREDIT_CARD_PATTERN,
     luhn_check_matched_card_span,
-    text_contains_luhn_valid_card,
 )
 
 if TYPE_CHECKING:
@@ -120,7 +119,13 @@ DEFAULT_PATTERNS = {
         r"\b(?=[A-Z0-9./-]*[A-Z])[A-Z0-9]{2}\.?[A-Z0-9]{3}\.?[A-Z0-9]{3}/?[A-Z0-9]{4}-?\d{2}\b",
         "LGPD Art. 5",
     ),
-    "EMAIL": (r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", "GDPR Art. 4(1)"),
+    # Anchored on the last run before "@" (word characters or punctuation). Same verdict as
+    # a full local part, without retrying from every word boundary (quadratic on "a-a-a-").
+    # The match may start inside the address, so do not use its span as the e-mail value.
+    "EMAIL": (
+        r"\b(?:[A-Za-z0-9_]+|[.%+-]+)@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",
+        "GDPR Art. 4(1)",
+    ),
     "CREDIT_CARD": (CREDIT_CARD_PATTERN, "PCI/GLBA"),
     # DDD/area code is required (#393): 8–9 digit IDs like 1234-5678 must not match.
     "PHONE_BR": (r"\b(?:\+55\s?)?\(?\d{2}\)?\s?\d{4,5}-?\d{4}\b", "LGPD Art. 5"),
@@ -834,8 +839,10 @@ def _load_regex_overrides_one(
     out: dict[str, tuple[str, str]] = {}
     validators: dict[str, str] = {}
     items = (
-        data if isinstance(data, list) else data.get("patterns", data.get("regex", []))
-    )
+        data
+        if isinstance(data, list)
+        else data.get("patterns", data.get("regex", data.get("regex_patterns", [])))
+    ) or []  # the key may be present but empty
     from config.plugin_validator import _has_nested_quantifier
 
     for item in items:
@@ -933,8 +940,10 @@ def _load_ml_patterns_one(
     if not isinstance(data, (list, dict)):
         return []
     items = (
-        data if isinstance(data, list) else data.get("patterns", data.get("terms", []))
-    )
+        data
+        if isinstance(data, list)
+        else data.get("patterns", data.get("terms", data.get(plugin_type, [])))
+    ) or []  # the key may be present but empty
     out = []
     for item in items:
         if isinstance(item, dict):
@@ -1026,6 +1035,39 @@ def _load_dl_terms(
     )
 
 
+# Published brand prefixes and lengths. Elo ranges starting with 4 or 65 are already
+# covered by Visa and Discover.
+_CARD_BRAND_RX = re.compile(
+    r"4(?:\d{12}|\d{15}|\d{18})"  # Visa
+    r"|5[1-5]\d{14}"  # Mastercard
+    r"|(?:222[1-9]|22[3-9]\d|2[3-6]\d{2}|27[01]\d|2720)\d{12}"  # Mastercard 2-series
+    r"|3[47]\d{13}"  # Amex
+    r"|3(?:0[0-5]|[68]\d)\d{11}"  # Diners
+    r"|(?:6011|64[4-9]\d|65\d{2})\d{12,15}"  # Discover
+    r"|35(?:2[89]|[3-8]\d)\d{12,15}"  # JCB
+    r"|(?:504175|506699|5067[0-6]\d|50677[0-8]|509\d{3}|627780|636297|636368)\d{10}"  # Elo
+    r"|606282\d{10}"  # Hipercard
+)
+
+
+def _has_card_brand(matched_span: str) -> bool:
+    return bool(_CARD_BRAND_RX.fullmatch(re.sub(r"\D", "", matched_span)))
+
+
+# Hints found inside common words ("cidade", "message", "dns", "adobe"): whole token only.
+_DOB_WHOLE_TOKENS = frozenset({"dob", "ddn", "dn", "dtn"})
+_AGE_WHOLE_TOKENS = frozenset({"age", "ages", "anos", "idd"})
+_CAMEL_CASE_BOUNDARY = re.compile(
+    r"(?<=[^\W\d_A-Z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][^\W\d_A-Z])"
+)
+
+
+def _column_name_tokens(column_name: str) -> set[str]:
+    """Lowercase words of a column name split on case changes, digits and separators."""
+    spaced = _CAMEL_CASE_BOUNDARY.sub(" ", column_name or "")
+    return set(re.findall(r"[^\W\d_]+", spaced.lower()))
+
+
 def _detect_possible_minor(
     column_name: str, sample_text: str, minor_age_threshold: int
 ) -> bool:
@@ -1039,7 +1081,12 @@ def _detect_possible_minor(
     # DOB-like column name tokens (EN + PT-BR, including acronyms)
     dob_tokens = (
         "date of birth",
+        "date_of_birth",
+        "date-of-birth",
+        "dateofbirth",
         "birth date",
+        "birth_date",
+        "birth-date",
         "birthdate",
         "data de nascimento",
         "data nascimento",
@@ -1049,33 +1096,29 @@ def _detect_possible_minor(
         "dtnasc",
         "nascimento",
         "menor_de_idade",
-        "dob",
-        "ddn",
-        "dn",
         "nasc",
-        "dtn",
     )
     # Age-like column name tokens (EN + PT-BR, including acronyms)
     age_tokens = (
-        "age",
-        "person age",
-        "idade",
-        "idade_atual",
-        "idade_pessoa",
-        "idade_anos",
-        "anos",
         "faixa etaria",
         "faixa etária",
         "faixa_etaria",
-        "idd",
         "menores",
         "crianca",
         "criança",
         "adolescente",
     )
 
-    is_dob_like = any(tok in col for tok in dob_tokens)
-    is_age_like = any(tok in col for tok in age_tokens)
+    words = _column_name_tokens(column_name)
+    is_dob_like = any(tok in col for tok in dob_tokens) or bool(
+        words & _DOB_WHOLE_TOKENS
+    )
+    # "idade" also starts compounds ("idadepaciente"); inside a word it is "cidade".
+    is_age_like = (
+        any(tok in col for tok in age_tokens)
+        or bool(words & _AGE_WHOLE_TOKENS)
+        or any(word.startswith("idade") for word in words)
+    )
     if not is_dob_like and not is_age_like:
         return False
 
@@ -1123,8 +1166,18 @@ def _detect_possible_minor(
             if years is not None and 0 <= years < minor_age_threshold:
                 return True
 
-        # YMD (e.g. 2010-03-15 or 2010/03/15)
-        for m in re.findall(r"\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b", sample):
+        # DMY with "-" or "." (e.g. 25-03-2010 or 25.03.2010), four-digit year only
+        for d_s, _sep, m_s, y_s in re.findall(
+            r"\b(\d{1,2})([-.])(\d{1,2})\2(\d{4})\b", sample
+        ):
+            years = _age_from_ymd(int(y_s), int(m_s), int(d_s))
+            if years is not None and 0 <= years < minor_age_threshold:
+                return True
+
+        # YMD (e.g. 2010-03-15, 2010/03/15 or 2010-03-15T00:00:00)
+        for m in re.findall(
+            r"\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:\b|(?=T\d))", sample
+        ):
             y_s, m_s, d_s = m
             try:
                 y_i = int(y_s)
@@ -1380,12 +1433,22 @@ class SensitivityDetector:
             dl_patterns_path, dl_terms_inline, encoding=enc, errors=err
         )
         self._dl_classifier: DLClassifier | None = None
+        # Why the configured DL step will not run; None when it runs or was not
+        # requested. The engine records it for the report (#2553).
+        self.dl_not_run_reason: str | None = None
         if dl_terms and _dl_available():
             from core.dl_backend import DLClassifier
 
             self._dl_classifier = DLClassifier(dl_terms)
             if not self._dl_classifier.is_ready:
+                self.dl_not_run_reason = self._dl_classifier.not_ready_reason
                 self._dl_classifier = None
+        elif dl_terms:
+            self.dl_not_run_reason = (
+                "package_missing" if warn_if_numpy_unsafe() else "cpu_unsupported"
+            )
+        elif dl_patterns_path and not Path(dl_patterns_path).exists():
+            self.dl_not_run_reason = "terms_file_missing"
 
         # Sensitive term strings for optional fuzzy column match (ML + DL training labels).
         sens_for_fuzzy: list[str] = []
@@ -1498,23 +1561,15 @@ class SensitivityDetector:
         self,
         name: str,
         combined: str,
-        match: re.Match[str] | None = None,
     ) -> bool:
-        if match is None:
-            rex = self._compiled.get(name)
-            if rex is not None:
-                match = rex.search(combined)
-
-        validator = self._pattern_validators.get(name)
-        if validator == "luhn":
-            if match is None:
-                return False
-            return luhn_check_matched_card_span(match.group(0))
-
-        if name == "CREDIT_CARD":
-            if match is not None:
-                return luhn_check_matched_card_span(match.group(0))
-            return text_contains_luhn_valid_card(combined)
+        if name == "CREDIT_CARD" or self._pattern_validators.get(name) == "luhn":
+            # A later number also needs a card brand: in a list of random 16-digit IDs,
+            # one in ten passes Luhn.
+            return any(
+                luhn_check_matched_card_span(m.group(0))
+                and (i == 0 or _has_card_brand(m.group(0)))
+                for i, m in enumerate(self._compiled[name].finditer(combined))
+            )
 
         gate_fn = _CHECKSUM_GATED_PATTERNS.get(name)
         if gate_fn is not None and not gate_fn(combined):  # type: ignore[operator]
@@ -1526,9 +1581,8 @@ class SensitivityDetector:
         found_patterns: list[tuple[str, str]],
         name: str,
         combined: str,
-        match: re.Match[str] | None = None,
     ) -> None:
-        if not self._pattern_passes_post_match_gates(name, combined, match):
+        if not self._pattern_passes_post_match_gates(name, combined):
             return
         found_patterns.append((name, self.patterns[name][1]))
 
@@ -1559,10 +1613,9 @@ class SensitivityDetector:
             rex = self._compiled.get(name)
             if not rex:
                 continue
-            m = rex.search(combined)
-            if not m:
+            if not rex.search(combined):
                 continue
-            self._append_pattern_hit(found_patterns, name, combined, m)
+            self._append_pattern_hit(found_patterns, name, combined)
         return found_patterns
 
     def _predict_ml_confidence(self, ml_dl_text: str) -> int:

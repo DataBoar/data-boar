@@ -18,7 +18,10 @@ import copy
 import importlib.util
 import json
 import logging
+import re
+import sys
 from collections import defaultdict
+from functools import wraps
 from pathlib import Path
 from typing import Any, Callable
 
@@ -29,7 +32,9 @@ from openpyxl.worksheet.properties import PageSetupProperties
 from core.about import get_about_info
 from core.aggregated_identification import run_aggregation
 from core.database import failure_hint
+from core.recommendations import split_patterns
 from core.suggested_review import SUGGESTED_REVIEW_PATTERN
+from report.dl_status import DL_NOT_RUN_FIELD, dl_not_run_reason, dl_not_run_text
 from report.excel_sanitizer import excel_safe_dataframe
 from report.excel_sanitizer import excel_sanitize_cell
 from report.scan_evidence import write_scan_evidence_artifacts
@@ -645,6 +650,7 @@ def _create_heatmap(
     heatmap_name = f"heatmap_{session_id[:12]}.png"
     # codeql[py/path-injection]
     out_path = Path(output_dir, heatmap_name)  # lgtm[py/path-injection]
+    Path(output_dir).mkdir(parents=True, exist_ok=True)
     plt.savefig(out_path, bbox_inches="tight")
     plt.close()
     return str(out_path)
@@ -685,6 +691,12 @@ _IDENTIFIER_OR_HEALTH_COLUMN_TOKENS = (
     "document",
     "nascimento",
     "birth",
+)
+# These match whole tokens only: "rg" is inside "charge", "cid" in "cidade", "ssn" in
+# "classnr". "cpf" is in no common word, so "nrcpf" and "cpfcliente" still match.
+_SHORT_IDENTIFIER_TOKENS = frozenset({"rg", "ssn", "cid"})
+_CAMEL_BOUNDARY = re.compile(
+    r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])"  # numeroRG, RGCliente
 )
 
 # Recommendation sheet column names (Excel output; avoid string literal duplication for Sonar S1192)
@@ -812,17 +824,23 @@ def _one_trend_row(
     }
 
 
+def _name_has_term(name: str, terms: tuple[str, ...]) -> bool:
+    """True if ``name`` has any term: short identifiers as whole tokens, others as substring."""
+    lowered = name.lower()
+    tokens = set(re.split(r"[\W\d_]+", _CAMEL_BOUNDARY.sub("_", name).lower()))
+    return any(
+        t in tokens if t in _SHORT_IDENTIFIER_TOKENS else t in lowered
+        for t in (term.lower() for term in terms)
+    )
+
+
 def _row_suggests_identifier_or_health(row: dict) -> bool:
     """True if finding suggests name, official doc (CPF/RG/SSN), or health data (for cross-reference with possible minor)."""
-    pat = (row.get("pattern_detected") or "").upper()
-    col = (row.get("column_name") or row.get("file_name") or "").lower()
-    for p in _IDENTIFIER_OR_HEALTH_PATTERNS:
-        if p in pat:
-            return True
-    for t in _IDENTIFIER_OR_HEALTH_COLUMN_TOKENS:
-        if t in col:
-            return True
-    return False
+    pat = row.get("pattern_detected") or ""
+    col = row.get("column_name") or row.get("file_name") or ""
+    return _name_has_term(pat, _IDENTIFIER_OR_HEALTH_PATTERNS) or _name_has_term(
+        col, _IDENTIFIER_OR_HEALTH_COLUMN_TOKENS
+    )
 
 
 def _high_confidence_keys_for_groups(
@@ -941,8 +959,11 @@ def _find_override_row(pat: str, norm: str, overrides: list[dict]) -> dict | Non
     entries **before** generic ones (e.g. ``UK GDPR`` before ``GDPR``), otherwise a broad
     pattern listed first will win and the specific row is never used.
 
-    Return a recommendation row dict built from that override, or None.
+    Return a recommendation row dict built from that override, or None. An empty ``norm``
+    never matches: it is a substring of every pattern.
     """
+    if not norm.strip():
+        return None
     for o in overrides:
         pattern_str = (o.get("norm_tag_pattern") or "").strip()
         if not pattern_str or (pattern_str not in norm and norm not in pattern_str):
@@ -1016,7 +1037,11 @@ def _recommendation_row_for_pattern(pat: str, norm: str) -> dict:
             _REC_PRIORIDADE: _REC_PRIORITY_CRITICA,
             _REC_RELEVANTE_PARA: "DPO, Segurança da Informação, Compliance",
         }
-    if "EMAIL" in pat:
+    # In a combined pattern, a card hit outranks the e-mail hit, whatever the order.
+    has_card = any(
+        ("CREDIT" in p or "CARD" in p) and "EMAIL" not in p for p in pat.split(",")
+    )
+    if "EMAIL" in pat and not has_card:
         return {
             _REC_DATA_PATTERN: pat,
             _REC_BASE_LEGAL: norm or "LGPD/GDPR – contato eletrônico",
@@ -1112,14 +1137,21 @@ def _trends_rows(
     Build rows for "Trends - Session comparison": compare this run with up to 3 previous runs
     to show improvements (fewer findings) or new or increased findings for DPO and security team.
     Columns include Prev run 1/2/3 (count and date) for better aggregate trend view; Note stays insightful.
+    Sessions known to have another scan scope are skipped (same rule as ``select_baseline_session``).
     """
     prev_runs: list[dict] = []
     if hasattr(db_manager, "get_previous_sessions"):
-        prev_runs = db_manager.get_previous_sessions(session_id, limit=_MAX_PREV_RUNS)
+        prev_runs = db_manager.get_previous_sessions(session_id, limit=sys.maxsize)
     elif hasattr(db_manager, "get_previous_session"):
         prev = db_manager.get_previous_session(session_id)
         if prev:
             prev_runs = [prev]
+    scope = _get_session_metadata(db_manager, session_id)["config_scope_hash"]
+    prev_runs = [
+        p
+        for p in prev_runs
+        if not scope or p.get("config_scope_hash") in (None, "", scope)
+    ][:_MAX_PREV_RUNS]
 
     total_current = current_db + current_fs + current_app
 
@@ -1971,16 +2003,15 @@ def _build_report_info(
     cnpj_numeric_columns: set[tuple[str, str]] = set()
     cnpj_alnum_columns: set[tuple[str, str]] = set()
     for row in list(db_rows) + list(fs_rows) + list(app_rows or []):
-        pat = (row.get("pattern_detected") or "").upper()
-        if not pat:
+        pats = split_patterns(row.get("pattern_detected") or "")
+        if not pats:
             continue
         col_name = (row.get("column_name") or row.get("file_name") or "").strip()
         target = (row.get("target_name") or "").strip()
         key = (target, col_name)
-        if "LGPD_CNPJ_ALNUM" in pat:
+        if "LGPD_CNPJ_ALNUM" in pats:
             cnpj_alnum_columns.add(key)
-        if "LGPD_CNPJ" in pat:
-            # Note: this also matches LGPD_CNPJ_ALNUM; sets above keep classification by pattern presence.
+        if "LGPD_CNPJ" in pats:
             cnpj_numeric_columns.add(key)
 
     if cnpj_numeric_columns or cnpj_alnum_columns:
@@ -2009,6 +2040,27 @@ def _build_report_info(
     return report_info
 
 
+def _licensed_report(build: Callable[..., str | None]) -> Callable[..., str | None]:
+    """Evaluate the licence again for the report that *build* generates."""
+
+    @wraps(build)
+    def run(
+        db_manager: Any,
+        session_id: str,
+        output_dir: str = ".",
+        config: dict | None = None,
+    ) -> str | None:
+        if not config:
+            return build(db_manager, session_id, output_dir, config)
+        from core.licensing.guard import get_license_guard
+
+        with get_license_guard(config).report_scope(session_id):
+            return build(db_manager, session_id, output_dir, config)
+
+    return run
+
+
+@_licensed_report
 def generate_report(
     db_manager: Any,
     session_id: str,
@@ -2047,14 +2099,16 @@ def generate_report(
     if config:
         from core.licensing.guard import get_license_guard
 
-        lic_ctx = get_license_guard(config).context
+        guard = get_license_guard(config)
+        lic_ctx = guard.context
+        granted = guard.tier_context
         cap = None
         if (
-            lic_ctx.state in ("VALID", "GRACE", "OPEN")
-            and lic_ctx.trial
-            and lic_ctx.max_report_rows > 0
+            granted.state in ("VALID", "GRACE", "OPEN")
+            and granted.trial
+            and granted.max_report_rows > 0
         ):
-            cap = lic_ctx.max_report_rows
+            cap = granted.max_report_rows
         if cap:
             db_rows_for_sheets, fs_rows_for_sheets, app_rows_for_sheets = (
                 _apply_trial_row_cap(
@@ -2070,6 +2124,8 @@ def generate_report(
     meta = _get_session_metadata(db_manager, session_id)
     current_started_at = meta["started_at"]
     about = get_about_info()
+    dl_reason = dl_not_run_reason(db_manager, session_id)
+    meta["dl_not_run_reason"] = dl_reason  # also read by the scan manifest
     report_info = _build_report_info(
         session_id,
         meta,
@@ -2080,6 +2136,10 @@ def generate_report(
         config=config,
         app_rows=app_rows_for_sheets,
     )
+    if dl_reason:
+        report_info.append(
+            {"Field": DL_NOT_RUN_FIELD, "Value": dl_not_run_text(dl_reason)}
+        )
     # S2a wave-2c / M-TRUST-02: Excel trust watermark + untrusted detail stubs.
     from report.trust_tint import resolve_excel_trust_tint, trust_tint_report_info_rows
 
@@ -2113,6 +2173,7 @@ def generate_report(
         lic_footer = f"License: {lic_ctx.state}"
         if lic_ctx.watermark:
             lic_footer = f"{lic_footer} ({lic_ctx.watermark})"
+    Path(output_dir).mkdir(parents=True, exist_ok=True)
     out_stem = Path(output_dir) / f"Relatorio_Auditoria_{session_id[:16]}"
     # Create heatmap PNG first so we can embed it in the Heatmap data sheet
     # (skip when untrusted stubs — no detail findings exported).
@@ -2175,6 +2236,7 @@ def generate_report(
     return str(primary_path) if primary_path else None
 
 
+@_licensed_report
 def generate_session_heatmap(
     db_manager: Any,
     session_id: str,
@@ -2194,14 +2256,16 @@ def generate_session_heatmap(
     if config:
         from core.licensing.guard import get_license_guard
 
-        lic_ctx = get_license_guard(config).context
+        guard = get_license_guard(config)
+        lic_ctx = guard.context
+        granted = guard.tier_context
         cap = None
         if (
-            lic_ctx.state in ("VALID", "GRACE", "OPEN")
-            and lic_ctx.trial
-            and lic_ctx.max_report_rows > 0
+            granted.state in ("VALID", "GRACE", "OPEN")
+            and granted.trial
+            and granted.max_report_rows > 0
         ):
-            cap = lic_ctx.max_report_rows
+            cap = granted.max_report_rows
         if cap:
             db_rows_for_sheets, fs_rows_for_sheets, app_rows_for_sheets = (
                 _apply_trial_row_cap(

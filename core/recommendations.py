@@ -67,13 +67,32 @@ APG_PATTERN_ALIASES: dict[str, str] = {
 }
 
 
+_RISK_ORDER = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3}
+
+
+def split_patterns(pattern: str) -> list[str]:
+    """Separa um ``pattern_detected`` combinado (``"CREDIT_CARD, LGPD_CPF"``)."""
+    return [p.strip() for p in (pattern or "").upper().split(",") if p.strip()]
+
+
+def worst_pattern(pattern: str) -> str:
+    """Padrão de pior risco em um ``pattern_detected``, simples ou combinado."""
+    return min(
+        split_patterns(pattern),
+        key=lambda p: (_RISK_ORDER[apg_lookup(p)["risk"]], apg_priority(p)),
+        default="",
+    )
+
+
 def apg_lookup(pattern: str) -> dict[str, str]:
     """
     Resolve ``pattern_detected`` para ``{"risk": str, "action": str}``.
 
-    Desconhecidos caem em ``GENERIC_PII`` (APG Fase A).
+    Desconhecidos caem em ``GENERIC_PII`` (APG Fase A). Combinados usam o pior risco.
     """
     p = (pattern or "").strip().upper()
+    if "," in p:
+        p = worst_pattern(p)
     if p in RECOMMENDATIONS_APG_PHASE_A:
         return dict(RECOMMENDATIONS_APG_PHASE_A[p])
     key = APG_PATTERN_ALIASES.get(p)
@@ -85,6 +104,8 @@ def apg_lookup(pattern: str) -> dict[str, str]:
 def apg_priority(pattern: str) -> int:
     """Menor valor = maior urgência (Top N executivo / ordenação)."""
     p = (pattern or "").strip().upper()
+    if "," in p:
+        p = worst_pattern(p)
     if p == "CREDIT_CARD":
         return 0
     if p in ("LGPD_CPF", "CPF", "CCPA_SSN", "SSN"):
@@ -103,4 +124,6 @@ __all__ = [
     "RECOMMENDATIONS_APG_PHASE_A",
     "apg_lookup",
     "apg_priority",
+    "split_patterns",
+    "worst_pattern",
 ]

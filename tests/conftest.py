@@ -11,11 +11,26 @@ private notes.
 from __future__ import annotations
 
 import os
+import sqlite3
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
+
+
+@event.listens_for(Engine, "connect")
+def _skip_disk_sync_in_tests(connection: Any, _record: Any) -> None:
+    """Do not wait for the disk on each commit: test databases are thrown away.
+
+    A new audit database takes about 30 commits, and the suite makes thousands.
+    Only a power failure could tell the difference (#2584).
+    """
+    if isinstance(connection, sqlite3.Connection):
+        connection.execute("PRAGMA synchronous=OFF").close()
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:

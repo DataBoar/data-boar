@@ -143,6 +143,12 @@ except ImportError:
     pass  # optional Snowflake connector not installed
 
 
+def _checkpoint_target_name(target: dict[str, Any]) -> str:
+    """Name the SQL and Snowflake connectors store in the table checkpoints."""
+    snowflake = str(target.get("driver") or "").strip().lower() == "snowflake"
+    return str(target.get("name") or ("Snowflake" if snowflake else "database"))
+
+
 def _is_sql_connector_class(connector_class: type[Any]) -> bool:
     """True for SQLConnector subclasses (#1322). A plain ``bool``, not a type guard:
     the caller keeps the registry's constructor type for the kwargs of each branch."""
@@ -319,8 +325,9 @@ class AuditEngine:
         Run audit for all targets (sequential or parallel). Returns session_id (UUID + timestamp).
 
         ``resume_session_id`` (#1330): reuse an existing session, skip SQL/Snowflake
-        tables already marked completed. A **completed** session is a safe no-op
-        (no target run). Unknown ids raise ``ValueError``.
+        tables already marked completed. In a **completed** session only the targets
+        with a table that could not be fully read run again; without one it is a safe
+        no-op (no target run). Unknown ids raise ``ValueError``.
         """
         from core.output_paths import OutputPathError, ensure_config_output_directories
 
@@ -337,6 +344,7 @@ class AuditEngine:
             from core.licensing import LicenseBlockedError, get_license_guard
 
             guard = get_license_guard(self.config)
+            guard.reevaluate()
             if not guard.allows_scan():
                 c = guard.context
                 raise LicenseBlockedError(
@@ -400,11 +408,16 @@ class AuditEngine:
                         "(#1330)."
                     )
                 self.db_manager.set_current_session_id(resume_session_id)
+                pending_targets: set[str] | None = None
                 if status == "completed":
-                    return resume_session_id
+                    pending_targets = (
+                        self.db_manager.list_targets_with_pending_sql_tables()
+                    )
+                    if not pending_targets:
+                        return resume_session_id
                 self.db_manager.reopen_session_for_resume(resume_session_id)
                 slot_owned_here = False
-                self._run_audit_targets()
+                self._run_audit_targets(only=pending_targets)
                 return resume_session_id
             session_id = new_session_id()
             self.db_manager.set_current_session_id(session_id)
@@ -503,18 +516,27 @@ class AuditEngine:
                         time.sleep(cool)
         return final_status
 
-    def _run_audit_targets(self) -> None:
-        """Run all targets; caller must set session_id and create_session_record before."""
+    def _run_audit_targets(self, only: set[str] | None = None) -> None:
+        """Run all targets, or just those named in *only*.
+
+        Caller must set session_id and create_session_record before.
+        """
         with self._run_gate:
             self._is_running = True
         session_id = self.db_manager.current_session_id
         targets = self.config.get("targets", [])
+        if only is not None:
+            targets = [t for t in targets if _checkpoint_target_name(t) in only]
         self._target_seq = 0
         self._intra_target_workers = _intra_target_worker_budget(
             self._max_workers, len(targets)
         )
         self._scan_progress.start_run(len(targets))
         final_status = "completed"
+        from core.licensing import get_license_guard
+
+        guard = get_license_guard(self.config)
+        guard.scan_started(session_id)
         try:
             if self._adaptive_rate_limit:
                 final_status = self._run_audit_targets_adaptive(targets)
@@ -542,10 +564,15 @@ class AuditEngine:
             final_status = "interrupted"
             raise
         finally:
+            guard.scan_finished()
             self.clear_running()
             from core.scan_audit_log import build_scan_audit_log
 
             self._scan_audit_log = build_scan_audit_log(self.config)
+            if only is not None:
+                # Every other target is done. What is still missing stays in the table
+                # checkpoints; another status would make the next resume run them all.
+                final_status = "completed"
             if session_id:
                 self.db_manager.finish_session(session_id, final_status)
 
@@ -555,6 +582,18 @@ class AuditEngine:
         target_index = self._next_target_index()
         target_name_for_progress = str(target.get("name") or "unknown")
         self._scan_progress.begin_target(target_index, target_name_for_progress)
+        try:
+            # #2553: here, not at the end, so every scan path records it, also when
+            # the scan is interrupted. The database keeps one record per session.
+            detector = getattr(self.scanner, "detector", None)
+            dl_reason = getattr(detector, "dl_not_run_reason", None)
+            if dl_reason:
+                self.db_manager.record_dl_not_run(dl_reason)
+        except Exception as e:
+            # Metadata for the report; an error must not block the scan.
+            logging.getLogger(__name__).warning(
+                "Failed to record that the DL step did not run: %s", type(e).__name__
+            )
         try:
             self._run_target_inner(target)
         finally:

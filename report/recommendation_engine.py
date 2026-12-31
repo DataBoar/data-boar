@@ -12,6 +12,7 @@ from core.recommendations import (
     RECOMMENDATIONS_APG_PHASE_A,
     apg_lookup,
     apg_priority,
+    worst_pattern,
 )
 
 # Compat: ``pattern → texto de ação`` (derivado do dicionário core).
@@ -69,7 +70,8 @@ class RecommendationEngine:
     def row_for_pattern(cls, pattern: str, *, shadow_context: bool) -> dict[str, str]:
         """Uma linha APG: tipo, faixa de risco, ação, impacto (orientação operacional)."""
         p = (pattern or "").strip().upper()
-        if shadow_context and p not in ("CREDIT_CARD",):
+        worst = worst_pattern(p)
+        if shadow_context and worst not in ("CREDIT_CARD",):
             return {
                 "pii_type": p or "(unnamed)",
                 "risk_band": "Baixo (shadow / naming heuristic)",
@@ -83,9 +85,9 @@ class RecommendationEngine:
         risk_en = entry["risk"]
         return {
             "pii_type": p or "(unknown)",
-            "risk_band": _risk_en_to_risk_band_pt(p, risk_en),
+            "risk_band": _risk_en_to_risk_band_pt(worst, risk_en),
             "recommended_action": entry["action"],
-            "business_impact": _business_impact_for(p, risk_en),
+            "business_impact": _business_impact_for(worst, risk_en),
         }
 
 

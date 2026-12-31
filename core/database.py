@@ -7,6 +7,7 @@ Session id comes from core.session (UUID + timestamp); set via set_current_sessi
 import os
 import socket
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import (
@@ -21,7 +22,11 @@ from sqlalchemy import (
     UniqueConstraint,
     create_engine,
     desc,
+    exists,
     func,
+    insert,
+    literal,
+    select,
     text,
 )
 from sqlalchemy.engine import CursorResult
@@ -39,6 +44,24 @@ class Base(DeclarativeBase):
 def _utc_now() -> datetime:
     """Timezone-aware UTC now for SQLAlchemy column defaults."""
     return datetime.now(UTC)
+
+
+def storable_text(value: str) -> str:
+    """*value* as text that SQLite accepts.
+
+    A file name that is not valid UTF-8 reaches Python with lone surrogates; its raw
+    bytes are written as ``\\xNN``. Valid text is returned unchanged, so paths
+    stored by earlier sessions still match.
+    """
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        try:
+            raw = value.encode("utf-8", "surrogateescape")
+        except UnicodeEncodeError:  # a surrogate that is not a file name byte
+            raw = value.encode("utf-8", "backslashreplace")
+        return raw.decode("utf-8", "backslashreplace")
+    return value
 
 
 def _as_sql_bytes(value: bytes | bytearray | memoryview | None) -> bytes:
@@ -82,6 +105,28 @@ class ScanSession(Base):
     # Process liveness for orphan reaper (#1251). NULL = legacy / unknown → reapable.
     pid: Mapped[int | None] = mapped_column(Integer, nullable=True)
     owner_hostname: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # See process_identity(); NULL = older row or a host that cannot tell (#2372).
+    owner_process_identity: Mapped[str | None] = mapped_column(
+        String(128), nullable=True
+    )
+
+
+def process_identity(pid: int | None) -> str | None:
+    """Tell two processes with the same PID apart, or None when the host cannot (#2372).
+
+    A container restart gives PID 1 to a new process, so the PID alone does not say
+    who owns a session. Linux: boot id plus the start time of the process.
+    """
+    if pid is None or int(pid) <= 0:
+        return None
+    try:
+        stat = Path(f"/proc/{int(pid)}/stat").read_text(encoding="utf-8")
+        boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8")
+        # Field 22 (starttime). The command name may hold spaces and parentheses.
+        start_time = stat.rpartition(")")[2].split()[19]
+    except (OSError, IndexError, UnicodeDecodeError):
+        return None
+    return f"{boot_id.strip()}:{start_time}"
 
 
 class ScanTableCheckpoint(Base):
@@ -281,10 +326,13 @@ _OBJECT_STORAGE_HINTS: dict[str, str] = {
         "the server version and re-run."
     ),
     "limit_reached": (
-        "Raise or disable the limit for this target in config (max_objects, "
-        "max_download_bytes, max_object_bytes); see USAGE.md. Coverage is partial until then. "
-        "The built-in listing page ceiling cannot be disabled; if it was reached, "
-        "split the target by prefix."
+        "A limit was reached, so coverage of this target is partial. The details name "
+        "the limit. Object storage: raise or disable max_objects, max_download_bytes or "
+        "max_object_bytes. The built-in listing page ceiling cannot be disabled; split "
+        "the target by prefix. Microsoft 365: raise messages.max_pages_per_mailbox "
+        "(Exchange Online) or max_depth (SharePoint Online). MongoDB, HubSpot and Datadog: "
+        "the limit is built in; narrow the target where possible and review the rest by "
+        "other means. See USAGE.md."
     ),
     "too_large": (
         "An object was larger than max_object_bytes and was not scanned. Raise "
@@ -410,6 +458,11 @@ class AggregatedIdentificationRisk(Base):
     explanation: Mapped[str | None] = mapped_column(Text)
     sensitivity_level: Mapped[str | None] = mapped_column(String(20))
     created_at: Mapped[datetime | None] = mapped_column(DateTime, default=_utc_now)
+
+
+# ``source_type`` of a row about the scan engine itself, not about a scanned source.
+_ENGINE_SOURCE_TYPE = "engine"
+_DL_STEP_PRODUCT = "deep_learning_step"
 
 
 class DataSourceInventory(Base):
@@ -673,6 +726,13 @@ class LocalDBManager:
                 conn.execute(
                     text(
                         "ALTER TABLE scan_sessions ADD COLUMN owner_hostname VARCHAR(255)"
+                    )
+                )
+            if "owner_process_identity" not in cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE scan_sessions "
+                        "ADD COLUMN owner_process_identity VARCHAR(128)"
                     )
                 )
             conn.commit()
@@ -1188,6 +1248,7 @@ class LocalDBManager:
             rec.finished_at = None
             rec.pid = os.getpid()
             rec.owner_hostname = socket.gethostname() or None
+            rec.owner_process_identity = process_identity(os.getpid())
             session.commit()
         except Exception:
             session.rollback()
@@ -1256,6 +1317,7 @@ class LocalDBManager:
                             pass  # non-fatal, as in upsert_object_state callers
                 if checkpoint is not None:
                     abs_path, mtime_ns, size = checkpoint
+                    abs_path = storable_text(abs_path)
                     rec = (
                         session.query(ScanFileCheckpoint)
                         .filter_by(
@@ -1289,6 +1351,7 @@ class LocalDBManager:
         session: Any, sid: str, target_name: str, abs_path: str
     ) -> None:
         """Drop this session's filesystem findings for one file (and its members)."""
+        abs_path = storable_text(abs_path)
         parent, name = os.path.dirname(abs_path), os.path.basename(abs_path)
         # File names often contain LIKE wildcards ("_", "%"): match them literally.
         esc = name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -1322,6 +1385,25 @@ class LocalDBManager:
                 .all()
             )
             return {(r.schema_name or "", r.table_name or "") for r in rows}
+        finally:
+            session.close()
+
+    def list_targets_with_pending_sql_tables(self) -> set[str]:
+        """Return the targets of the current session with a table still in progress."""
+        sid = self._current_session_id
+        if not sid:
+            return set()
+        session = self._session_factory()
+        try:
+            rows = (
+                session.query(ScanTableCheckpoint.target_name)
+                .filter(
+                    ScanTableCheckpoint.session_id == sid,
+                    ScanTableCheckpoint.status == "in_progress",
+                )
+                .distinct()
+            )
+            return {name for (name,) in rows}
         finally:
             session.close()
 
@@ -1523,7 +1605,13 @@ class LocalDBManager:
         else:
             return None
         kwargs["session_id"] = sid
-        return model(**{k: v for k, v in kwargs.items() if hasattr(model, k)})
+        return model(
+            **{
+                k: storable_text(v) if isinstance(v, str) else v
+                for k, v in kwargs.items()
+                if hasattr(model, k)
+            }
+        )
 
     def upsert_object_state(
         self,
@@ -1572,6 +1660,7 @@ class LocalDBManager:
         content_fingerprint: str | None,
         sensitivity_level: str | None,
     ) -> None:
+        abs_path = storable_text(abs_path)
         existing = (
             session.query(ScanObjectState)
             .filter_by(target_name=target_name, abs_path=abs_path)
@@ -1610,7 +1699,7 @@ class LocalDBManager:
         try:
             row = (
                 session.query(ScanObjectState)
-                .filter_by(target_name=target_name, abs_path=abs_path)
+                .filter_by(target_name=target_name, abs_path=storable_text(abs_path))
                 .first()
             )
             if row is None:
@@ -1653,7 +1742,9 @@ class LocalDBManager:
         from core.validation import sanitize_log_text
 
         # Same redaction for log line and SQLite (drivers/httpx may embed SQL or bodies in str(e)).
-        stored_details = sanitize_log_text((details or "").strip())[:10000]
+        stored_details = sanitize_log_text(storable_text((details or "").strip()))[
+            :10000
+        ]
         # Best-effort logging: mirror failures into the unified audit log so operators
         # can see which target was skipped and why.
         try:
@@ -2084,6 +2175,64 @@ class LocalDBManager:
         finally:
             sess.close()
 
+    def record_dl_not_run(self, reason: str) -> None:
+        """Record once per session that the configured DL step did not run (#2553).
+
+        Kept apart from the scanned sources: ``get_data_source_inventory`` skips it.
+        One statement, so parallel targets cannot store it twice.
+        """
+        sid = self._current_session_id
+        if not sid:
+            return
+        already = exists().where(
+            DataSourceInventory.session_id == sid,
+            DataSourceInventory.source_type == _ENGINE_SOURCE_TYPE,
+            DataSourceInventory.product == _DL_STEP_PRODUCT,
+        )
+        session = self._session_factory()
+        try:
+            session.execute(
+                insert(DataSourceInventory).from_select(
+                    [
+                        "session_id",
+                        "target_name",
+                        "source_type",
+                        "product",
+                        "raw_details",
+                    ],
+                    select(
+                        literal(sid),
+                        literal(""),
+                        literal(_ENGINE_SOURCE_TYPE),
+                        literal(_DL_STEP_PRODUCT),
+                        literal(reason),
+                    ).where(~already),
+                )
+            )
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def get_dl_not_run_reason(self, session_id: str) -> str | None:
+        """Reason code stored by ``record_dl_not_run`` for the session, or None."""
+        session = self._session_factory()
+        try:
+            row = (
+                session.query(DataSourceInventory.raw_details)
+                .filter(
+                    DataSourceInventory.session_id == session_id,
+                    DataSourceInventory.source_type == _ENGINE_SOURCE_TYPE,
+                    DataSourceInventory.product == _DL_STEP_PRODUCT,
+                )
+                .first()
+            )
+            return row[0] if row else None
+        finally:
+            session.close()
+
     def get_data_source_inventory(self, session_id: str | None = None) -> list[dict]:
         """Return inventory rows for session_id or current session."""
         sid = session_id or self._current_session_id
@@ -2093,7 +2242,10 @@ class LocalDBManager:
         try:
             rows = (
                 sess.query(DataSourceInventory)
-                .filter(DataSourceInventory.session_id == sid)
+                .filter(
+                    DataSourceInventory.session_id == sid,
+                    DataSourceInventory.source_type != _ENGINE_SOURCE_TYPE,
+                )
                 .all()
             )
             return [
@@ -2139,29 +2291,19 @@ class LocalDBManager:
             sessions = (
                 session.query(ScanSession).order_by(ScanSession.started_at.desc()).all()
             )
+
+            # One grouped query per table, whatever the number of sessions.
+            def counts(column: Any) -> dict[str, int]:
+                grouped = session.query(column, func.count()).group_by(column)
+                return {sid: total for sid, total in grouped}
+
+            db_counts = counts(DatabaseFinding.session_id)
+            fs_counts = counts(FilesystemFinding.session_id)
+            app_counts = counts(ApplicationFinding.session_id)
+            fail_counts = counts(ScanFailure.session_id)
             out = []
             for s in sessions:
                 sid_val = s.session_id
-                db_count = (
-                    session.query(DatabaseFinding)
-                    .filter(DatabaseFinding.session_id == sid_val)
-                    .count()
-                )
-                fs_count = (
-                    session.query(FilesystemFinding)
-                    .filter(FilesystemFinding.session_id == sid_val)
-                    .count()
-                )
-                app_count = (
-                    session.query(ApplicationFinding)
-                    .filter(ApplicationFinding.session_id == sid_val)
-                    .count()
-                )
-                fail_count = (
-                    session.query(ScanFailure)
-                    .filter(ScanFailure.session_id == sid_val)
-                    .count()
-                )
                 out.append(
                     {
                         "session_id": sid_val,
@@ -2176,10 +2318,10 @@ class LocalDBManager:
                         "technician_name": getattr(s, "technician_name", None),
                         "config_scope_hash": getattr(s, "config_scope_hash", None),
                         "jurisdiction_hint": bool(getattr(s, "jurisdiction_hint", 0)),
-                        "database_findings": db_count,
-                        "filesystem_findings": fs_count,
-                        "application_findings": app_count,
-                        "scan_failures": fail_count,
+                        "database_findings": db_counts.get(sid_val, 0),
+                        "filesystem_findings": fs_counts.get(sid_val, 0),
+                        "application_findings": app_counts.get(sid_val, 0),
+                        "scan_failures": fail_counts.get(sid_val, 0),
                     }
                 )
             return out
@@ -2227,6 +2369,7 @@ class LocalDBManager:
                     jurisdiction_hint=1 if jurisdiction_hint else 0,
                     pid=os.getpid(),
                     owner_hostname=socket.gethostname() or None,
+                    owner_process_identity=process_identity(os.getpid()),
                 )
             )
             session.commit()
@@ -2421,10 +2564,24 @@ class LocalDBManager:
             return False
         return True
 
+    def _owner_is_running(self, rec: ScanSession) -> bool:
+        """True when the process that owns *rec* may still be alive on this host."""
+        if not self.pid_is_alive(rec.pid):
+            return False
+        current = process_identity(rec.pid)
+        if current is None:
+            return True  # cannot tell processes apart: never reap a live PID
+        if rec.owner_process_identity:
+            return rec.owner_process_identity == current
+        # Row written before the identity existed. Under our own PID it cannot be
+        # ours, because this process records its identity.
+        return not (rec.owner_hostname and rec.pid == os.getpid())
+
     def reap_orphaned_running_sessions(self) -> int:
         """
         Mark ``running`` sessions as ``interrupted`` when their owner PID is dead or
-        unknown (NULL legacy rows). Never reap a live PID on this host (#1251).
+        unknown (NULL legacy rows), or when the PID now belongs to another process
+        (#2372). Never reap a live owner on this host (#1251).
 
         Uses a conditional ``UPDATE … WHERE status='running'`` so a concurrent
         ``finish_session(..., completed)`` cannot be overwritten (TOCTOU-safe).
@@ -2444,8 +2601,7 @@ class LocalDBManager:
                 host = rec.owner_hostname
                 if host and local_host and host != local_host:
                     continue
-                pid = rec.pid
-                if self.pid_is_alive(pid):
+                if self._owner_is_running(rec):
                     continue
                 # Atomic terminal write: skip if status already left running.
                 result = session.execute(

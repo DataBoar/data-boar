@@ -46,6 +46,9 @@ class MailFakeTenant(FakeTenant):
     ) -> None:
         super().__init__(*args, **kwargs)
         self.mailboxes = mailboxes or {}
+        # Outlook mail pages with $skip; other Graph APIs use $skiptoken
+        # (learn.microsoft.com/graph/query-parameters#skip).
+        self.page_key = "$skip"
 
     def _graph(self, request: httpx.Request, headers: dict[str, str]) -> httpx.Response:
         if request.method != "GET":
@@ -90,7 +93,7 @@ class MailFakeTenant(FakeTenant):
 
     def _list_messages(self, request: httpx.Request, mailbox_id: str) -> httpx.Response:
         params = dict(request.url.params)
-        allowed = {"$select", "$top", "$skiptoken"}
+        allowed = {"$select", "$top", self.page_key}
         if set(params) - allowed:
             self.violations.append(f"messages list called with query: {sorted(params)}")
         if self._violates_mail_select(request.url.query.decode("ascii")):
@@ -99,7 +102,7 @@ class MailFakeTenant(FakeTenant):
         messages = self.mailboxes.get(mailbox_id)
         if messages is None:
             return _json(404, {"error": {"code": "itemNotFound"}})
-        offset = int(params.get("$skiptoken", "0"))
+        offset = int(params.get(self.page_key, "0"))
         page_size = int(params.get("$top", "50"))
         slice_rows = messages[offset : offset + page_size]
         value: list[dict[str, Any]] = []
@@ -119,7 +122,8 @@ class MailFakeTenant(FakeTenant):
         if offset + page_size < len(messages):
             body["@odata.nextLink"] = (
                 f"https://{GRAPH_HOST}/v1.0/users/{mailbox_id}/messages"
-                f"?$skiptoken={offset + page_size}&$top={page_size}"
+                f"?$select={params.get('$select', '')}&$top={page_size}"
+                f"&{self.page_key}={offset + page_size}"
             )
         return _json(200, body)
 

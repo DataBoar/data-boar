@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, parse_qsl
 
 import httpx
 from cryptography import x509
@@ -425,8 +425,13 @@ def load_app_only_credential(paths: AppOnlyCredentialPaths) -> rsa.RSAPrivateKey
         raise config_error(
             "auth.credential.certificate_path must be an absolute path to a PEM certificate"
         )
-    with paths.certificate_path.open("rb") as cert_file:
-        cert_bytes = cert_file.read(_MAX_CREDENTIAL_FILE_BYTES + 1)
+    try:
+        with paths.certificate_path.open("rb") as cert_file:
+            cert_bytes = cert_file.read(_MAX_CREDENTIAL_FILE_BYTES + 1)
+    except OSError:
+        raise config_error(
+            "auth.credential.certificate_path could not be opened"
+        ) from None
     if len(cert_bytes) > _MAX_CREDENTIAL_FILE_BYTES:
         raise config_error("auth.credential.certificate_path is larger than 1 MiB")
     try:
@@ -572,7 +577,7 @@ def build_client_assertion(
 def _mail_select_ok(query: str | bytes) -> bool:
     raw = query.decode("ascii") if isinstance(query, bytes) else query
     params = parse_qs(raw)
-    if set(params) - {"$select", "$top", "$skiptoken"}:
+    if set(params) - {"$select", "$top", "$skip", "$skiptoken"}:
         return False
     sel = params.get("$select", [""])[0]
     fields = {f.strip().lower() for f in sel.split(",") if f.strip()}
@@ -644,17 +649,26 @@ def _graph_path_allowed(rest: str, *, allow_delta: bool = False) -> bool:
     return False
 
 
-def _mail_messages_query_allowed(q: dict[str, list[str]]) -> bool:
-    allowed_keys = {"$select", "$top", "$skiptoken"}
-    if set(q) - allowed_keys:
+def _mail_messages_query_allowed(query: str) -> bool:
+    """Our first request, or a next link: Outlook mail pages with ``$skip``, other
+    Graph APIs with ``$skiptoken``, and the link repeats the original query
+    (learn.microsoft.com/graph/paging). ``$select`` must be there: without it Graph
+    returns every field."""
+    pairs = parse_qsl(query, keep_blank_values=True)
+    q = dict(pairs)
+    if len(q) != len(pairs) or set(q) - {"$select", "$top", "$skip", "$skiptoken"}:
         return False
-    if "$select" in q and q.get("$select") != [GRAPH_MAIL_MESSAGES_SELECT]:
+    if q.get("$select") != GRAPH_MAIL_MESSAGES_SELECT:
         return False
-    if "$top" in q:
-        top_raw = q["$top"][0] if q["$top"] else ""
-        if not top_raw.isdigit() or not 1 <= int(top_raw) <= 1000:
-            return False
-    return True
+    if "$top" in q and not (
+        re.fullmatch(r"[0-9]{1,4}", q["$top"]) and 1 <= int(q["$top"]) <= 1000
+    ):
+        return False
+    if "$skip" in q and "$skiptoken" in q:
+        return False
+    if "$skip" in q and not re.fullmatch(r"[0-9]{1,18}", q["$skip"]):
+        return False
+    return q.get("$skiptoken") != ""
 
 
 def _download_host_allowed(host: str, suffixes: tuple[str, ...]) -> bool:
@@ -700,8 +714,10 @@ def check_request_allowed(
         return "request not in the read-only allowlist"
     if host == login_host.lower():
         return "request not in the read-only allowlist"
-    if host != graph_host.lower() and _download_host_allowed(host, download_suffixes):
-        return None
+    if host != graph_host.lower():
+        if _download_host_allowed(host, download_suffixes):
+            return None
+        return "request not in the read-only allowlist"
     prefix = graph_prefix.decode("ascii").rstrip("/")
     if not path.startswith(prefix):
         return "request not in the read-only allowlist"
@@ -715,8 +731,7 @@ def check_request_allowed(
         if set(q) != {"$select"} or q.get("$select") != ["id,accountEnabled"]:
             return "request not in the read-only allowlist"
     if re.fullmatch(r"/users/[^/]+/messages", rest):
-        q = parse_qs(url.query.decode())
-        if not _mail_messages_query_allowed(q):
+        if not _mail_messages_query_allowed(url.query.decode()):
             return "request not in the read-only allowlist"
     return None
 

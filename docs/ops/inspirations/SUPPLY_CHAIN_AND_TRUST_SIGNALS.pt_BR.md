@@ -1,8 +1,32 @@
 # Nota de fonte — cadeia de suprimentos e confiança (“governança vs realidade”)
 
-**English:** [SUPPLY_CHAIN_AND_TRUST_SIGNALS.md](SUPPLY_CHAIN_AND_TRUST_SIGNALS.md) — **nota canônica completa** (shadow AI, marketplace, incidente Trivy mar/2026, como o repositório consome isso).
+**English:** [SUPPLY_CHAIN_AND_TRUST_SIGNALS.md](SUPPLY_CHAIN_AND_TRUST_SIGNALS.md). A tabela de backlog dos follow-ups está em [WORKFLOW_DEFERRED_FOLLOWUPS.pt_BR.md](../WORKFLOW_DEFERRED_FOLLOWUPS.pt_BR.md).
 
-**Esta página (pt-BR)** espelha só o bloco de **follow-ups adiados** (processo e postura). O par detalhado com a tabela de backlog está em [WORKFLOW_DEFERRED_FOLLOWUPS.pt_BR.md](../WORKFLOW_DEFERRED_FOLLOWUPS.pt_BR.md).
+Links principais (exemplos do padrão, não endosso de cada afirmação):
+
+- [Shadow AI: relatórios de governança e a realidade operacional](https://glazar.com.br/shadow-ai-o-relatorio-de-governanca-diz-que-esta-tudo-certo-e-acredite-nao-esta/) (Glazar, 2026) — distância entre a visibilidade **reportada** e o uso **não autorizado** de IA; identidades não humanas, proliferação de OAuth, agentes, exposição no estilo MCP.
+- **Classe de falha Open VSX / marketplace (2026):** relatos públicos (ex.: resumos da comunidade de segurança e do LinkedIn) sobre comportamento **fail-open**, em que a **varredura antes da publicação** de extensões podia ser **contornada**, deixando entrar no registro **extensões maliciosas no estilo VS Code**. Serve de lembrete: um painel verde, sozinho, não garante as **fronteiras de confiança** de **extensões de IDE** e **registros de pacotes**.
+
+Por que isso importa para o Data Boar:
+
+- **Compradores** querem saber se poderíamos ser um salto **involuntário** de **movimento lateral** ou de **cadeia de suprimentos**. Escopo honesto em [SECURITY.pt_BR.md](../../SECURITY.pt_BR.md), em [COMPLIANCE_AND_LEGAL.pt_BR.md](../../COMPLIANCE_AND_LEGAL.pt_BR.md) e nos testes vale mais do que prometer "governança total".
+- **Shadow AI** é sobretudo um problema de controle **organizacional**; o nosso produto **apoia com evidências** a descoberta de **dados**, não o inventário de cada **agente de IA** ou **extensão** no ambiente do cliente.
+
+Como consumimos isso (repositório e pipeline):
+
+- **Cadeia de suprimentos Python:** **`uv.lock`** versionado, **`pip-audit`** no CI, **Dependabot** para pip + Actions. Veja o **SECURITY.md** da raiz e o [ADR 0003](../../adr/ADR-0003-sbom-roadmap-cyclonedx-then-syft.md) (roadmap de SBOM para **inventário / resposta a incidentes**).
+- **GitHub Actions:** **`permissions`** mínimas onde configuradas; **CI / CodeQL / Semgrep / slack-ops-digest** fixam Actions de terceiros em **SHAs completos de commit** (tag no comentário do YAML); **`astral-sh/setup-uv`** fixa a CLI do **uv** em um **semver** no **`ci.yml`** (não `latest`). O **Dependabot** (github-actions) propõe os bumps de SHA; leia as notas de release antes do merge. **Motivos e limites:** [ADR 0005](../../adr/ADR-0005-ci-github-actions-supply-chain-pins.md) (não é garantia contra zero-day nem contra ferramentas do laptop).
+- **Março de 2026, comprometimento do ecossistema Trivy:** avisos públicos descrevem **atualizações maliciosas** de binários e imagens do **Trivy** e de **`trivy-action` / `setup-trivy`** (inclusive manipulação de **tags**), que roubavam **segredos de CI** enquanto as varreduras pareciam legítimas. **Este repositório não roda Trivy nos workflows** (não há Action `trivy` em `.github/workflows/`). **Mitigações que valem aqui:** fixar o **`uses:`** por SHA nas Actions que **usamos** reduz o risco de **tag móvel**; **não** elimina o risco se um commit **fixado** se revelar malicioso. Siga os **avisos do fornecedor** e **troque as credenciais** se uma ferramenta em uso for implicada. Referências: [GHSA-69fq-xp46-6x23](https://github.com/advisories/GHSA-69fq-xp46-6x23), [orientação da Microsoft](https://www.microsoft.com/en-us/security/blog/2026/03/24/detecting-investigating-defending-against-the-trivy-supply-chain-compromise/).
+- **Estação do operador / mantenedor:** marketplaces de extensões, servidores MCP e automações "prestativas" ficam **fora** do CI deste repositório. Documente hábitos em `docs/private/` (**gitignored**), se preciso; não coloque inventários **reais** de ferramentas em Markdown **versionado**.
+- **Monitoração no lab-op / homelab (aprendizado):** estudo opcional de stack no estilo SIEM (ex.: documentação oficial do **Wazuh**) e vocabulário **NIST CSF / CIS** para conversas com compradores: [WAZUH_NIST_CIS_LABOP_ALIGNMENT.pt_BR.md](WAZUH_NIST_CIS_LABOP_ALIGNMENT.pt_BR.md) ([EN](WAZUH_NIST_CIS_LABOP_ALIGNMENT.md)). O Data Boar **não** entrega o Wazuh; a monitoração do lab é escopo do **operador**.
+- **Operação de banco enterprise e planilhas de GRC:** relacione a **disciplina de backup/restore**, a cultura de patches e as linhas de modelos genéricos de **cyber/GRC** com os papéis de **export** que o Data Boar cumpre de fato: [ENTERPRISE_DB_OPS_AND_GRC_EVIDENCE.pt_BR.md](ENTERPRISE_DB_OPS_AND_GRC_EVIDENCE.pt_BR.md) ([EN](ENTERPRISE_DB_OPS_AND_GRC_EVIDENCE.md)).
+
+Pontos de atenção:
+
+- **CI verde** e **texto de compliance** não provam **zero** ferramenta paralela nos laptops de desenvolvimento.
+- O **pip-audit** encontra pacotes com vulnerabilidade **conhecida**, não todo cenário **malicioso** ou de **typosquatting**.
+- **Scanners "confiáveis" no CI** ainda podem virar **canal de entrega** se as **tags de Action**, os **binários** ou os **contêineres** forem comprometidos. Trate-os como qualquer outra dependência de terceiros.
+- Mantenha claro o **escopo do produto**: **não** somos uma "plataforma de governança de IA" corporativa, salvo se construirmos e documentarmos isso explicitamente.
 
 ---
 

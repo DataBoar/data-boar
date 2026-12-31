@@ -110,6 +110,6 @@ Menor privilégio nos **alvos de scan**: [ops/OPERATOR_IT_REQUIREMENTS.pt_BR.md]
 | [SUBSCRIPTION_TIERS.pt_BR.md](SUBSCRIPTION_TIERS.pt_BR.md) | Seis faixas públicas; não existe `docs/PRICING.md` |
 | [USAGE.pt_BR.md](USAGE.pt_BR.md) | CLI/API/config |
 | [TECH_GUIDE.pt_BR.md](TECH_GUIDE.pt_BR.md) | Instalação, conectores, notificações |
-| [PLUGIN_SDK.pt_BR.md](PLUGIN_SDK.pt_BR.md) | Host de plugin de remediação Enterprise (L1) |
+| [PLUGIN_SDK.pt_BR.md](PLUGIN_SDK.pt_BR.md) | Host de plugin de remediação Enterprise (nível de isolamento 1) |
 | [AUDIENCE_GUIDE.pt_BR.md](AUDIENCE_GUIDE.pt_BR.md) | Quem lê o quê |
 | [hubs/INDEX.pt_BR.md](hubs/INDEX.pt_BR.md) | Mapa dos mapas |

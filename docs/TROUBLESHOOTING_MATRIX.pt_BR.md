@@ -177,9 +177,9 @@ file_scan:
 **Checklist de diagnóstico:**
 
 1. O formato do arquivo é suportado? Execute o corpus `7_extensions/`.
-2. OCR está habilitado para imagens? `ocr.enabled: true`
+2. OCR está habilitado para imagens? `file_scan.scan_image_ocr: true`
 3. O formato de PII é reconhecido? Execute o corpus `1_happy/` — CPF `123.456.789-09` deve ser encontrado.
-4. Os dados estão dentro de um arquivo compactado? `file_scan.scan_archives: true`
+4. Os dados estão dentro de um arquivo compactado? `file_scan.scan_compressed: true`
 5. O encoding é não-UTF-8? Verificar tratamento de latin-1, windows-1252.
 
 ---

@@ -37,7 +37,7 @@ Per **[ADR 0025](../adr/ADR-0025-compliance-positioning-evidence-inventory-not-l
 - **Not** a legal-opinion engine (no “violation”, no “must notify”, no admissibility ruling).
 - **Not** a DFIR suite, write-blocker, or courtroom exhibit seal.
 
-**What it does provide:** forensic-**grade inventory** artefacts (metadata-only findings, session trail, manifest) for **compliance support** and **counsel’s file**. [ADR 0027](../adr/ADR-0027-commercial-tier-boundaries-licensing-docs-and-future-jwt-claims.md) is the commercial-tier documentation boundary (open core vs Pro/Enterprise in public licensing docs — **no** client pricing on this page).
+**What it does provide:** **inventory** artefacts (metadata-only findings, session trail, manifest) for **compliance support** and **counsel’s file**. [ADR 0027](../adr/ADR-0027-commercial-tier-boundaries-licensing-docs-and-future-jwt-claims.md) is the commercial-tier documentation boundary (open core vs Pro/Enterprise in public licensing docs — **no** client pricing on this page).
 
 Shared responsibility: [DECISION_MAKER_VALUE_BRIEF.md](../DECISION_MAKER_VALUE_BRIEF.md). Outputs and manifests: [REPORTS_AND_COMPLIANCE_OUTPUTS.md](../REPORTS_AND_COMPLIANCE_OUTPUTS.md).
 
@@ -57,14 +57,14 @@ Drop any one leg and you have a slide deck, not a pack you can attach. This is s
 
 ---
 
-## Differentiator (generic scanner vs this product)
+## What Data Boar produces
 
-| Aspect                | Typical generic scanner            | Data Boar                                                                                             |
-| ------                | ----------------------             | ---------                                                                                             |
-| Chain of custody      | Often none beyond a CSV dump       | `scan_manifest` + session id + UTC window + **scope hash** — **input** to custody, not a seal         |
-| Legal alignment       | Usually undeclared                 | **Pointers** to CPP Arts. 158-A–F and ISO/IEC 27037 — **alignment language**, not a legal certificate |
-| Admissibility posture | Operational convenience            | **Evidence-support** grade: documented method and limits; counsel argues admissibility                |
-| Audit trail           | Often a log file nobody can replay | Session SQLite + report artefacts + audit-trail bullets — **repeatable**, not “immutable via SSH”     |
+| Aspect | What Data Boar produces |
+| --- | --- |
+| Chain of custody | `scan_manifest` + session id + UTC window + **scope hash** — **input** to custody, not a seal |
+| Legal alignment | **Pointers** to CPP Arts. 158-A–F and ISO/IEC 27037 — **alignment language**, not a legal certificate |
+| Admissibility posture | **Evidence-support** grade: documented method and limits; counsel argues admissibility |
+| Audit trail | Session SQLite + report artefacts + audit-trail bullets — **repeatable**, not “immutable via SSH” |
 
 ---
 
