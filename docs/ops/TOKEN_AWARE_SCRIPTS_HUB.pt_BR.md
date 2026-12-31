@@ -178,6 +178,7 @@
 | ------ | ---- | ---- |
 | `external-review-pack.ps1` | Pacote para revisão externa | **`feedback-inbox`**, **`GEMINI_PUBLIC_BUNDLE_REVIEW.md`** |
 | `auto-mode-session-pack.ps1` | Pacote de sessao | Experimentos de workflow |
+| `ansible-syntax-check.sh` | Syntax-check Ansible (paridade com CI) | Mesmo fluxo do job **`ansible-syntax`**; Galaxy 503 → fallback git para **`ansible.posix`** — **ops/automation/ansible/README.md** *CI and local syntax-check* |
 | `lab-node-01-ansible-baseline.ps1` | Baseline Ansible | Provisionamento (detalhes privados) |
 | `lab-node-01-ansible-labop-podman-apply.sh` | Ansible só Podman (args fixos no sudoers) | Via `sudo -n` + `LABOP_ANSIBLE_PODMAN` estreito; ver **LAB_OP_PRIVILEGED_COLLECTION.pt_BR.md** |
 | `unifi-ssh-deep-audit.ps1` | SSH profundo UniFi | Alto sinal; LAN — só notas **privadas** |

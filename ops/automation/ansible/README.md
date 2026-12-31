@@ -170,6 +170,36 @@ After a `CHECK` + `APPLY`, run the quick validation checklist:
 
 - `POST_AUTOMATION_VALIDATION.pt_BR.md`
 
+## CI and local syntax-check
+
+GitHub Actions job **`ansible-syntax`** (`.github/workflows/ci.yml`) and local pre-PR checks use the same entry point:
+
+```bash
+# From repo root (requires ansible-playbook on PATH; exit 2 if missing)
+./scripts/ansible-syntax-check.sh
+```
+
+The script runs **`ansible-playbook --syntax-check`** on **`playbooks/lab-node-01-baseline.yml`**, **`playbooks/lab-node-01-podman.yml`**, and **`deploy/ansible/site-demo-prospect.yml`** (example inventory only).
+
+### Optional collections (`ansible.posix`)
+
+Role **`lab_node_01_toolchain_restrict`** needs **`ansible.posix.acl`** when **`lab_node_01_toolchain_acl_extra_groups`** is set. Declared in **`collections/requirements.yml`**.
+
+**On a lab host**, install once:
+
+```bash
+cd ops/automation/ansible
+ansible-galaxy collection install -r collections/requirements.yml
+```
+
+**In CI and when running the syntax-check script**, collection install is automatic:
+
+1. Try **`ansible-galaxy collection install -r collections/requirements.yml`** into **`collections/ansible_collections/`** (gitignored under that tree).
+2. If Galaxy is unreachable (for example HTTP 503 from **galaxy.ansible.com**), the script logs a **WARNING** and retries with a **pinned git URL** for **`ansible.posix`** (commit on the **2.2.2** line — see **`scripts/ansible-syntax-check.sh`**).
+3. If both steps fail, another **WARNING** is printed and the script **continues without collections**. Syntax-check still runs; playbooks that do not reference **`ansible.posix`** can pass. Failures that need the collection show missing-plugin errors in CI logs.
+
+**Contributors:** a new entry in **`collections/requirements.yml`** must ship a matching **git fallback** branch in **`scripts/ansible-syntax-check.sh`** (comment in **`requirements.yml`**). Regression tests: **`tests/bats/ansible_syntax_check_5_53.bats`**, **`tests/test_ansible_jinja_var_names.py`**.
+
 ## Troubleshooting
 
 - **`Duplicate become password prompt` / `Sorry, try again` (Gathering Facts):** Usually **wrong sudo password** on the first prompt, then Ansible gets stuck. Confirm with **`sudo -v`**, use **`inventory.local.ini`** pattern **`localhost ansible_connection=local`** when running **on** the LAB-NODE-01, and see **BECOME password** above.
