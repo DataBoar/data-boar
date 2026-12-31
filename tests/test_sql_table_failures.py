@@ -58,6 +58,13 @@ def test_sql_table_with_broken_catalog_does_not_hide_the_others(
         assert "driver message" not in failures[0]["details"]
         done = {table for _, table in db.list_completed_sql_tables("sql")}
         assert done == {"a_ok", "c_ok"}
+        assert db.list_targets_with_pending_sql_tables() == {"sql"}
+
+        monkeypatch.setattr(Inspector, "get_columns", real)
+        SQLConnector(target, _ColumnScanner(), db).run()
+        found = db.get_findings("s1")[0]
+        assert sorted(f["table_name"] for f in found) == ["a_ok", "b_broken", "c_ok"]
+        assert db.list_targets_with_pending_sql_tables() == set()
     finally:
         db.dispose()
 

@@ -20,7 +20,7 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **Unreadable folders and SQLite files:** they are recorded in `scan_failures` instead of being skipped in silence. A `.db` file that is not SQLite is reported too.
 - **Spreadsheets (#2570, #2644):** a sheet with empty cells is read in full, and an encrypted workbook that cannot be opened records one failure with the right reason.
 - **SQL and Snowflake:** a table whose columns cannot be read no longer hides the other tables; it is recorded as a scan failure.
-- **`--resume` retries tables that were not fully read:** a table with an unreadable column stays open, on SQL databases as on Snowflake, and `--resume` scans it again without duplicating findings. This also works in a completed session, where only the targets with such tables run; without one, `--resume` is still a no-op.
+- **`--resume` retries tables that were not fully read:** a table whose column list or column values could not be read stays open, on SQL databases as on Snowflake, and `--resume` scans it again without duplicating findings. This also works in a completed session, where only the targets with such tables run; without one, `--resume` is still a no-op.
 - **Remote file connectors (#2618):** SMB, WebDAV, SharePoint, Exchange and object storage record files they could not read, under the remote name, and honour the `file_scan` limits.
 - **SharePoint on-prem:** requests have timeouts, and downloads are streamed to disk with a per-file limit, `max_file_bytes` (default 2 GiB). A larger file is recorded as `skipped`.
 - **Power BI:** a dataset or table that fails is recorded, and the scan goes on with the next one.

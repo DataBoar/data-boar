@@ -189,9 +189,15 @@ def _should_skip_schema(
 
 
 def _tables_from_schema(
-    inspector: Any, schema: str | None, failures: list[str] | None = None
+    inspector: Any,
+    schema: str | None,
+    failures: list[str] | None = None,
+    unread_tables: list[tuple[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Return list of {schema, table, columns}; what cannot be read goes to *failures*."""
+    """Return list of {schema, table, columns}; what cannot be read goes to *failures*.
+
+    *unread_tables* gets the (schema, table) of each table whose columns failed.
+    """
     out: list[dict[str, Any]] = []
     unread = failures if failures is not None else []
     prefix = f"{schema}." if schema else ""
@@ -211,6 +217,8 @@ def _tables_from_schema(
         except Exception as exc:
             # Type only: a driver message can carry cell content (#2370).
             unread.append(f"{prefix}{table}: columns not read ({type(exc).__name__})")
+            if unread_tables is not None:
+                unread_tables.append((schema or "", table))
             continue
         out.append(
             {
@@ -271,12 +279,14 @@ def _enrich_postgresql_udt_names(engine: Any, tables: list[dict[str, Any]]) -> N
 
 
 def _discover_fallback_no_schemas(
-    inspector: Any, failures: list[str] | None = None
+    inspector: Any,
+    failures: list[str] | None = None,
+    unread_tables: list[tuple[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     """When no schemas (e.g. SQLite), get tables without schema."""
     if not hasattr(inspector, "get_table_names"):
         return []
-    return _tables_from_schema(inspector, None, failures)
+    return _tables_from_schema(inspector, None, failures, unread_tables)
 
 
 def _resolve_driver(target_driver: str | None) -> tuple[str, str]:
@@ -792,6 +802,7 @@ class SQLConnector:
         # (schema, table) left in_progress by an interrupted run of this session.
         self._resume_partial: set[tuple[str, str]] = set()
         self._discovery_failures: list[str] = []
+        self._unread_tables: list[tuple[str, str]] = []
         self._table_row_cache: dict[tuple[str, str], int | None] = {}
         self._sample_statement_timeout_ms = _resolve_sample_statement_timeout_ms(
             self.config
@@ -892,15 +903,23 @@ class SQLConnector:
         skip_schemas = _get_skip_schemas(dialect)
         result = []
         failures: list[str] = []
+        unread: list[tuple[str, str]] = []
         for schema in inspector.get_schema_names():
             if _should_skip_schema(schema, dialect, skip_schemas):
                 continue
-            result.extend(_tables_from_schema(inspector, schema, failures))
+            result.extend(_tables_from_schema(inspector, schema, failures, unread))
         if not result:
             fallback_failures: list[str] = []
-            result = _discover_fallback_no_schemas(inspector, fallback_failures)
+            fallback_unread: list[tuple[str, str]] = []
+            result = _discover_fallback_no_schemas(
+                inspector, fallback_failures, fallback_unread
+            )
             failures = failures or fallback_failures
+            # A table the fallback did read is scanned now, under its other key.
+            read_now = {item["table"] for item in result}
+            unread = [t for t in unread or fallback_unread if t[1] not in read_now]
         self._discovery_failures = failures
+        self._unread_tables = unread
         if self.engine and (dialect or "").lower() in ("postgresql", "postgres"):
             _enrich_postgresql_udt_names(self.engine, result)
         return result
@@ -1696,6 +1715,11 @@ class SQLConnector:
                 self._resume_partial = self.db_manager.list_in_progress_sql_tables(
                     target_name
                 )
+                # Left in_progress, so ``--resume`` reads them again.
+                for schema, table in self._unread_tables:
+                    self.db_manager.mark_sql_table_in_progress(
+                        target_name, schema, table
+                    )
             work = [
                 (table_index, item)
                 for table_index, item in enumerate(discovered, start=1)
