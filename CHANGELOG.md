@@ -2,7 +2,7 @@
 
 Human-readable summary of user-facing changes. **Detailed release notes:** [docs/releases/](docs/releases/) (full checklists, Docker publish commands, GitHub Release text).
 
-## 1.8.1.post2 (prepared, not yet published)
+## 1.8.1.post2 (2026-12-31)
 
 - **Archives that cannot be opened are reported (#2574):** a truncated or damaged ZIP, TAR or 7z container, on disk or nested, now records `archive_read_error` instead of ending in silence and looking clean. Expect new entries in `scan_failures` after upgrading.
 - **Log redaction (#2693):** the `pass` key of a target and the whole password of a connection URL, including an unescaped `@`, are masked.
