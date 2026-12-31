@@ -911,7 +911,8 @@ def process_itsm_for_session(
             fp = rec.fingerprint()
             summary, description = build_finding_summary(rec, session_id=session_id)
             ticket_ref = store.get(fp, dedupe_scope)
-            if not ticket_ref:
+            searched = not ticket_ref
+            if searched:
                 try:
                     ticket_ref = _find_ticket(settings, pinned, fp, sleep)
                 except ItsmOutboundError as exc:
@@ -969,7 +970,8 @@ def process_itsm_for_session(
                         continue
             if not ticket_ref:
                 try:
-                    ticket_ref = _find_ticket(settings, pinned, fp, sleep)
+                    if not searched:
+                        ticket_ref = _find_ticket(settings, pinned, fp, sleep)
                     if not ticket_ref:
                         ticket_ref = _create_ticket(
                             settings,

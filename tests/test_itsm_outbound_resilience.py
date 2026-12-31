@@ -185,6 +185,8 @@ def test_failed_search_affects_only_its_finding(db, tmp_path, monkeypatch):
     assert (res.status, res.failed, res.created) == ("partial", 1, len(records) - 1)
     # Without a duplicate check the finding is not ticketed blindly.
     assert fake.count("POST", "/issue") == len(records) - 1
+    # One search per finding is enough before opening its ticket.
+    assert sum(p.endswith("/search") for _, p in fake.calls) == len(records)
 
 
 def test_search_outage_stops_early_and_counts_every_finding(db, tmp_path, monkeypatch):
