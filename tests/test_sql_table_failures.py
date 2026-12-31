@@ -13,6 +13,7 @@ from sqlalchemy.engine.reflection import Inspector
 from connectors.snowflake_connector import SnowflakeConnector
 from connectors.sql_connector import SQLConnector, _tables_from_schema
 from core.database import LocalDBManager
+from core.scanner import DataScanner
 from tests.m365_fake_graph import RegexScanner
 
 CPF = "123.456.789-09"
@@ -72,6 +73,7 @@ def test_sql_schema_that_cannot_be_listed_is_reported() -> None:
 class _Snowflake(SnowflakeConnector):
     """Catalog and rows from a dict; the driver itself is never loaded."""
 
+    column = "DOC"
     broken_columns: set[str] = set()
     broken_samples: set[str] = set()
 
@@ -93,7 +95,7 @@ class _Snowflake(SnowflakeConnector):
     def _get_columns(self, schema: str, table: str) -> list[dict[str, str]]:
         if table in self.broken_columns:
             raise RuntimeError(f"driver message with {CPF}")
-        return [{"name": "DOC", "type": "TEXT"}]
+        return [{"name": self.column, "type": "TEXT"}]
 
 
 @pytest.mark.parametrize("stage", ["broken_columns", "broken_samples"])
@@ -118,5 +120,26 @@ def test_snowflake_failed_table_is_recorded_and_retried_on_resume(
         found = db.get_findings("s1")[0]
         assert sorted(f["table_name"] for f in found) == ["T_ONE", "T_SIX", "T_TWO"]
         assert ("S", "T_TWO") in db.list_completed_sql_tables("sf")
+    finally:
+        db.dispose()
+
+
+def test_snowflake_unread_column_is_still_judged_by_its_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = LocalDBManager(str(tmp_path / "audit.db"))
+    try:
+        db.set_current_session_id("s1")
+        db.create_session_record("s1")
+        monkeypatch.setattr(_Snowflake, "column", "cpf")
+        monkeypatch.setattr(_Snowflake, "broken_samples", {"T_TWO"})
+        for _ in range(2):  # the scan, then a resume that fails again
+            _Snowflake({"name": "sf"}, DataScanner(), db).run()
+            found, _, _, failures = db.get_findings("s1")
+            levels = {f["table_name"]: f["sensitivity_level"] for f in found}
+            assert levels == dict.fromkeys(("T_ONE", "T_TWO", "T_SIX"), "HIGH")
+            assert len(found) == 3
+            assert {f["reason"] for f in failures} == {"sampling_error"}
+        assert ("S", "T_TWO") in db.list_in_progress_sql_tables("sf")
     finally:
         db.dispose()

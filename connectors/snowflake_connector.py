@@ -319,7 +319,8 @@ class SnowflakeConnector:
                                 exc=e,
                             ),
                         )
-                        continue
+                        # The column name alone can still be a finding.
+                        sample = ""
                     res = self.scanner.scan_column(
                         cname, sample, connector_data_type=ctype
                     )
