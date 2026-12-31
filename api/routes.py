@@ -1592,6 +1592,25 @@ async def locale_html_middleware(request: Request, call_next):
     return response
 
 
+class _ReloadableTrustedHostMiddleware:
+    """Apply Host checks using the config ``main.py`` already validated.
+
+    Starlette's TrustedHostMiddleware freezes ``allowed_hosts`` at construction.
+    This module is imported before ``use_validated_config_path``, so a frozen
+    list would ignore ``api.host`` / ``api.trusted_hosts`` from ``--config``.
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        inner = TrustedHostMiddleware(
+            self.app,
+            allowed_hosts=trusted_api_hosts(_get_config()),
+        )
+        await inner(scope, receive, send)
+
+
 # Pure ASGI (not BaseHTTPMiddleware): last add_middleware = outermost, so body bytes
 # are counted before Starlette buffers JSON/form. Closes #1558 (chunked / no Content-Length).
 app.add_middleware(
@@ -1599,9 +1618,7 @@ app.add_middleware(
     max_bytes=MAX_REQUEST_BODY_BYTES,
     scan_text_enabled=lambda: bool((_get_config().get("api") or {}).get("scan_text")),
 )
-app.add_middleware(
-    TrustedHostMiddleware, allowed_hosts=trusted_api_hosts(_get_config())
-)
+app.add_middleware(_ReloadableTrustedHostMiddleware)
 
 app.mount("/static", StaticFiles(directory=str(_api_dir / "static")), name="static")
 
