@@ -21,6 +21,11 @@ from core.licensing.guard import LicenseGuard, get_license_guard
 from core.licensing.tier_features import Tier
 from tests.license_verify_pin import pin_embedded_ed25519_pem
 from tests.test_licensing_enforcement_no_bypass import _make_token, _pem_public
+from tests.test_web_exposure_hardening_1202 import (
+    _LOOPBACK_BODY,
+    _setup_client,
+    _teardown,
+)
 
 pytestmark = pytest.mark.usefixtures("hermetic_license_env")
 
@@ -159,3 +164,35 @@ def test_reevaluation_keeps_the_mode_and_the_config(cfg, clock) -> None:
     guard = LicenseGuard(cfg)
     guard.reevaluate()
     assert (guard.mode, guard.context.state) == ("enforced", "VALID")
+
+
+def test_scan_database_keeps_its_tier_while_it_runs(
+    cfg, clock, tmp_path, monkeypatch
+) -> None:
+    cfg["api"] = {
+        "port": 8088,
+        "allow_adhoc_targets": True,
+        "allow_adhoc_private_networks": True,
+    }
+    routes, client, previous = _setup_client(tmp_path, cfg)
+    seen: list[Tier] = []
+
+    def expire_midway(_target) -> None:
+        clock["days"] = 30
+        guard = get_license_guard()
+        guard.reevaluate()
+        assert guard.context.state == "EXPIRED"
+        seen.append(guard.product_tier_for_features())
+
+    try:
+        monkeypatch.setattr(routes._get_engine(), "_run_target", expire_midway)
+        body = {**_LOOPBACK_BODY, "allow_private_networks": True}
+        response = client.post("/scan_database", json=body)
+        assert response.status_code == 200, response.text
+        guard = get_license_guard()
+        with guard.report_scope(response.json()["session_id"]):
+            seen.append(guard.product_tier_for_features())
+        assert seen == [Tier.PRO, Tier.PRO]
+        assert guard.product_tier_for_features() == Tier.COMMUNITY
+    finally:
+        _teardown(routes, previous)

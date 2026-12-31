@@ -2506,14 +2506,20 @@ async def scan_database(config: DatabaseConfig, background_tasks: BackgroundTask
             jurisdiction_hint=jh_db,
         )
 
+        from core.licensing import get_license_guard
+
+        guard = get_license_guard(cfg_snap)
+
         def run_one_target():
             status = "completed"
+            guard.scan_started(session_id)
             try:
                 engine._run_target(target)
             except KeyboardInterrupt:
                 status = "interrupted"
                 raise
             finally:
+                guard.scan_finished()
                 engine.clear_running()
                 engine.db_manager.finish_session(session_id, status)
                 if jh_db:
