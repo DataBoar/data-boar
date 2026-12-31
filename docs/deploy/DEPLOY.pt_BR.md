@@ -77,10 +77,10 @@ docker push ghcr.io/fabioleitao/data_boar:latest
 ### Opção B – Docker Hub (imagem branded Data Boar)
 
 ```bash
-docker build -t fabioleitao/data_boar:latest -t fabioleitao/data_boar:1.8.1.post1 .
+docker build -t fabioleitao/data_boar:latest -t fabioleitao/data_boar:<version> .
 docker login
 docker push fabioleitao/data_boar:latest
-docker push fabioleitao/data_boar:1.8.1.post1
+docker push fabioleitao/data_boar:<version>
 ```
 
 Veja também [DOCKER_SETUP.md](../DOCKER_SETUP.md).

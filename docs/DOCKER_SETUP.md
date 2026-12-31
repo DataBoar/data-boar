@@ -204,11 +204,11 @@ docker login
 docker push fabioleitao/data_boar:latest
 ```
 
-Optional: push a version tag (e.g. 1.8.1.post1):
+Optional: push a version tag. Replace `<version>` with the version you are releasing, never one that is already published:
 
 ```powershell
-docker tag data_boar:latest fabioleitao/data_boar:1.8.1.post1
-docker push fabioleitao/data_boar:1.8.1.post1
+docker tag data_boar:latest fabioleitao/data_boar:<version>
+docker push fabioleitao/data_boar:<version>
 ```
 
 Non-interactive login with token:
