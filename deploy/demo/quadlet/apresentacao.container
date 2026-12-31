@@ -9,7 +9,7 @@ Wants=network-online.target
 After=network-online.target
 
 [Container]
-Image=docker.io/fabioleitao/data_boar:1.8.0
+Image=docker.io/fabioleitao/data_boar:1.8.1.post2
 ContainerName=apresentacao
 HostName=%H
 Network=host

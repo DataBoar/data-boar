@@ -91,7 +91,7 @@ uv run python scripts/populate_poc_database.py \
 
 | Name | Default | Description |
 |---|---|---|
-| `data_boar_image` | `fabioleitao/data-boar:latest` | Docker image to pull |
+| `data_boar_image` | `fabioleitao/data_boar:latest` | Docker image to pull |
 | `data_boar_config_path` | `/etc/data-boar/config.yaml` | Path to config.yaml on host |
 | `data_boar_output_dir` | `/var/data-boar/reports` | Path to report output dir on host |
 | `container_name` | `data-boar` | Docker container name |
