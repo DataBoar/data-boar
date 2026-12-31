@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 import pytest
 import yaml
@@ -16,7 +17,7 @@ def empty_store(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(challenges, "_store", {})
 
 
-def _put(client: str, kind: str = "auth") -> str:
+def _put(client: str, kind: Literal["reg", "auth"] = "auth") -> str:
     token = challenges.new_state_token()
     challenges.put_pending(token=token, kind=kind, challenge=b"x", client=client)
     return token

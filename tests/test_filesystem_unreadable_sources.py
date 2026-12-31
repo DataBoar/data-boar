@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from msoffcrypto import OfficeFile
+from msoffcrypto.format.ooxml import OOXMLFile
 from openpyxl import Workbook
 
 import connectors.filesystem_connector as fs
@@ -140,7 +140,7 @@ def _workbook() -> bytes:
 
 def _encrypted(password: str) -> bytes:
     out = BytesIO()
-    OfficeFile(BytesIO(_workbook())).encrypt(password, out)
+    OOXMLFile(BytesIO(_workbook())).encrypt(password, out)
     return out.getvalue()
 
 

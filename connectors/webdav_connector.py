@@ -215,10 +215,12 @@ class WebDAVConnector:
         def _listing_failed(folder: str, exc: Exception) -> None:
             # Never str(exc): the library puts the response body in it.
             code = getattr(exc, "code", None)
-            reason = {401: "auth_failed", 403: "permission_denied"}.get(
-                code, "unreachable"
-            )
-            status = f", HTTP {code}" if isinstance(code, int) else ""
+            reason, status = "unreachable", ""
+            if isinstance(code, int):
+                reason = {401: "auth_failed", 403: "permission_denied"}.get(
+                    code, reason
+                )
+                status = f", HTTP {code}"
             self.db_manager.save_failure(
                 target_name,
                 reason,

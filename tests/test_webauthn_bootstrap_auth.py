@@ -202,6 +202,6 @@ def test_non_ascii_key_is_refused_with_401(bootstrap_app):
     routes_mod, _cfg = bootstrap_app
     response = _client(routes_mod).post(
         "/auth/webauthn/registration/options",
-        headers={"X-API-Key": "chave-é".encode()},
+        headers=[(b"X-API-Key", "chave-é".encode())],
     )
     assert response.status_code == 401

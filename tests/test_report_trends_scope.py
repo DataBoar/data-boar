@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Hashable
+from typing import Any
+
 import pandas as pd
 
 from core.database import LocalDBManager
 from report.generator import generate_report
 
 
-def _total_row(tmp_path, sessions: list[tuple[str, str | None, int]]) -> pd.Series:
+def _total_row(
+    tmp_path, sessions: list[tuple[str, str | None, int]]
+) -> dict[Hashable, Any]:
     """Report the last of ``sessions`` (id, scope hash, finding count)."""
     mgr = LocalDBManager(str(tmp_path / "audit.db"))
     try:
@@ -31,7 +36,7 @@ def _total_row(tmp_path, sessions: list[tuple[str, str | None, int]]) -> pd.Seri
         mgr.dispose()
     assert path is not None
     df = pd.read_excel(path, sheet_name="Trends - Session comparison")
-    return df.iloc[0]
+    return df.to_dict("records")[0]
 
 
 def test_other_scope_is_not_an_improvement(tmp_path) -> None:

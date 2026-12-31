@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from docx import Document
-from msoffcrypto import OfficeFile
+from msoffcrypto.format.ooxml import OOXMLFile
 from openpyxl import Workbook
 
 from connectors.sharepoint_online_connector import SharePointOnlineConnector
@@ -37,7 +37,7 @@ Scan = Callable[[str, bytes, dict[str, Any]], FakeDB]
 def _encrypted_xlsx() -> bytes:
     plain, out = BytesIO(), BytesIO()
     Workbook().save(plain)
-    OfficeFile(plain).encrypt("senha-sintetica", out)
+    OOXMLFile(plain).encrypt("senha-sintetica", out)
     return out.getvalue()
 
 

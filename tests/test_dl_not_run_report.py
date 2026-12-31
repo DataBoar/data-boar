@@ -149,9 +149,10 @@ def test_nothing_is_stated_when_dl_was_not_requested(
 ) -> None:
     empty = tmp_path / "empty.yaml"
     empty.write_text("patterns:\n", encoding="utf-8")
-    for extra in ({}, {"dl_patterns_file": str(empty)}):
-        cfg = _config(tmp_path, sensitivity_detection={}, **extra)
-        assert _FIELD not in _scan_and_report(cfg)
+    cfg = _config(tmp_path, sensitivity_detection={})
+    assert _FIELD not in _scan_and_report(cfg)
+    cfg["dl_patterns_file"] = str(empty)
+    assert _FIELD not in _scan_and_report(cfg)
     assert _recorded(cfg["sqlite_path"]) == 0
 
 
@@ -244,7 +245,9 @@ def test_scan_does_not_look_failed(tmp_path: Path, no_model: None) -> None:
     assert set(mgr.get_target_origins(sid)) == {"fs0"}
     assert mgr.list_sessions()[0]["scan_failures"] == 0
     assert mgr.get_session_scan_summary_for_notification(sid)["scan_failures"] == 0
-    book = load_workbook(engine.generate_final_reports(sid))
+    path = engine.generate_final_reports(sid)
+    assert path is not None
+    book = load_workbook(path)
     assert "Scan failures" not in book.sheetnames
     cells = [
         str(c)
