@@ -94,3 +94,80 @@ def test_finished_session_rescans_only_the_table_with_an_unreadable_column(
         assert ran == []
     finally:
         eng.db_manager.dispose()
+
+
+def _unreadable_until_fixed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **target: Any
+) -> tuple[AuditEngine, list[bool], list[bool]]:
+    """Engine whose ``t_partial.bad`` fails while broken[0]; stop[0] interrupts it."""
+    files = tmp_path / "files"
+    files.mkdir()
+    (files / "a.txt").write_text(EMAIL, encoding="utf-8")
+    config: dict[str, Any] = {
+        "targets": [
+            {
+                **target,
+                "type": "database",
+                "driver": "sqlite",
+                "database": _source(tmp_path / "src.db"),
+            },
+            {"name": "files", "type": "filesystem", "path": str(files)},
+        ],
+        "file_scan": {"sample_limit": 5, "extensions": [".txt"]},
+        "detection": {},
+    }
+    monkeypatch.setattr(sql.SQLConnector, "intra_target_workers", lambda _s: 1)
+    real = sql.execute_column_sample_plan
+    broken, stop = [True], [False]
+
+    def execute(conn: Any, plan: Any) -> Any:
+        if "t_partial" in str(plan.query):
+            if stop[0]:
+                raise KeyboardInterrupt
+            if broken[0] and "bad" in str(plan.query):
+                raise RuntimeError("permission denied")
+        return real(conn, plan)
+
+    monkeypatch.setattr(sql, "execute_column_sample_plan", execute)
+    return AuditEngine(config, db_path=str(tmp_path / "audit.db")), broken, stop
+
+
+def test_interrupted_rescan_leaves_the_session_completed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Otherwise the next resume would run every target again."""
+    eng, broken, stop = _unreadable_until_fixed(tmp_path, monkeypatch, name="db")
+    try:
+        sid = eng.start_audit()
+        broken[0], stop[0] = False, True
+        with pytest.raises(KeyboardInterrupt):
+            eng.start_audit(resume_session_id=sid)
+        assert eng.db_manager.get_session_status(sid) == "completed"
+
+        stop[0] = False
+        ran: list[Any] = []
+        run_target = eng._run_target
+        monkeypatch.setattr(
+            eng, "_run_target", lambda t: (ran.append(t["name"]), run_target(t))
+        )
+        eng.start_audit(resume_session_id=sid)
+        assert ran == ["db"]
+        found = eng.db_manager.get_findings(sid)[0]
+        assert ("t_partial", "bad") in {
+            (f["table_name"], f["column_name"]) for f in found
+        }
+    finally:
+        eng.db_manager.dispose()
+
+
+def test_target_without_a_name_is_rescanned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    eng, broken, _ = _unreadable_until_fixed(tmp_path, monkeypatch)
+    try:
+        sid = eng.start_audit()
+        broken[0] = False
+        eng.start_audit(resume_session_id=sid)
+        assert eng.db_manager.list_targets_with_pending_sql_tables() == set()
+    finally:
+        eng.db_manager.dispose()

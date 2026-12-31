@@ -57,6 +57,7 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **OpenTofu, default change:** the POC database listens on `127.0.0.1` only and refuses an empty password.
 - **Licence in long-lived processes:** the licence, the revocation list and the clock are read again at the start of each scan and of each report. A dashboard left running no longer keeps an expired licence valid, and a renewal needs no restart. A scan that is already running finishes with its full report, marked `EXPIRED`.
 - **`POST /scan_database`:** the refusal of a private host told the caller to edit a target that an ad-hoc request does not have. It now names `api.allow_adhoc_private_networks` and the request field.
+- **`--resume` of a completed session:** when it was interrupted, the next resume ran every target again and could duplicate findings. It now runs only what is still missing. A target without a `name` is resumed too.
 
 ## 1.8.1.post1 (2026-12-24)
 

@@ -143,6 +143,12 @@ except ImportError:
     pass  # optional Snowflake connector not installed
 
 
+def _checkpoint_target_name(target: dict[str, Any]) -> str:
+    """Name the SQL and Snowflake connectors store in the table checkpoints."""
+    snowflake = str(target.get("driver") or "").strip().lower() == "snowflake"
+    return str(target.get("name") or ("Snowflake" if snowflake else "database"))
+
+
 def _is_sql_connector_class(connector_class: type[Any]) -> bool:
     """True for SQLConnector subclasses (#1322). A plain ``bool``, not a type guard:
     the caller keeps the registry's constructor type for the kwargs of each branch."""
@@ -411,10 +417,7 @@ class AuditEngine:
                         return resume_session_id
                 self.db_manager.reopen_session_for_resume(resume_session_id)
                 slot_owned_here = False
-                if pending_targets is None:
-                    self._run_audit_targets()
-                else:
-                    self._run_audit_targets(only=pending_targets)
+                self._run_audit_targets(only=pending_targets)
                 return resume_session_id
             session_id = new_session_id()
             self.db_manager.set_current_session_id(session_id)
@@ -523,7 +526,7 @@ class AuditEngine:
         session_id = self.db_manager.current_session_id
         targets = self.config.get("targets", [])
         if only is not None:
-            targets = [t for t in targets if t.get("name") in only]
+            targets = [t for t in targets if _checkpoint_target_name(t) in only]
         self._target_seq = 0
         self._intra_target_workers = _intra_target_worker_budget(
             self._max_workers, len(targets)
@@ -566,6 +569,10 @@ class AuditEngine:
             from core.scan_audit_log import build_scan_audit_log
 
             self._scan_audit_log = build_scan_audit_log(self.config)
+            if only is not None:
+                # Every other target is done. What is still missing stays in the table
+                # checkpoints; another status would make the next resume run them all.
+                final_status = "completed"
             if session_id:
                 self.db_manager.finish_session(session_id, final_status)
 
