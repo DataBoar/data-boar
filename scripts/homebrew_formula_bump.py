@@ -2,7 +2,7 @@
 """Bump or check the Homebrew formula against PyPI (#1425).
 
 The formula tracks the **published PyPI** sdist (host pip install), not the
-git-only working line (``version`` in ``pyproject.toml``) and not the Linux nfpm embedded-CPython payload.
+git-only working line (currently ``1.8.1``) and not the Linux nfpm embedded-CPython payload.
 
 Examples::
 
