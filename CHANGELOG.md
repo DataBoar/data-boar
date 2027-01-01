@@ -5,7 +5,7 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 ## Unreleased
 
 - **One scan path for CLI and API:** `POST /scan` and `/scan_database` now apply the licensing worker cap and record the config scope hash, as the CLI does. A session whose target could not be read ends as `completed_errors` instead of `completed`, and findings of that target are no longer counted as resolved (`--diff` prints them as `NOT READ`). Downloading an old report during a scan no longer redirects new findings to the old session, saving the configuration no longer frees the scan slot, and report generation no longer blocks the API. `api.workers` above 1, which stopped the dashboard at startup, now prints a warning and runs with 1.
-- **`--resume` of a session that ended:** only the targets that failed or were not fully read run again, without duplicating findings. A file that was denied is read again once its permission is fixed.
+- **`--resume` of a session that ended:** only the targets that failed or were not fully read run again, without duplicating findings. If a target still cannot be read, or the resume is interrupted, the findings it already had are kept. A file that was denied is read again once its permission is fixed.
 - **Trusted hosts from `--config`:** `api.host` and `api.trusted_hosts` of the file given with `--config` now apply to the Host check. Before, only the file known at import was used, so a valid name got 400.
 - **Encrypted spreadsheets and ODF 1.4:** a refused file records one failure instead of two, and an inner package above the limit records `decrypt_error`.
 

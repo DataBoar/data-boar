@@ -10,6 +10,7 @@ One engine instance per process (API singleton): overlapping scans are rejected,
 import hashlib
 import logging
 import threading
+from dataclasses import dataclass
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from pathlib import Path
@@ -126,7 +127,7 @@ from core.crypto_audit import (
     summarize_crypto_from_connection_info,
     validate_crypto_enabled,
 )
-from core.database import LocalDBManager
+from core.database import LocalDBManager, RowsBeforeResume
 from core.sampling import SamplingPolicy
 from core.scan_progress import scan_progress_from_config
 from core.scanner import DataScanner
@@ -169,6 +170,15 @@ def _target_has_checkpoints(target: dict[str, Any]) -> bool:
     # SQLConnector and SnowflakeConnector checkpoint tables; they happen to be the
     # same classes that take a SamplingPolicy (see _CONNECTOR_SAMPLING_POLICY_BASES).
     return issubclass(resolved[0], _CONNECTOR_SAMPLING_POLICY_BASES)
+
+
+@dataclass
+class _ResumedTarget:
+    """A target name a resume reads again, and the rows it had before."""
+
+    rows: RowsBeforeResume
+    to_run: int
+    started: bool = False
 
 
 class AuditEngine:
@@ -242,7 +252,9 @@ class AuditEngine:
         self._crypto_signals: list[tuple[str, set[StrongCryptoSignal]]] = []
         # Declarative sampling / SRE posture for API ``audit_log`` (refreshed after each scan).
         self._scan_audit_log: dict[str, Any] | None = None
-        self._targets_not_run: dict[int, dict[str, Any]] = {}
+        # Targets being read again by a resume, by name (#2719).
+        self._resumed: dict[str, _ResumedTarget] = {}
+        self._resume_lock = threading.Lock()
         self._scan_progress = scan_progress_from_config(config)
         self._target_seq = 0
         self._target_seq_lock = threading.Lock()
@@ -470,7 +482,7 @@ class AuditEngine:
                     if not targets:
                         return resume_session_id
                 self.db_manager.reopen_session_for_resume(resume_session_id)
-                self._clear_targets_for_resume(targets)
+                self._resumed = self._rows_before_resume(targets)
                 slot_owned_here = False
                 self._run_audit_targets(targets, retry=retry)
                 return resume_session_id
@@ -566,22 +578,40 @@ class AuditEngine:
                         time.sleep(cool)
         return final_status
 
-    def _clear_targets_for_resume(self, targets: list[dict[str, Any]]) -> None:
-        """Drop what *targets* left in the session, once per name, before any runs.
+    def _rows_before_resume(
+        self, targets: list[dict[str, Any]]
+    ) -> dict[str, "_ResumedTarget"]:
+        """Note, per name, what *targets* left in the session before any of them runs.
 
-        Targets may share a name: clearing inside each run would drop the findings
-        the previous one has just saved (#2685).
+        Targets may share a name: their rows cannot be told apart, so they are
+        settled together, after the last one ran (#2685).
         """
-        checkpointed: dict[str, bool] = {}
+        groups: dict[str, list[dict[str, Any]]] = {}
         for target in targets:
-            name = _checkpoint_target_name(target)
-            checkpointed[name] = checkpointed.get(name, False) or (
-                _target_has_checkpoints(target)
+            groups.setdefault(_checkpoint_target_name(target), []).append(target)
+        return {
+            name: _ResumedTarget(
+                rows=self.db_manager.rows_before_resume(
+                    name,
+                    with_findings=not any(_target_has_checkpoints(t) for t in group),
+                ),
+                to_run=len(group),
             )
-        for name, keeps_findings in checkpointed.items():
-            self.db_manager.clear_target_artifacts(
-                name, clear_findings=not keeps_findings
-            )
+            for name, group in groups.items()
+        }
+
+    def _settle_resumed(self, target: dict[str, Any]) -> None:
+        """Count one finished run; after the last of its name, drop what it replaced."""
+        name = _checkpoint_target_name(target)
+        with self._resume_lock:
+            resumed = self._resumed.get(name)
+            if resumed is None:
+                return
+            resumed.to_run -= 1
+            if resumed.to_run:
+                return
+            del self._resumed[name]
+        self.db_manager.settle_resumed_target(name, resumed.rows, finished=True)
 
     def _run_audit_targets(
         self, targets: list[dict[str, Any]] | None = None, *, retry: bool = False
@@ -589,8 +619,8 @@ class AuditEngine:
         """Run *targets* (default: all configured); caller must open the session before.
 
         ``retry``: *targets* are the unread ones of a session that had ended. If this
-        run is interrupted, those not read again stay recorded as failed, so the next
-        resume returns to them only.
+        run is interrupted, those not read again keep their rows, and the next resume
+        returns to them only.
         """
         with self._run_gate:
             self._is_running = True
@@ -603,7 +633,6 @@ class AuditEngine:
             self._max_workers, len(run_targets)
         )
         self._scan_progress.start_run(len(run_targets))
-        self._targets_not_run = {id(t): t for t in run_targets}
         final_status = "completed"
         from core.licensing import get_license_guard
 
@@ -644,16 +673,28 @@ class AuditEngine:
             from core.scan_audit_log import build_scan_audit_log
 
             self._scan_audit_log = build_scan_audit_log(self.config)
-            if retry and final_status == "interrupted":
-                for target in list(self._targets_not_run.values()):
-                    self.db_manager.save_failure(
-                        _checkpoint_target_name(target),
-                        "error",
-                        "Resume interrupted before this target was read again.",
-                    )
-                final_status = "completed_errors"
-            if session_id:
-                self.db_manager.finish_session(session_id, final_status)
+            try:
+                if self._keep_unsettled(retry=retry):
+                    final_status = "completed_errors"
+            finally:
+                if session_id:
+                    self.db_manager.finish_session(session_id, final_status)
+
+    def _keep_unsettled(self, *, retry: bool) -> bool:
+        """Keep what the targets not read to the end had before (#2719).
+
+        True when a retry left some of them: the session still has unread targets.
+        """
+        unsettled, self._resumed = self._resumed, {}
+        for name, resumed in unsettled.items():
+            if not resumed.started:
+                continue
+            self.db_manager.settle_resumed_target(name, resumed.rows, finished=False)
+            if retry:
+                self.db_manager.save_failure(
+                    name, "error", "Resume stopped while this target was being read."
+                )
+        return retry and bool(unsettled)
 
     def _run_target(self, target: dict[str, Any]) -> None:
         """Run one target: resolve connector, instantiate, run()."""
@@ -674,8 +715,11 @@ class AuditEngine:
                 "Failed to record that the DL step did not run: %s", type(e).__name__
             )
         try:
+            resumed = self._resumed.get(_checkpoint_target_name(target))
+            if resumed is not None:
+                resumed.started = True
             self._run_target_inner(target)
-            self._targets_not_run.pop(id(target), None)
+            self._settle_resumed(target)
         finally:
             self._scan_progress.end_target(target_name_for_progress)
 

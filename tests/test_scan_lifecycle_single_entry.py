@@ -311,7 +311,8 @@ def test_checkpointed_resume_keeps_failures_of_items_it_will_skip(
     db.save_failure("sql", "sampling_error", "main.orders.cpf dialect=x: E")
 
     for name in ("files", "sql"):
-        db.clear_target_artifacts(name, clear_findings=False)
+        before = db.rows_before_resume(name, with_findings=False)
+        db.settle_resumed_target(name, before, finished=True)
 
     left = sorted((f["target_name"], f["details"]) for f in db.get_findings("s1")[3])
     assert left == [

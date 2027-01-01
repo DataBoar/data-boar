@@ -364,8 +364,15 @@ class SnowflakeConnector:
                     except Exception:
                         pass
                 # A failed table stays in_progress, so resume retries it.
-                if not table_failed and isinstance(self.db_manager, LocalDBManager):
-                    self.db_manager.mark_sql_table_completed(target_name, schema, table)
+                if isinstance(self.db_manager, LocalDBManager):
+                    if table_failed:
+                        self.db_manager.mark_sql_table_failed(
+                            target_name, schema, table
+                        )
+                    else:
+                        self.db_manager.mark_sql_table_completed(
+                            target_name, schema, table
+                        )
         except Exception as e:
             self.db_manager.save_failure(target_name, "error", str(e))
         finally:

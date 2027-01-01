@@ -1592,6 +1592,15 @@ class SQLConnector:
                 ctx.target_name, item["schema"], item["table"]
             )
 
+    def _fail_table(self, item: dict[str, Any], ctx: _ScanContext) -> None:
+        """Target thread: a table not read in full keeps the findings it had."""
+        from core.database import LocalDBManager
+
+        if isinstance(self.db_manager, LocalDBManager):
+            self.db_manager.mark_sql_table_failed(
+                ctx.target_name, item["schema"], item["table"]
+            )
+
     def _scan_table_recorded(
         self, item: dict[str, Any], ctx: _ScanContext, sink: _TableSink
     ) -> bool:
@@ -1674,6 +1683,8 @@ class SQLConnector:
             raise exc
         if not fut.result():
             self._complete_table(item, ctx)
+        else:
+            self._fail_table(item, ctx)
 
     def run(self) -> None:
         """Connect, discover, sample each column, detect, save_finding; on error save_failure."""
@@ -1753,6 +1764,8 @@ class SQLConnector:
                     # A failed table stays in_progress, so resume retries it.
                     if not table_failed:
                         self._complete_table(item, ctx)
+                    else:
+                        self._fail_table(item, ctx)
             self._save_postgres_posture(
                 target_name,
                 engine_name,
