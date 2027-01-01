@@ -952,7 +952,7 @@ class FakeS3:
         if "continuation-token" in params:
             try:
                 offset = _offset_of(params["continuation-token"])
-            except (ValueError, base64.binascii.Error):
+            except ValueError:
                 return self._error(400, "InvalidArgument", headers)
         entries = self._entries(prefix)
         page = entries[offset : offset + maxkeys]
