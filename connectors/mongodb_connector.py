@@ -10,14 +10,14 @@ from urllib.parse import quote
 import json
 
 try:
-    from bson.errors import InvalidBSON
-    from pymongo import MongoClient
-    from pymongo.errors import ServerSelectionTimeoutError
+    from bson.errors import InvalidBSON  # type: ignore[import-not-found]
+    from pymongo import MongoClient  # type: ignore[import-not-found]
+    from pymongo.errors import ServerSelectionTimeoutError  # type: ignore[import-not-found]
 
     _MONGO_AVAILABLE = True
 except ImportError:
     _MONGO_AVAILABLE = False
-    MongoClient = None
+    MongoClient: Any = None  # type: ignore[no-redef]
 
     class ServerSelectionTimeoutError(Exception):  # type: ignore[no-redef]
         """Never raised without pymongo; keeps the except clause valid."""

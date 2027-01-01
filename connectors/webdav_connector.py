@@ -40,7 +40,7 @@ try:
 except (ImportError, SyntaxError):
     # SyntaxError: some webdav3 builds use invalid string escapes (e.g. Python 3.13+).
     _WEBDAV_AVAILABLE = False
-    WebDAVClient = None
+    WebDAVClient: Any = None  # type: ignore[no-redef]
 
 SQLITE_EXTENSIONS = {".sqlite", ".sqlite3", ".db"}
 
