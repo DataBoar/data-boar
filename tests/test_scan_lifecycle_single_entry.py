@@ -461,3 +461,134 @@ def test_interrupted_retry_returns_only_to_the_unread_targets(
     assert _session(eng, sid)["status"] == "completed"
     found = eng.db_manager.get_findings(sid)[2]
     assert sorted(f["target_name"] for f in found) == ["/a", "/b", "/c", "/ok"]
+
+
+def _resumed_counts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    first: str,
+    second: str,
+    workers: int = 1,
+) -> tuple[AuditEngine, str, dict[str, int]]:
+    """Scan /a, /b and /c, resume, and count the findings each one still has.
+
+    ``first``: ``partial`` (every target saves 3 findings, then fails) or ``stop``
+    (Ctrl+C after the 3 findings of /a). ``second``: what the resume meets.
+    """
+    step = [first]
+
+    def behaviour(target, db) -> None:
+        path, now = target["path"], step[0]
+        if now == "down":
+            db.save_failure(target["name"], "unreachable", "x")
+            return
+        if now == "stop_early" and path == "/a":
+            raise KeyboardInterrupt
+        for field in ("f1", "f2", "f3"):
+            db.save_finding(
+                "application",
+                target_name=target["name"],
+                path=path,
+                file_name=field,
+                pattern_detected="CPF",
+                sensitivity_level="HIGH",
+            )
+            if now == "stop_midway" and path == "/a" and field == "f2":
+                raise KeyboardInterrupt
+        if now == "partial":
+            db.save_failure(target["name"], "redis_error", "x")
+        if now == "stop" and path == "/a":
+            raise KeyboardInterrupt
+
+    _fake_connector(monkeypatch, behaviour)
+    cfg = _local_tree_config(tmp_path, tmp_path)
+    cfg["targets"] = [
+        {"name": p, "type": "fake", "path": p} for p in ("/a", "/b", "/c")
+    ]
+    cfg["scan"]["max_workers"] = workers
+    eng = AuditEngine(cfg, db_path=cfg["sqlite_path"])
+    if first == "stop":
+        with pytest.raises(KeyboardInterrupt):
+            eng.start_audit()
+        sid = eng.db_manager.current_session_id
+    else:
+        sid = eng.start_audit()
+
+    step[0] = second
+    if second.startswith("stop"):
+        with pytest.raises(KeyboardInterrupt):
+            eng.start_audit(resume_session_id=sid)
+    else:
+        eng.start_audit(resume_session_id=sid)
+    counts = {"/a": 0, "/b": 0, "/c": 0}
+    for finding in eng.db_manager.get_findings(sid)[2]:
+        counts[finding["target_name"]] += 1
+    return eng, sid, counts
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+@pytest.mark.parametrize("second", ["down", "partial", "up"])
+def test_resume_never_loses_or_repeats_findings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, second: str, workers: int
+) -> None:
+    """Old findings leave only when the target was read again (#2719)."""
+    eng, sid, counts = _resumed_counts(
+        tmp_path, monkeypatch, first="partial", second=second, workers=workers
+    )
+    assert counts == {"/a": 3, "/b": 3, "/c": 3}
+    failures = [f["reason"] for f in eng.db_manager.get_findings(sid)[3]]
+    expected = {"down": "unreachable", "partial": "redis_error"}
+    assert failures == ([expected[second]] * 3 if second in expected else [])
+    status = _session(eng, sid)["status"]
+    assert status == ("completed" if second == "up" else "completed_errors")
+
+
+@pytest.mark.parametrize("second", ["stop_early", "stop_midway"])
+def test_interrupted_resume_keeps_the_findings_of_every_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, second: str
+) -> None:
+    """/a was being read, /b and /c had not started."""
+    eng, sid, counts = _resumed_counts(
+        tmp_path, monkeypatch, first="partial", second=second
+    )
+    assert counts == {"/a": 3, "/b": 3, "/c": 3}
+    assert _session(eng, sid)["status"] == "completed_errors"
+    assert eng.db_manager.failed_target_names(sid) == {"/a", "/b", "/c"}
+
+
+@pytest.mark.parametrize(
+    ("second", "expected"),
+    [("down", 3), ("stop_early", 3), ("stop_midway", 3), ("up", 9)],
+)
+def test_resume_of_an_interrupted_session_keeps_its_findings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, second: str, expected: int
+) -> None:
+    _, _, counts = _resumed_counts(tmp_path, monkeypatch, first="stop", second=second)
+    assert sum(counts.values()) == expected
+    assert counts["/a"] == 3
+
+
+def test_resume_that_finds_less_does_not_touch_the_next_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SQLite reuses the ids of deleted rows: rows are told apart by id, not by order."""
+    clean = [False]
+
+    def behaviour(target, db) -> None:
+        if clean[0] and target["path"] == "/b":
+            return
+        _save(target, db)
+        if not clean[0]:
+            db.save_failure(target["name"], "redis_error", "x")
+
+    _fake_connector(monkeypatch, behaviour)
+    cfg = _local_tree_config(tmp_path, tmp_path)
+    cfg["targets"] = [{"name": p, "type": "fake", "path": p} for p in ("/a", "/b")]
+    eng = AuditEngine(cfg, db_path=cfg["sqlite_path"])
+    sid = eng.start_audit()
+    cfg["targets"].reverse()
+    clean[0] = True
+    eng.start_audit(resume_session_id=sid)
+    found = eng.db_manager.get_findings(sid)[2]
+    assert [f["target_name"] for f in found] == ["/a"]
