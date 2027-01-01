@@ -1,11 +1,13 @@
 # Kubernetes example: lean published image + nosql /extras pack (#2518).
-# OLD MODEL — not updated for the API_HOST / proxy-sidecar pattern; not tested.
+# The app listens on the pod's loopback only, so no API key is required. To publish
+# the dashboard, add the proxy sidecar of deployment.yaml.
 #
 # Build the pack for the image ABI (cp314t) on every node that can host the pod:
 #   python3 scripts/build_extras_pack.py --extra nosql --out /srv/data-boar/extras-pack
 # Then apply the ConfigMap with Redis and MongoDB targets (see config.example.yaml):
 #   kubectl apply -f deploy/kubernetes/configmap.yaml
 #   kubectl apply -f deploy/kubernetes/extras-nosql.example.yaml
+#   kubectl exec deploy/data-boar-nosql -- python main.py --config /data/config.yaml
 # Local smoke without a cluster:
 #   podman play kube --configmap deploy/kubernetes/configmap.yaml \
 #     deploy/kubernetes/extras-nosql.example.yaml
@@ -56,9 +58,9 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
-          ports:
-            - containerPort: 8088
           env:
+            - name: API_HOST
+              value: "127.0.0.1"
             - name: CONFIG_PATH
               value: /data/config.yaml
           volumeMounts:
@@ -72,11 +74,15 @@ spec:
               mountPath: /extras
               readOnly: true
           readinessProbe:
-            httpGet:
-              path: /health
-              port: 8088
+            # The kubelet cannot reach the pod's loopback, so the check runs inside it.
+            exec:
+              command:
+                - /usr/local/bin/python3.14t
+                - -c
+                - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8088/health', timeout=8)"
             initialDelaySeconds: 10
             periodSeconds: 5
+            timeoutSeconds: 10
       volumes:
         - name: data
           emptyDir: {}

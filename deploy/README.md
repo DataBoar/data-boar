@@ -16,15 +16,23 @@ The published image stays **lean**: `pymongo` and `redis` are **not** in the ima
 
 ```bash
 python3 scripts/build_extras_pack.py --extra nosql --out ./extras-pack
-docker run --rm -v "$PWD/extras-pack:/extras:ro" -v "$PWD/config.yaml:/data/config.yaml:ro" \
-  fabioleitao/data_boar:latest
-# podman works the same:
-podman run --rm -v "$PWD/extras-pack:/extras:ro" -v "$PWD/config.yaml:/data/config.yaml:ro" \
-  fabioleitao/data_boar:latest
+mkdir -p data && cp config.yaml data/ && chmod 644 data/config.yaml
+# The image user (UID 65532) writes the results to ./data:
+sudo chown 65532:65532 data
+# The network where the hosts of your targets resolve:
+docker run --rm --network my-network \
+  -v "$PWD/extras-pack:/extras:ro" -v "$PWD/data:/data" \
+  fabioleitao/data_boar:latest main.py --config /data/config.yaml
+# podman: no chown before it, the U option does it:
+podman run --rm --network my-network \
+  -v "$PWD/extras-pack:/extras:ro" -v "$PWD/data:/data:U" \
+  fabioleitao/data_boar:latest main.py --config /data/config.yaml
 ```
 
+This runs one scan and ends. In `config.yaml`, set `sqlite_path: /data/audit_results.db` and `report.output_dir: /data`, so the results stay in `./data`.
+
 - **Swarm stack:** build the pack on each node (or shared storage) and deploy with `docker stack deploy -c deploy/docker-compose.yml -c deploy/docker-compose.extras-nosql.example.yml data-boar-audit` — see [docker-compose.extras-nosql.example.yml](docker-compose.extras-nosql.example.yml).
-- **Kubernetes:** `kubectl apply -f kubernetes/configmap.yaml -f kubernetes/extras-nosql.example.yaml` — the Deployment mounts the pack read-only at `/extras` via `hostPath` ([extras-nosql.example.yaml](kubernetes/extras-nosql.example.yaml)); without a cluster, `podman play kube --configmap kubernetes/configmap.yaml kubernetes/extras-nosql.example.yaml` plays the same Kubernetes YAML locally.
+- **Kubernetes:** fill in `targets` in `deploy/kubernetes/configmap.yaml` (it ships empty, so nothing is scanned) and put the pack at `/srv/data-boar/extras-pack` on each node that can host the pod. Then `kubectl apply -f deploy/kubernetes/configmap.yaml -f deploy/kubernetes/extras-nosql.example.yaml`, and start the scan with `kubectl exec deploy/data-boar-nosql -- python main.py --config /data/config.yaml`. The Deployment mounts the pack read-only at `/extras` via `hostPath` ([extras-nosql.example.yaml](kubernetes/extras-nosql.example.yaml)); without a cluster, `podman play kube --configmap deploy/kubernetes/configmap.yaml deploy/kubernetes/extras-nosql.example.yaml` plays the same Kubernetes YAML locally.
 - Config `targets` for `driver: redis` and `driver: mongodb`, plus the full step-by-step, are in [DOCKER_SETUP.md — Scanning MongoDB and Redis with the nosql pack](../docs/DOCKER_SETUP.md) ([pt-BR](../docs/DOCKER_SETUP.pt_BR.md)).
 
 Contents of this folder:

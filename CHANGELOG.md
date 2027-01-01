@@ -11,6 +11,7 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **Passkey behind a shared address (#2707):** unfinished registrations and sign-ins no longer count against a limit, so users behind one NAT or an undeclared proxy are not refused with 429 because of each other. Each request still finishes only once, within 5 minutes.
 - **MongoDB collection cut in the middle (#2711):** when the cursor fails, the documents already read are examined, and the failure is still recorded. Before, they were discarded.
 - **WebDAV behind a proxy that rewrites the path (#2711):** folders are listed correctly, without failures for folders that do not exist. If the answer cannot be mapped to the folder, one failure names the cause.
+- **MongoDB and Redis from the container (#2518):** the documented `docker run`, `podman run` and Kubernetes steps for the `nosql` pack now work as written. Before, the container refused to start.
 
 ## 1.8.1.post2 (2026-12-31)
 

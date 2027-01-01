@@ -75,12 +75,20 @@ targets:
 
 ```bash
 python3 scripts/build_extras_pack.py --extra nosql --out ./extras-pack
-docker run --rm -v "$PWD/extras-pack:/extras:ro" -v "$PWD/config.yaml:/data/config.yaml:ro" \
-  fabioleitao/data_boar:latest
-# podman funciona igual:
-podman run --rm -v "$PWD/extras-pack:/extras:ro" -v "$PWD/config.yaml:/data/config.yaml:ro" \
-  fabioleitao/data_boar:latest
+mkdir -p data && cp config.yaml data/ && chmod 644 data/config.yaml
+# O usuário da imagem (UID 65532) grava os resultados em ./data:
+sudo chown 65532:65532 data
+# A rede onde os hosts dos seus alvos resolvem:
+docker run --rm --network minha-rede \
+  -v "$PWD/extras-pack:/extras:ro" -v "$PWD/data:/data" \
+  fabioleitao/data_boar:latest main.py --config /data/config.yaml
+# podman: sem o chown antes, a opção U cuida disso:
+podman run --rm --network minha-rede \
+  -v "$PWD/extras-pack:/extras:ro" -v "$PWD/data:/data:U" \
+  fabioleitao/data_boar:latest main.py --config /data/config.yaml
 ```
+
+Isso roda uma varredura e termina. No `config.yaml`, defina `sqlite_path: /data/audit_results.db` e `report.output_dir: /data`, para os resultados ficarem em `./data`.
 
 **Docker Swarm (stack):** gere o pack em cada nó (ou em storage compartilhado) e aplique o stack base com o override [deploy/docker-compose.extras-nosql.example.yml](../deploy/docker-compose.extras-nosql.example.yml):
 
@@ -89,7 +97,7 @@ docker stack deploy -c deploy/docker-compose.yml \
   -c deploy/docker-compose.extras-nosql.example.yml data-boar-audit
 ```
 
-**Kubernetes:** o mesmo pack é montado somente leitura em `/extras` com volume `hostPath` — exemplo completo em [deploy/kubernetes/extras-nosql.example.yaml](../deploy/kubernetes/extras-nosql.example.yaml) (`kubectl apply -f` no ConfigMap e no Deployment). Sem cluster, o `podman play kube` executa esse YAML de Kubernetes localmente com `--configmap`.
+**Kubernetes:** o mesmo pack é montado somente leitura em `/extras` com volume `hostPath` — exemplo completo em [deploy/kubernetes/extras-nosql.example.yaml](../deploy/kubernetes/extras-nosql.example.yaml); preencha `targets` em `deploy/kubernetes/configmap.yaml` (ele vem vazio, então nada é varrido) e coloque o pack em `/srv/data-boar/extras-pack` em cada nó que pode receber o pod. Depois, `kubectl apply -f deploy/kubernetes/configmap.yaml -f deploy/kubernetes/extras-nosql.example.yaml`, e inicie a varredura com `kubectl exec deploy/data-boar-nosql -- python main.py --config /data/config.yaml`. Sem cluster, o `podman play kube` executa esse YAML de Kubernetes localmente com `--configmap`.
 
 Depois de montar, confirme com `python main.py --check-extras` dentro do container: a linha `nosql` mostra origem `/extras`. Veja também [deploy/README.md](../deploy/README.md).
 
