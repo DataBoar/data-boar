@@ -257,25 +257,30 @@ class MongoDBConnector:
         # Separate room, so that key text cannot crowd out the values.
         key_texts: dict[str, list[str]] = {}
         fields_cut = False
-        for doc in self._db[coll_name].find().limit(fetch_budget):
-            for path, value, is_key_text in _iter_leaf_fields(doc):
-                if path not in field_values:
-                    if len(field_values) >= _MAX_FIELDS_PER_COLLECTION:
-                        fields_cut = True
+        read_error: Exception | None = None
+        try:
+            for doc in self._db[coll_name].find().limit(fetch_budget):
+                for path, value, is_key_text in _iter_leaf_fields(doc):
+                    if path not in field_values:
+                        if len(field_values) >= _MAX_FIELDS_PER_COLLECTION:
+                            fields_cut = True
+                            continue
+                        field_values[path] = []
+                    if value is None:
                         continue
-                    field_values[path] = []
-                if value is None:
-                    continue
-                bucket = (
-                    key_texts.setdefault(path, [])
-                    if is_key_text
-                    else field_values[path]
-                )
-                if len(bucket) >= distinct_cap:
-                    continue
-                sv = str(value)[:_MAX_VALUE_CHARS]
-                if sv not in bucket:
-                    bucket.append(sv)
+                    bucket = (
+                        key_texts.setdefault(path, [])
+                        if is_key_text
+                        else field_values[path]
+                    )
+                    if len(bucket) >= distinct_cap:
+                        continue
+                    sv = str(value)[:_MAX_VALUE_CHARS]
+                    if sv not in bucket:
+                        bucket.append(sv)
+        except Exception as e:
+            # Examine what was read before it; the caller records the failure (#2711).
+            read_error = e
         identifier_names.extend(field_values)
         if fields_cut:
             self.db_manager.save_failure(
@@ -321,6 +326,8 @@ class MongoDBConnector:
             except Exception:
                 # Finding log is optional telemetry and must not fail the connector flow.
                 continue
+        if read_error is not None:
+            raise read_error
 
     def _save_inferred_controls_summary(
         self, target_name: str, identifier_names: list[str]

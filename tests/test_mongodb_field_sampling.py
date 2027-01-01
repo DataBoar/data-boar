@@ -175,3 +175,28 @@ def test_decode_error_does_not_write_the_field_name():
     _found, dbm = _run({"people": error})
 
     assert dbm.save_failure.call_args.args == ("mongo", "error", "people: InvalidBSON")
+
+
+def _cut_cursor(error: Exception) -> Any:
+    """Two documents, then the cursor fails."""
+    yield {"cpf": CPF}
+    yield {"note": CPF}
+    raise error
+
+
+def test_documents_read_before_the_cursor_fails_are_examined():
+    found, dbm = _run(
+        {"cut": _cut_cursor(RuntimeError("cursor lost")), "z": [{"cpf": CPF}]}
+    )
+    assert sorted(found) == ["cut.cpf", "cut.note", "z.cpf"]
+    dbm.save_failure.assert_called_once()
+    target, reason, detail = dbm.save_failure.call_args.args
+    assert (target, reason) == ("mongo", "error")
+    assert "cut" in detail
+
+
+def test_server_lost_in_the_middle_keeps_what_was_read_and_ends_the_scan():
+    lost = mongodb_connector.ServerSelectionTimeoutError("down")
+    found, dbm = _run({"cut": _cut_cursor(lost), "z": [{"cpf": CPF}]})
+    assert sorted(found) == ["cut.cpf", "cut.note"]
+    dbm.save_failure.assert_called_once()
