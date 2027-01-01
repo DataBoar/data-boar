@@ -70,6 +70,12 @@ updates:
     labels: ["dependencies"]
     commit-message:
       prefix: "deps(docker)"
+    # The base stays on python:3.14-slim: the image ships free-threaded CPython 3.14
+    # and tests/test_docker_image_hardening.py checks that tag. Digest updates of
+    # 3.14-slim still arrive. Remove this ignore when the image moves to 3.15.
+    ignore:
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     cooldown:
       default-days: 7
 
