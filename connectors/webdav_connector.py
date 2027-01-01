@@ -59,7 +59,7 @@ class _PathsOutsideFolderError(Exception):
     """The server answered with paths that do not belong to the listed folder."""
 
 
-def _own_path(entries: dict[str, bool], expected: str) -> str:
+def _own_path(entries: dict[str, bool], folder: str, expected: str) -> str:
     """Return the path the server gives to the listed folder (#2711).
 
     It is *expected*, unless a proxy publishes the server under another path. Then
@@ -67,12 +67,14 @@ def _own_path(entries: dict[str, bool], expected: str) -> str:
     ``entries``: path -> is a folder.
     """
 
-    def is_child(path: str, folder: str) -> bool:
-        prefix = f"{folder}/" if folder else ""
+    def is_child(path: str, parent: str) -> bool:
+        prefix = f"{parent}/" if parent else ""
         return path.startswith(prefix) and "/" not in path[len(prefix) :]
 
-    # The library may have removed the folder itself from the answer.
-    for own in [expected, *(path for path, is_dir in entries.items() if is_dir)]:
+    # *folder* comes before the entries: the library removes it from the answer when
+    # the server has no base path, and a lone subfolder would then pass for it.
+    folders = (path for path, is_dir in entries.items() if is_dir)
+    for own in [expected, folder, *folders]:
         if all(path == own or is_child(path, own) for path in entries):
             return own
     raise _PathsOutsideFolderError
@@ -97,7 +99,7 @@ def _list_webdav(
             for item in client.list(folder, get_info=True)
             if item.get("path")
         }
-        own = _own_path(entries, server_path.strip("/"))
+        own = _own_path(entries, folder, server_path.strip("/"))
     except Exception as exc:
         on_error(folder, exc)
         return []
