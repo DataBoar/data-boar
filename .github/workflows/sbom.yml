@@ -140,6 +140,25 @@ jobs:
       - name: Build image for SBOM (same Dockerfile as publish)
         run: docker build -t data_boar:sbom -f Dockerfile .
 
+      # Runs the command as the README prints it; the tag points at this build (#2544).
+      - name: README demo command starts the demo
+        run: |
+          docker tag data_boar:sbom fabioleitao/data_boar:latest
+          cmd="$(grep -oE -m1 'docker run [^`]* demo' README.md)"
+          echo "Running: $cmd"
+          $cmd > demo.log 2>&1 &
+          demo_pid=$!
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8088/pt-br/; then
+              docker ps -q --filter ancestor=fabioleitao/data_boar:latest | xargs -r docker stop
+              exit 0
+            fi
+            kill -0 "$demo_pid" || break
+            sleep 2
+          done
+          cat demo.log
+          exit 1
+
       - name: Generate release manifest inside image
         run: |
           mkdir -p dist
