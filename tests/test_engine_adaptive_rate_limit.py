@@ -51,13 +51,18 @@ def test_engine_fixed_parallel_uses_thread_pool_concurrency(
     active = 0
     max_active = 0
     lock = threading.Lock()
+    # Each target waits for the others, not for a fixed time: a busy machine may
+    # start the threads late.
+    together = threading.Event()
 
     def _slow_run(_target: dict[str, Any]) -> None:
         nonlocal active, max_active
         with lock:
             active += 1
             max_active = max(max_active, active)
-        time.sleep(0.06)
+            if max_active >= 3:
+                together.set()
+        together.wait(timeout=10)
         with lock:
             active -= 1
 

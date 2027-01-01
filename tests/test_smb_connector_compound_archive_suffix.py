@@ -80,6 +80,8 @@ def _scan_names(filename: str, content: bytes) -> list[str]:
         ("cadastro.zip", b"PK\x05\x06" + b"\0" * 18, ".zip"),
         ("notas.gz", gzip.compress(b"x"), ".gz"),
     ],
+    # gzip bytes carry the time of day: as an id they differ in each xdist worker.
+    ids=["tar.bz2", "tar.gz", "upper-tar.gz", "tgz", "zip", "gz"],
 )
 def test_temp_archive_keeps_compound_suffix(filename, content, suffix):
     names = _scan_names(filename, content)

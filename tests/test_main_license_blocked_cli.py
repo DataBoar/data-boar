@@ -10,6 +10,8 @@ import pytest
 from core.engine import AuditEngine
 from core.licensing.errors import LicenseBlockedError
 
+pytestmark = pytest.mark.usefixtures("own_temp_dir")
+
 _WHAT_TO_DO = (
     "What to do: Provide a valid license file and verify key "
     "(see docs/LICENSING_SPEC.md)."

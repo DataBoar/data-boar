@@ -164,3 +164,20 @@ def warm_pwsh() -> None:
             return
         except (FileNotFoundError, subprocess.TimeoutExpired):
             continue
+
+
+@pytest.fixture
+def own_temp_dir(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """System temp folder of this test alone, also for the processes it starts.
+
+    The demo uses one fixed name there and deletes it: two pytest workers would
+    remove each other's files (#2584).
+    """
+    import tempfile
+
+    folder = str(tmp_path_factory.mktemp("systemp"))
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        monkeypatch.setenv(name, folder)
+    monkeypatch.setattr(tempfile, "tempdir", folder)

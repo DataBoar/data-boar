@@ -11,6 +11,8 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MAIN = REPO_ROOT / "main.py"
 
+pytestmark = pytest.mark.usefixtures("own_temp_dir")
+
 
 def _run_demo_args(*extra: str, timeout: int = 180) -> subprocess.CompletedProcess[str]:
     cmd = [sys.executable, str(MAIN), "--demo", *extra]
