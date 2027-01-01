@@ -113,6 +113,9 @@ class ScanSession(Base):
     owner_process_identity: Mapped[str | None] = mapped_column(
         String(128), nullable=True
     )
+    # Set while a resume re-reads the unread targets of a session that had ended.
+    # Still set after that process died: the next resume reads only what is missing.
+    retry_started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 def process_identity(pid: int | None) -> str | None:
@@ -794,6 +797,12 @@ class LocalDBManager:
                         "ADD COLUMN owner_process_identity VARCHAR(128)"
                     )
                 )
+            if "retry_started_at" not in cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE scan_sessions ADD COLUMN retry_started_at DATETIME"
+                    )
+                )
             conn.commit()
 
     def _create_table_if_missing(self, model: type[Base]) -> None:
@@ -1292,8 +1301,49 @@ class LocalDBManager:
         finally:
             session.close()
 
-    def reopen_session_for_resume(self, session_id: str) -> None:
-        """Mark an interrupted/failed/running session as running again (#1330)."""
+    def killed_retry_since(self, session_id: str) -> datetime | None:
+        """When a retry of an ended session began, if its process died during it."""
+        session = self._session_factory()
+        try:
+            return (
+                session.query(ScanSession.retry_started_at)
+                .filter(ScanSession.session_id == session_id)
+                .scalar()
+            )
+        finally:
+            session.close()
+
+    def settle_killed_retry(self, target_names: Iterable[str], since: datetime) -> None:
+        """Drop the second copies a killed retry left in the current session (#2711)."""
+        sid = self._current_session_id
+        for name in set(target_names):
+            before = RowsBeforeResume()
+            session = self._session_factory()
+            try:
+                for model in (*_FINDING_MODELS, ScanFailure):
+                    ids = {
+                        row_id
+                        for (row_id,) in session.query(model.id).filter(
+                            model.session_id == sid,
+                            model.target_name == name,
+                            model.created_at < since,
+                        )
+                    }
+                    if model is ScanFailure:
+                        before.failures = before.stale_failures = ids
+                    else:
+                        before.findings[model] = ids
+            finally:
+                session.close()
+            self.settle_resumed_target(name, before, finished=False)
+
+    def reopen_session_for_resume(
+        self, session_id: str, *, retry: bool = False
+    ) -> None:
+        """Mark an interrupted/failed/running session as running again (#1330).
+
+        ``retry``: the session had ended, and only its unread targets run.
+        """
         session = self._session_factory()
         try:
             rec = (
@@ -1308,6 +1358,7 @@ class LocalDBManager:
             rec.pid = os.getpid()
             rec.owner_hostname = socket.gethostname() or None
             rec.owner_process_identity = process_identity(os.getpid())
+            rec.retry_started_at = _utc_now() if retry else None
             session.commit()
         except Exception:
             session.rollback()
@@ -2869,6 +2920,7 @@ class LocalDBManager:
             if rec and rec.status == "running":
                 rec.finished_at = datetime.now(UTC)
                 rec.status = status
+                rec.retry_started_at = None
                 session.commit()
         except Exception:
             session.rollback()

@@ -452,8 +452,8 @@ class AuditEngine:
         ``resume_session_id`` (#1330): reuse an existing session, skip SQL/Snowflake
         tables already marked completed. In a session that ended (``completed`` or
         ``completed_errors``) only the targets that failed or were not fully read run
-        again; without one it is a safe no-op (no target run). Unknown ids raise
-        ``ValueError``.
+        again; without one it is a safe no-op (no target run). The same applies when
+        the process was killed during such a resume. Unknown ids raise ``ValueError``.
         """
         if not self.try_claim_running():
             raise RuntimeError("Audit already in progress.")
@@ -470,7 +470,11 @@ class AuditEngine:
                     )
                 self.db_manager.set_current_session_id(resume_session_id)
                 targets = list(self.config.get("targets") or [])
-                retry = status in ("completed", "completed_errors")
+                killed_since = self.db_manager.killed_retry_since(resume_session_id)
+                retry = (
+                    status in ("completed", "completed_errors")
+                    or killed_since is not None
+                )
                 if retry:
                     unread = (
                         self.db_manager.list_targets_with_pending_sql_tables()
@@ -479,9 +483,15 @@ class AuditEngine:
                     targets = [
                         t for t in targets if _checkpoint_target_name(t) in unread
                     ]
-                    if not targets:
+                    if killed_since is not None:
+                        self.db_manager.settle_killed_retry(
+                            map(_checkpoint_target_name, targets), killed_since
+                        )
+                    elif not targets:
                         return resume_session_id
-                self.db_manager.reopen_session_for_resume(resume_session_id)
+                self.db_manager.reopen_session_for_resume(
+                    resume_session_id, retry=retry
+                )
                 self._resumed = self._rows_before_resume(targets)
                 slot_owned_here = False
                 self._run_audit_targets(targets, retry=retry)

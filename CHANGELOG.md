@@ -5,10 +5,12 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 ## Unreleased
 
 - **One scan path for CLI and API:** `POST /scan` and `/scan_database` now apply the licensing worker cap and record the config scope hash, as the CLI does. A session whose target could not be read ends as `completed_errors` instead of `completed`, and findings of that target are no longer counted as resolved (`--diff` prints them as `NOT READ`). Downloading an old report during a scan no longer redirects new findings to the old session, saving the configuration no longer frees the scan slot, and report generation no longer blocks the API. `api.workers` above 1, which stopped the dashboard at startup, now prints a warning and runs with 1.
-- **`--resume` of a session that ended:** only the targets that failed or were not fully read run again, without duplicating findings. If a target still cannot be read, or the resume is interrupted, the findings it already had are kept. A file that was denied is read again once its permission is fixed.
+- **`--resume` of a session that ended:** only the targets that failed or were not fully read run again, without duplicating findings. If a target still cannot be read, or the resume is interrupted, the findings it already had are kept: after a partly failed re-read, an old finding may no longer exist at the source, and only a complete re-read proves its removal. If the process is killed during such a resume, the next one runs only what is still missing (#2711). A file that was denied is read again once its permission is fixed.
 - **Trusted hosts from `--config`:** `api.host` and `api.trusted_hosts` of the file given with `--config` now apply to the Host check. Before, only the file known at import was used, so a valid name got 400.
 - **Encrypted spreadsheets and ODF 1.4:** a refused file records one failure instead of two, and an inner package above the limit records `decrypt_error`.
 - **Passkey behind a shared address (#2707):** unfinished registrations and sign-ins no longer count against a limit, so users behind one NAT or an undeclared proxy are not refused with 429 because of each other. Each request still finishes only once, within 5 minutes.
+- **MongoDB collection cut in the middle (#2711):** when the cursor fails, the documents already read are examined, and the failure is still recorded. Before, they were discarded.
+- **WebDAV behind a proxy that rewrites the path (#2711):** folders are listed correctly, without failures for folders that do not exist. If the answer cannot be mapped to the folder, one failure names the cause.
 
 ## 1.8.1.post2 (2026-12-31)
 
