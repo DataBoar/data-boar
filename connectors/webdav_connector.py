@@ -55,10 +55,33 @@ def _normalize_extensions(extensions: Any) -> set[str]:
     return {e if e.startswith(".") else f".{e.lstrip('*')}" for e in exts}
 
 
+class _PathsOutsideFolderError(Exception):
+    """The server answered with paths that do not belong to the listed folder."""
+
+
+def _own_path(entries: dict[str, bool], expected: str) -> str:
+    """Return the path the server gives to the listed folder (#2711).
+
+    It is *expected*, unless a proxy publishes the server under another path. Then
+    the answer still names the folder itself, and every other entry is its child.
+    ``entries``: path -> is a folder.
+    """
+
+    def is_child(path: str, folder: str) -> bool:
+        prefix = f"{folder}/" if folder else ""
+        return path.startswith(prefix) and "/" not in path[len(prefix) :]
+
+    # The library may have removed the folder itself from the answer.
+    for own in [expected, *(path for path, is_dir in entries.items() if is_dir)]:
+        if all(path == own or is_child(path, own) for path in entries):
+            return own
+    raise _PathsOutsideFolderError
+
+
 def _list_webdav(
     client: Any,
     folder: str,
-    base_path: str,
+    server_path: str,
     *,
     recursive: bool,
     on_error: Callable[[str, Exception], None],
@@ -66,25 +89,29 @@ def _list_webdav(
     """Return file paths relative to base_url; a folder that fails goes to *on_error*.
 
     webdavclient3 items carry ``path`` (absolute on the server) and ``isdir``.
+    ``server_path``: the path the server is expected to give to *folder*.
     """
     try:
-        items = client.list(folder, get_info=True)
+        entries = {
+            item["path"].strip("/"): bool(item.get("isdir"))
+            for item in client.list(folder, get_info=True)
+            if item.get("path")
+        }
+        own = _own_path(entries, server_path.strip("/"))
     except Exception as exc:
         on_error(folder, exc)
         return []
-    own = f"{base_path}/{folder}".strip("/")
     out: list[str] = []
-    for item in items:
-        href = (item.get("path") or "").strip("/")
+    for path, is_dir in entries.items():
         # The listed folder comes back as an entry when base_url has a path.
-        if not href or href == own:
+        if path == own:
             continue
-        rel = f"{folder}/{href.rsplit('/', 1)[-1]}".strip("/")
-        if not item.get("isdir"):
+        rel = f"{folder}/{path.rsplit('/', 1)[-1]}".strip("/")
+        if not is_dir:
             out.append(rel)
         elif recursive:
             out.extend(
-                _list_webdav(client, rel, base_path, recursive=True, on_error=on_error)
+                _list_webdav(client, rel, path, recursive=True, on_error=on_error)
             )
     return out
 
@@ -213,6 +240,14 @@ class WebDAVConnector:
             return
 
         def _listing_failed(folder: str, exc: Exception) -> None:
+            if isinstance(exc, _PathsOutsideFolderError):
+                self.db_manager.save_failure(
+                    target_name,
+                    "error",
+                    f"/{folder}: folder not listed (the server answered with paths "
+                    "outside it; check base_url and any proxy that rewrites the path)",
+                )
+                return
             # Never str(exc): the library puts the response body in it.
             code = getattr(exc, "code", None)
             reason, status = "unreachable", ""
@@ -230,7 +265,7 @@ class WebDAVConnector:
         files = _list_webdav(
             client,
             path_in_share,
-            unquote(urlsplit(base_url).path),
+            f"{unquote(urlsplit(base_url).path)}/{path_in_share}",
             recursive=recursive,
             on_error=_listing_failed,
         )
