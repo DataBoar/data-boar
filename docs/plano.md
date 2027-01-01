@@ -341,3 +341,5 @@ Exigências do operador para o upload (13/dez): efêmero, destruição de tudo, 
 | 5.53 | CI: Ansible syntax-check falha com galaxy.ansible.com 503 (sem retry) | #2670 | Entregue (PR #2684) | backend |
 | 5.54 | Follow-ups da revisão do PR #2625: branch protection docs, SARIF URI, GIL gate, testes da matriz | #2671 | Não iniciada | backend |
 | 5.55 | Homebrew: `brew install` falha no macOS (cbor2 Mach-O header padding) | #2156 | Não iniciada | backend |
+| 5.56 | Ciclo de vida do scan: CLI e API pelo mesmo caminho | #2685 | No PR #2719 | backend |
+| 5.57 | `check-all.sh` sai 0 quando o bats falha | #2687 | No PR #2719 | backend |

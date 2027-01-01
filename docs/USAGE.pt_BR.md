@@ -1786,7 +1786,7 @@ report:
 
 api:
   port: 8088
-  workers: 1       # workers do uvicorn; 1 = mínimo, 2+ para tráfego concorrente na API
+  workers: 1       # só 1 é suportado; um valor maior gera um aviso e roda com 1
   # Opcional: liga o endpoint de varredura de texto pré-LLM (POST /scan-text). Desligado por padrão.
   # scan_text: true
   # Opcional: caminhos PEM do HTTPS (iguais a --https-cert-file / --https-key-file)
