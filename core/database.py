@@ -953,12 +953,12 @@ class LocalDBManager:
         finally:
             session.close()
 
-    def webauthn_list_credentials(self) -> list[dict[str, object]]:
+    def webauthn_list_credentials(self) -> list[dict[str, Any]]:
         """Return all credentials for authentication allowCredentials."""
         session = self._session_factory()
         try:
             rows = session.query(WebAuthnCredential).all()
-            out: list[dict[str, object]] = []
+            out: list[dict[str, Any]] = []
             for r in rows:
                 out.append(
                     {

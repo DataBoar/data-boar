@@ -117,7 +117,7 @@ class TestChordLikeTokenizerRedosRegression(unittest.TestCase):
             "Keep module-level _CHORD_SUFFIX_ATOMS for auditable linear suffix matching.",
         )
         self.assertGreater(
-            len(atoms), 5, "Suffix atom table should cover major chord families."
+            len(atoms or ()), 5, "Suffix atom table should cover major chord families."
         )
 
 

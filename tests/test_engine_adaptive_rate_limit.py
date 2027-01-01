@@ -124,7 +124,9 @@ def test_engine_adaptive_throttler_ceiling_uses_clamped_max_workers(
 
     captured: list[int] = []
 
-    real_init = None
+    from core import throttler as throttler_mod
+
+    real_init = throttler_mod.BoarThrottler.__init__
 
     def _spy_init(self, *, target_latency_ms=200.0, max_workers=10, **kwargs):
         captured.append(int(max_workers))
@@ -135,9 +137,6 @@ def test_engine_adaptive_throttler_ceiling_uses_clamped_max_workers(
             **kwargs,
         )
 
-    from core import throttler as throttler_mod
-
-    real_init = throttler_mod.BoarThrottler.__init__
     monkeypatch.setattr(throttler_mod.BoarThrottler, "__init__", _spy_init)
     eng._run_audit_targets()
     assert captured == [2]

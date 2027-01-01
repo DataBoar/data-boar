@@ -187,6 +187,7 @@ def test_authentication_verify_sets_strict_twelve_hour_cookie(
     client.get("/health")
     cfg = yaml.safe_load(Path(routes_mod._config_path).read_text(encoding="utf-8"))
     wa = webauthn_block(cfg)
+    assert wa is not None
     uid = user_id_bytes(wa)
     credential_id = b"unit-test-credential-id-32bytes!!"
     dbm = routes_mod._get_engine().db_manager
