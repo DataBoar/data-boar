@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -921,6 +922,20 @@ def test_ci_yml_has_windows_test_job() -> None:
     ]
     assert pytest_steps, "Windows job must have a pytest step"
     assert pytest_steps[0].get("shell") == "bash"
+
+
+@pytest.mark.parametrize("job", ["test", "test-extras", "test-windows"])
+def test_ci_yml_runs_the_suite_in_parallel(job: str) -> None:
+    """#2584: in series, the Windows job reached its time limit."""
+    jobs = _load_workflow("ci.yml").get("jobs") or {}
+    suite = [
+        line
+        for run in _ci_step_run_texts(jobs[job])
+        for line in run.splitlines()
+        if "pytest -v" in line
+    ]
+    assert suite
+    assert all("-n auto --dist loadfile" in line for line in suite)
 
 
 def test_claude_workflow_token_permissions() -> None:

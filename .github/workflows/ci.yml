@@ -129,12 +129,13 @@ jobs:
 
       - name: Run tests
         if: matrix.python-version != '3.13'
-        run: uv run pytest -v -W error
+        # One worker per CPU; each test file runs whole in one worker (#2584).
+        run: uv run pytest -v -W error -n auto --dist loadfile
         # addopts in pyproject.toml also set -W error; explicit in CI so tests pass without warnings.
 
       - name: Run tests with coverage (Python 3.13 → Sonar, #1719)
         if: matrix.python-version == '3.13'
-        run: uv run pytest -v -W error --cov --cov-report=xml
+        run: uv run pytest -v -W error -n auto --dist loadfile --cov --cov-report=xml
 
       - name: Upload coverage.xml for Sonar
         if: matrix.python-version == '3.13'
@@ -203,7 +204,7 @@ jobs:
         # optional Python extras only. If Maestro guards should run in CI, add
         # a separate opt-in job — do not hang it off test-extras.
         run: |
-          uv run pytest -v -W error -ra --tb=short --junitxml=extras-junit.xml \
+          uv run pytest -v -W error -n auto --dist loadfile -ra --tb=short --junitxml=extras-junit.xml \
             --ignore=tests/test_maestro_scripts.py \
             --ignore=tests/test_dl_backend_ci.py \
             --ignore=tests/test_sql_image_blob_lab_live.py \
@@ -430,7 +431,7 @@ jobs:
       - name: Run tests
         # bash avoids pwsh console CTRL_C quirks seen with sklearn on windows-latest.
         shell: bash
-        run: uv run --python ${{ matrix.python-version }} pytest -v -W error --tb=short
+        run: uv run --python ${{ matrix.python-version }} pytest -v -W error --tb=short -n auto --dist loadfile
         # Same warning posture as Linux test job.
 
       - name: Native pip install smoke
