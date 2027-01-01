@@ -163,14 +163,14 @@ def test_otel_logger_provider_and_stdlib_bridge(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """#1529: when otel extra is installed, enable path wires LoggerProvider + root handler."""
-    pytest.importorskip("opentelemetry.sdk._logs")
+    pytest.importorskip("opentelemetry.sdk.logs")
     pytest.importorskip("opentelemetry.instrumentation.logging.handler")
 
     import logging
 
-    from opentelemetry._logs import get_logger_provider
+    from opentelemetry.logs import get_logger_provider
     from opentelemetry.instrumentation.logging.handler import LoggingHandler
-    from opentelemetry.sdk._logs import LoggerProvider
+    from opentelemetry.sdk.logs import LoggerProvider
 
     monkeypatch.setenv("DATA_BOAR_OTEL_ENABLED", "1")
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4317")
