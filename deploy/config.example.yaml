@@ -15,7 +15,7 @@ report:
 
 api:
   port: 8088
-  # workers: 1   # 1 = minimal footprint; 2+ if you need more concurrent API traffic (I/O-bound)
+  # workers: 1   # only 1 is supported; run separate instances to scale
   # Optional Phase 1a: WebAuthn JSON under /auth/webauthn/ (FIDO2/passkeys). Default off.
   # Set DATA_BOAR_WEBAUTHN_TOKEN_SECRET (or token_secret_from_env) before start; align origin/rp_id with HTTPS URL.
   # webauthn:

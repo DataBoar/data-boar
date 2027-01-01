@@ -157,6 +157,20 @@ def _is_sql_connector_class(connector_class: type[Any]) -> bool:
     )
 
 
+def _target_has_checkpoints(target: dict[str, Any]) -> bool:
+    """True when the target's connector keeps per-file/per-table checkpoints and
+    replaces its own findings on resume: filesystem/NFS trees and SQL/Snowflake
+    tables (#2685)."""
+    if target.get("type") in _INTRA_TARGET_POOL_TYPES:
+        return True
+    resolved = connector_for_target(target)
+    if not resolved:
+        return False
+    # SQLConnector and SnowflakeConnector checkpoint tables; they happen to be the
+    # same classes that take a SamplingPolicy (see _CONNECTOR_SAMPLING_POLICY_BASES).
+    return issubclass(resolved[0], _CONNECTOR_SAMPLING_POLICY_BASES)
+
+
 class AuditEngine:
     def __init__(
         self,
@@ -228,6 +242,7 @@ class AuditEngine:
         self._crypto_signals: list[tuple[str, set[StrongCryptoSignal]]] = []
         # Declarative sampling / SRE posture for API ``audit_log`` (refreshed after each scan).
         self._scan_audit_log: dict[str, Any] | None = None
+        self._targets_not_run: dict[int, dict[str, Any]] = {}
         self._scan_progress = scan_progress_from_config(config)
         self._target_seq = 0
         self._target_seq_lock = threading.Lock()
@@ -314,6 +329,104 @@ class AuditEngine:
             return dict(self._scan_audit_log)
         return build_scan_audit_log(self.config)
 
+    def prepare_run(self) -> None:
+        """
+        Checks and caps every scan needs before it runs, whatever starts it.
+
+        Creates the output directories, applies the licensing gate and clamps
+        ``_max_workers`` (#551, #856). CLI (``start_audit``) and API call this same
+        method. Raises ``OSError`` or ``LicenseBlockedError``.
+        """
+        from core.output_paths import OutputPathError, ensure_config_output_directories
+
+        try:
+            ensure_config_output_directories(self.config, sqlite_path=self.db_path)
+        except OutputPathError as e:
+            raise OSError(str(e)) from e
+
+        from core.licensing import LicenseBlockedError, get_license_guard
+
+        guard = get_license_guard(self.config)
+        guard.reevaluate()
+        if not guard.allows_scan():
+            c = guard.context
+            raise LicenseBlockedError(
+                c.state,
+                f"Licensing blocks scan: state={c.state} detail={c.detail}",
+            )
+
+        # #551: licensing worker cap — effective = min(scan.max_workers, tier cap).
+        # Enforced mode only (open mode returns None = no cap). Fail-soft: a cap
+        # resolution error must never abort a scan the license gate already
+        # allowed — warn and run uncapped instead.
+
+        try:
+            cap = guard.worker_cap()
+        except Exception as e:  # noqa: BLE001
+            logging.getLogger(__name__).warning(
+                "Licensing worker cap resolution failed (fail-soft, no cap): %s", e
+            )
+            cap = None
+        if cap is not None and self._max_workers > cap:
+            from core.licensing.audit import audit_enforcement_event
+
+            c = guard.context
+            audit_enforcement_event(
+                "workers_clamped",
+                mode=c.mode,
+                state=c.state,
+                allowed=False,
+                detail=f"requested={self._max_workers} cap={cap}",
+                level=logging.WARNING,
+            )
+            self._max_workers = cap
+
+        # #856: open-mode worker clamp (behaviour-critical — part of the
+        # integrity manifest; removing this block tints the build -alpha).
+        # Open mode runs at most OPEN_MODE_WORKER_CAP parallel workers; paid
+        # tiers raise the ceiling via licensing (#551 above).
+        if guard.context.mode != "enforced":
+            from core.integrity_anchor import OPEN_MODE_WORKER_CAP
+            from core.licensing.audit import audit_enforcement_event
+
+            if self._max_workers > OPEN_MODE_WORKER_CAP:
+                audit_enforcement_event(
+                    "workers_clamped",
+                    mode=guard.context.mode,
+                    state=guard.context.state,
+                    allowed=False,
+                    detail=(
+                        f"requested={self._max_workers} "
+                        f"cap={OPEN_MODE_WORKER_CAP} (open-mode clamp #856)"
+                    ),
+                    level=logging.WARNING,
+                )
+                self._max_workers = OPEN_MODE_WORKER_CAP
+
+    def open_session(
+        self,
+        *,
+        tenant_name: str | None = None,
+        technician_name: str | None = None,
+        jurisdiction_hint: bool = False,
+        targets: list[dict[str, Any]] | None = None,
+    ) -> str:
+        """Create the session row (with its scope hash), make it current, return its id.
+
+        ``targets`` replaces the configured targets for a one-off run.
+        """
+        scope = self.config if targets is None else {**self.config, "targets": targets}
+        session_id = new_session_id()
+        self.db_manager.set_current_session_id(session_id)
+        self.db_manager.create_session_record(
+            session_id,
+            tenant_name=tenant_name,
+            technician_name=technician_name,
+            config_scope_hash=_compute_config_scope_hash(scope),
+            jurisdiction_hint=jurisdiction_hint,
+        )
+        return session_id
+
     def start_audit(
         self,
         tenant_name: str | None = None,
@@ -325,81 +438,17 @@ class AuditEngine:
         Run audit for all targets (sequential or parallel). Returns session_id (UUID + timestamp).
 
         ``resume_session_id`` (#1330): reuse an existing session, skip SQL/Snowflake
-        tables already marked completed. In a **completed** session only the targets
-        with a table that could not be fully read run again; without one it is a safe
-        no-op (no target run). Unknown ids raise ``ValueError``.
+        tables already marked completed. In a session that ended (``completed`` or
+        ``completed_errors``) only the targets that failed or were not fully read run
+        again; without one it is a safe no-op (no target run). Unknown ids raise
+        ``ValueError``.
         """
-        from core.output_paths import OutputPathError, ensure_config_output_directories
-
         if not self.try_claim_running():
             raise RuntimeError("Audit already in progress.")
         # True until _run_audit_targets takes ownership of the slot (its finally).
         slot_owned_here = True
         try:
-            try:
-                ensure_config_output_directories(self.config, sqlite_path=self.db_path)
-            except OutputPathError as e:
-                raise OSError(str(e)) from e
-
-            from core.licensing import LicenseBlockedError, get_license_guard
-
-            guard = get_license_guard(self.config)
-            guard.reevaluate()
-            if not guard.allows_scan():
-                c = guard.context
-                raise LicenseBlockedError(
-                    c.state,
-                    f"Licensing blocks scan: state={c.state} detail={c.detail}",
-                )
-
-            # #551: licensing worker cap — effective = min(scan.max_workers, tier cap).
-            # Enforced mode only (open mode returns None = no cap). Fail-soft: a cap
-            # resolution error must never abort a scan the license gate already
-            # allowed — warn and run uncapped instead.
-
-            try:
-                cap = guard.worker_cap()
-            except Exception as e:  # noqa: BLE001
-                logging.getLogger(__name__).warning(
-                    "Licensing worker cap resolution failed (fail-soft, no cap): %s", e
-                )
-                cap = None
-            if cap is not None and self._max_workers > cap:
-                from core.licensing.audit import audit_enforcement_event
-
-                c = guard.context
-                audit_enforcement_event(
-                    "workers_clamped",
-                    mode=c.mode,
-                    state=c.state,
-                    allowed=False,
-                    detail=f"requested={self._max_workers} cap={cap}",
-                    level=logging.WARNING,
-                )
-                self._max_workers = cap
-
-            # #856: open-mode worker clamp (behaviour-critical — part of the
-            # integrity manifest; removing this block tints the build -alpha).
-            # Open mode runs at most OPEN_MODE_WORKER_CAP parallel workers; paid
-            # tiers raise the ceiling via licensing (#551 above).
-            if guard.context.mode != "enforced":
-                from core.integrity_anchor import OPEN_MODE_WORKER_CAP
-                from core.licensing.audit import audit_enforcement_event
-
-                if self._max_workers > OPEN_MODE_WORKER_CAP:
-                    audit_enforcement_event(
-                        "workers_clamped",
-                        mode=guard.context.mode,
-                        state=guard.context.state,
-                        allowed=False,
-                        detail=(
-                            f"requested={self._max_workers} "
-                            f"cap={OPEN_MODE_WORKER_CAP} (open-mode clamp #856)"
-                        ),
-                        level=logging.WARNING,
-                    )
-                    self._max_workers = OPEN_MODE_WORKER_CAP
-
+            self.prepare_run()
             if resume_session_id:
                 status = self.db_manager.get_session_status(resume_session_id)
                 if status is None:
@@ -408,25 +457,26 @@ class AuditEngine:
                         "(#1330)."
                     )
                 self.db_manager.set_current_session_id(resume_session_id)
-                pending_targets: set[str] | None = None
-                if status == "completed":
-                    pending_targets = (
+                targets = list(self.config.get("targets") or [])
+                retry = status in ("completed", "completed_errors")
+                if retry:
+                    unread = (
                         self.db_manager.list_targets_with_pending_sql_tables()
+                        | self.db_manager.failed_target_names(resume_session_id)
                     )
-                    if not pending_targets:
+                    targets = [
+                        t for t in targets if _checkpoint_target_name(t) in unread
+                    ]
+                    if not targets:
                         return resume_session_id
                 self.db_manager.reopen_session_for_resume(resume_session_id)
+                self._clear_targets_for_resume(targets)
                 slot_owned_here = False
-                self._run_audit_targets(only=pending_targets)
+                self._run_audit_targets(targets, retry=retry)
                 return resume_session_id
-            session_id = new_session_id()
-            self.db_manager.set_current_session_id(session_id)
-            scope_hash = _compute_config_scope_hash(self.config)
-            self.db_manager.create_session_record(
-                session_id,
+            session_id = self.open_session(
                 tenant_name=tenant_name,
                 technician_name=technician_name,
-                config_scope_hash=scope_hash,
                 jurisdiction_hint=jurisdiction_hint,
             )
             slot_owned_here = False
@@ -516,22 +566,44 @@ class AuditEngine:
                         time.sleep(cool)
         return final_status
 
-    def _run_audit_targets(self, only: set[str] | None = None) -> None:
-        """Run all targets, or just those named in *only*.
+    def _clear_targets_for_resume(self, targets: list[dict[str, Any]]) -> None:
+        """Drop what *targets* left in the session, once per name, before any runs.
 
-        Caller must set session_id and create_session_record before.
+        Targets may share a name: clearing inside each run would drop the findings
+        the previous one has just saved (#2685).
+        """
+        checkpointed: dict[str, bool] = {}
+        for target in targets:
+            name = _checkpoint_target_name(target)
+            checkpointed[name] = checkpointed.get(name, False) or (
+                _target_has_checkpoints(target)
+            )
+        for name, keeps_findings in checkpointed.items():
+            self.db_manager.clear_target_artifacts(
+                name, clear_findings=not keeps_findings
+            )
+
+    def _run_audit_targets(
+        self, targets: list[dict[str, Any]] | None = None, *, retry: bool = False
+    ) -> None:
+        """Run *targets* (default: all configured); caller must open the session before.
+
+        ``retry``: *targets* are the unread ones of a session that had ended. If this
+        run is interrupted, those not read again stay recorded as failed, so the next
+        resume returns to them only.
         """
         with self._run_gate:
             self._is_running = True
         session_id = self.db_manager.current_session_id
-        targets = self.config.get("targets", [])
-        if only is not None:
-            targets = [t for t in targets if _checkpoint_target_name(t) in only]
+        run_targets: list[dict[str, Any]] = (
+            targets if targets is not None else self.config.get("targets", [])
+        )
         self._target_seq = 0
         self._intra_target_workers = _intra_target_worker_budget(
-            self._max_workers, len(targets)
+            self._max_workers, len(run_targets)
         )
-        self._scan_progress.start_run(len(targets))
+        self._scan_progress.start_run(len(run_targets))
+        self._targets_not_run = {id(t): t for t in run_targets}
         final_status = "completed"
         from core.licensing import get_license_guard
 
@@ -539,15 +611,15 @@ class AuditEngine:
         guard.scan_started(session_id)
         try:
             if self._adaptive_rate_limit:
-                final_status = self._run_audit_targets_adaptive(targets)
+                final_status = self._run_audit_targets_adaptive(run_targets)
             elif self._max_workers <= 1:
-                for target in targets:
+                for target in run_targets:
                     self._run_target(target)
             else:
                 with ThreadPoolExecutor(
-                    max_workers=min(self._max_workers, len(targets) or 1)
+                    max_workers=min(self._max_workers, len(run_targets) or 1)
                 ) as ex:
-                    futures = {ex.submit(self._run_target, t): t for t in targets}
+                    futures = {ex.submit(self._run_target, t): t for t in run_targets}
                     for fut in as_completed(futures):
                         try:
                             fut.result()
@@ -559,6 +631,9 @@ class AuditEngine:
                                 session_id=session_id,
                             )
                             final_status = "completed_errors"
+            # Connectors record their own failures and return normally.
+            if session_id and self.db_manager.failed_target_names(session_id):
+                final_status = "completed_errors"
         except KeyboardInterrupt:
             # Ctrl+C / SIGTERM→KeyboardInterrupt: terminal "interrupted", not orphan running (#1251).
             final_status = "interrupted"
@@ -569,10 +644,14 @@ class AuditEngine:
             from core.scan_audit_log import build_scan_audit_log
 
             self._scan_audit_log = build_scan_audit_log(self.config)
-            if only is not None:
-                # Every other target is done. What is still missing stays in the table
-                # checkpoints; another status would make the next resume run them all.
-                final_status = "completed"
+            if retry and final_status == "interrupted":
+                for target in list(self._targets_not_run.values()):
+                    self.db_manager.save_failure(
+                        _checkpoint_target_name(target),
+                        "error",
+                        "Resume interrupted before this target was read again.",
+                    )
+                final_status = "completed_errors"
             if session_id:
                 self.db_manager.finish_session(session_id, final_status)
 
@@ -596,6 +675,7 @@ class AuditEngine:
             )
         try:
             self._run_target_inner(target)
+            self._targets_not_run.pop(id(target), None)
         finally:
             self._scan_progress.end_target(target_name_for_progress)
 

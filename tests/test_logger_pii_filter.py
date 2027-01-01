@@ -61,7 +61,8 @@ EXPECTED_STR_E_COUNTS: Counter[tuple[str, str, str]] = Counter(
         ("core/engine.py", "_compute_config_scope_hash", "inert"): 1,
         # The text of _ConnectError is always one of two fixed reasons.
         ("core/itsm_outbound.py", "_call_with_retry", "inert"): 1,
-        ("core/engine.py", "start_audit", "inert"): 1,
+        # Moved from start_audit: CLI and API share prepare_run (#2685). Still a re-raise.
+        ("core/engine.py", "prepare_run", "inert"): 1,
         ("core/findings_sink.py", "push_session_to_sink", "inert"): 1,
         ("core/findings_sink.py", "maybe_push_findings_sink", "persist"): 1,
         (

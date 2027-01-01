@@ -813,7 +813,9 @@ def test_rc_sentinel_golden_luhn_pan_tab_and_nbsp_still_credit_card() -> None:
         )
 
 
-def _write_mongo_failure_db(path: Path, *, session_id: str, reason: str) -> None:
+def _write_mongo_failure_db(
+    path: Path, *, session_id: str, reason: str, status: str = "completed_errors"
+) -> None:
     """RC v2 session with filesystem evidence and one Lab_Mongo scan_failures row."""
     conn = sqlite3.connect(str(path))
     try:
@@ -850,7 +852,7 @@ def _write_mongo_failure_db(path: Path, *, session_id: str, reason: str) -> None
         ts = datetime.now(timezone.utc).isoformat()
         conn.execute(
             "INSERT INTO scan_sessions VALUES (?, ?, ?)",
-            (session_id, ts, "completed"),
+            (session_id, ts, status),
         )
         for pattern in ("LGPD_CPF", "CREDIT_CARD"):
             conn.execute(
@@ -908,6 +910,23 @@ def test_unreachable_mongo_with_closed_probe_still_skips(
     cfg, spec = _shipped_v2_paths(tmp_path)
     db = tmp_path / "sentinel.db"
     _write_mongo_failure_db(db, session_id="sess-91-down", reason="unreachable")
+    assert sentinel_mod._check_findings_sentinel(cfg, spec, db) == []
+
+
+def test_completed_errors_session_is_valid_sentinel_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2685: a session with an unreachable optional connector now ends as
+    ``completed_errors``; the sentinel must still treat it as a legitimate SKIP."""
+    monkeypatch.setattr(sentinel_mod, "_probe_reachable", _mongo_port_closed)
+    cfg, spec = _shipped_v2_paths(tmp_path)
+    db = tmp_path / "sentinel.db"
+    _write_mongo_failure_db(
+        db,
+        session_id="sess-91-down-ce",
+        reason="unreachable",
+        status="completed_errors",
+    )
     assert sentinel_mod._check_findings_sentinel(cfg, spec, db) == []
 
 

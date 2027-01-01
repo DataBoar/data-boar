@@ -363,14 +363,14 @@ def _print_session_diff(result: dict[str, Any]) -> None:
     db = result["database"]
     fs = result["filesystem"]
     db_target_names: set[str] = set()
-    for bucket in (db["new"], db["resolved"]):
+    for bucket in (db["new"], db["resolved"], db["unread"]):
         for f in bucket.values():
             db_target_names.add(f.target_name or "")
     for _k, (fa, _fb) in db["changed"].items():
         db_target_names.add(fa.target_name or "")
 
     fs_target_names: set[str] = set()
-    for bucket in (fs["new"], fs["resolved"]):
+    for bucket in (fs["new"], fs["resolved"], fs["unread"]):
         for f in bucket.values():
             fs_target_names.add(f.target_name or "")
     for _k, (fa, _fb) in fs["changed"].items():
@@ -399,6 +399,9 @@ def _print_session_diff(result: dict[str, Any]) -> None:
         col = f.column_name or ""
         loc = ".".join(p for p in (schema, table, col) if p)
         print(f"  RESOLVED  {f.target_name}  {loc}  (was {f.sensitivity_level})")
+    for f in db["unread"].values():
+        loc = ".".join(p for p in (f.schema_name, f.table_name, f.column_name) if p)
+        print(f"  NOT READ  {f.target_name}  {loc}  (was {f.sensitivity_level})")
     for _k, (fa, fb) in db["changed"].items():
         schema = fa.schema_name or ""
         table = fa.table_name or ""
@@ -423,6 +426,9 @@ def _print_session_diff(result: dict[str, Any]) -> None:
         fname = f.file_name or ""
         label = f"{path}  {fname}".strip()
         print(f"  RESOLVED  {f.target_name}  {label}  (was {f.sensitivity_level})")
+    for f in fs["unread"].values():
+        label = f"{f.path or ''}  {f.file_name or ''}".strip()
+        print(f"  NOT READ  {f.target_name}  {label}  (was {f.sensitivity_level})")
     for _k, (fa, fb) in fs["changed"].items():
         path = fa.path or ""
         fname = fa.file_name or ""
@@ -440,6 +446,12 @@ def _print_session_diff(result: dict[str, Any]) -> None:
         f"\nSummary: {n_new} new ({n_new_high} HIGH), "
         f"{n_resolved} resolved, {n_changed} severity change(s)."
     )
+    n_unread = len(db["unread"]) + len(fs["unread"])
+    if n_unread:
+        print(
+            f"{n_unread} finding(s) not verified: the target failed or was only "
+            f"partly read in {session_b}, so they are not counted as resolved."
+        )
 
 
 def _run_session_diff_cli(
@@ -953,8 +965,8 @@ def main() -> None:
         help=(
             "Resume an interrupted SQL/Snowflake scan session (UUID): skip tables "
             "already completed in that session, continue the rest (#1330). "
-            "In a completed session only tables that were not fully read are "
-            "scanned again; without one it is a no-op. "
+            "In a session that ended only the targets that failed or were not "
+            "fully read run again; without one it is a no-op. "
             "Incompatible with --plan, --web, --reset-data, --diff, and --validate-config."
         ),
     )
@@ -2308,7 +2320,14 @@ def main() -> None:
             sys.exit(2)
         # An explicit --port wins; config loading already defaults api.port to 8088.
         port = api_cfg.get("port", 8088) if args.port is None else args.port
-        workers = int(api_cfg.get("workers", 1))
+        if int(api_cfg.get("workers", 1)) > 1:
+            # The scan slot, /status and the rate limiters live in this process.
+            print(
+                "WARNING: api.workers > 1 is not supported; the dashboard runs with 1 "
+                "process. Use separate instances to scale.",
+                file=sys.stderr,
+                flush=True,
+            )
         host = resolve_api_host(config, cli_host=args.host)
         try:
             served_config = resolve_served_config_path(
@@ -2463,7 +2482,7 @@ def main() -> None:
         uvicorn_kwargs: dict[str, Any] = {
             "host": host,
             "port": port,
-            "workers": workers,
+            "workers": 1,
         }
         if ssl_ctx is not None:
             # uvicorn>=0.52 removed run(..., ssl=ctx); keep TLS>=1.2 via factory.

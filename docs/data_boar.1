@@ -230,7 +230,7 @@ Cannot be combined with
 .TP
 .B \-\-resume
 .I SESSION
-Resume an interrupted SQL/Snowflake scan: skip tables already completed in that session UUID, continue the rest (#1330). In a completed session only tables that were not fully read are scanned again; without one it is a no\-op. Cannot be combined with
+Resume an interrupted SQL/Snowflake scan: skip tables already completed in that session UUID, continue the rest (#1330). In a session that ended (completed or completed_errors) only the targets that failed or were not fully read run again; without one it is a no\-op. Cannot be combined with
 .BR \-\-plan ", " \-\-web ", " \-\-reset\-data ", " \-\-validate\-config ", " \-\-diff ", or " \-\-prefilter\-status .
 .
 .TP
@@ -297,7 +297,7 @@ Cannot be combined with
 .
 .TP
 .B \-\-diff SESSION_A SESSION_B
-Compare findings between two scan sessions (UUIDs) in the configured SQLite database. Prints new, resolved, and severity\-changed rows to stdout. Use
+Compare findings between two scan sessions (UUIDs) in the configured SQLite database. Prints new, resolved, and severity\-changed rows to stdout. Findings of a target that failed in SESSION_B are printed as NOT READ, not as resolved. Use
 .BR \-\-fail\-on\-new\-high
 with
 .BR \-\-diff

@@ -489,7 +489,7 @@ def _safe_report_path_for_heatmap(engine) -> tuple[Path, str] | None:
                 sid = sessions[0]["session_id"]
         if not sid:
             return None
-        path = engine.generate_final_reports(sid)
+        path = _generate_report_serialized(engine, sid)
         safe_report_path = _safe_report_output_path(path, engine) if path else None
     if not safe_report_path:
         return None
@@ -607,14 +607,20 @@ if not Path(_config_path).exists():
     _config_path = "config.yaml"
 _config = None
 _audit_engine = None
+# True when the config changed while ``_audit_engine`` was scanning (see _get_engine).
+_audit_engine_stale = False
+# Report generation uses pyplot (not thread-safe) and fixed file names per session.
+_report_lock = threading.Lock()
 
 
 def use_validated_config_path(path: str) -> None:
     """Point the API at the config file ``main.py`` already validated (#2091)."""
-    global _config_path, _config, _audit_engine, _scan_text_rate_limiter
+    global _config_path, _config, _audit_engine, _audit_engine_stale
+    global _scan_text_rate_limiter
     _config_path = path
     _config = None
     _audit_engine = None
+    _audit_engine_stale = False
     # The /scan-text limiter caches scan_text_per_minute: rebuild it with the new config.
     _scan_text_rate_limiter = None
 
@@ -674,7 +680,10 @@ scan:
 
 
 def _save_config_yaml(yaml_content: str) -> None:
-    """Validate and save config file; reset in-memory config and engine so next request reloads."""
+    """Validate and save config file; reset in-memory config and engine so next request reloads.
+
+    A running scan keeps its engine (and the run slot) until it finishes.
+    """
     from config.loader import normalize_config
     from core.licensing.guard import reset_license_guard_for_tests
 
@@ -688,9 +697,12 @@ def _save_config_yaml(yaml_content: str) -> None:
         raise ValueError(f"Invalid YAML or config: {e}") from e
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(yaml_content, encoding="utf-8")
-    global _config, _audit_engine, _scan_text_rate_limiter
+    global _config, _audit_engine, _audit_engine_stale, _scan_text_rate_limiter
     _config = None
-    _audit_engine = None
+    if _audit_engine is not None and _audit_engine.is_running:
+        _audit_engine_stale = True
+    else:
+        _audit_engine = None
     # The /scan-text limiter caches scan_text_per_minute: rebuild it with the saved config.
     _scan_text_rate_limiter = None
     reset_license_guard_for_tests()
@@ -826,7 +838,10 @@ def _get_config():
 
 
 def _get_engine():
-    global _audit_engine
+    global _audit_engine, _audit_engine_stale
+    if _audit_engine_stale and not (_audit_engine and _audit_engine.is_running):
+        _audit_engine = None
+        _audit_engine_stale = False
     if _audit_engine is None:
         from core.engine import AuditEngine
         from core.licensing.guard import get_license_guard
@@ -868,6 +883,29 @@ def _raise_if_license_blocks_scan() -> None:
             "detail": c.detail,
         },
     )
+
+
+def _prepare_run_or_http_error(engine) -> None:
+    """Run the engine's own pre-scan checks (same as the CLI) and map errors to HTTP."""
+    from core.licensing import LicenseBlockedError
+
+    try:
+        engine.prepare_run()
+    except LicenseBlockedError as exc:
+        raise HTTPException(
+            status_code=403, detail="Scan blocked by licensing policy."
+        ) from exc
+    except OSError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Scan output directories are not usable. Check report.output_dir and sqlite_path.",
+        ) from exc
+
+
+def _generate_report_serialized(engine, session_id: str, **kwargs: Any) -> str | None:
+    """Generate a report, one at a time. Blocking: call it from the threadpool."""
+    with _report_lock:
+        return engine.generate_final_reports(session_id, **kwargs)
 
 
 def _raise_if_feature_blocked(feature: str) -> None:
@@ -1720,19 +1758,16 @@ async def start_scan(
     try:
         # Global rate limiting (DB-backed) to avoid accidental DoS from repeated scans
         _check_rate_limit(source="scan")
-        from core.session import new_session_id
+        _prepare_run_or_http_error(engine)
         from core.validation import sanitize_tenant_technician
 
-        session_id = new_session_id()
         tenant = sanitize_tenant_technician((body.tenant if body else None) or None)
         technician = sanitize_tenant_technician(
             (body.technician if body else None) or None
         )
         jh = bool(body and body.jurisdiction_hint)
         vc = bool(body and body.validate_crypto)
-        engine.db_manager.set_current_session_id(session_id)
-        engine.db_manager.create_session_record(
-            session_id,
+        session_id = engine.open_session(
             tenant_name=tenant,
             technician_name=technician,
             jurisdiction_hint=jh,
@@ -1924,12 +1959,17 @@ async def download_report(format: str = Query("xlsx")):
     if not safe_path or Path(safe_path).suffix.lower() != f".{fmt}":
         sid = engine.db_manager.current_session_id
         if sid:
-            path = engine.generate_final_reports(sid, config=cfg)
+            path = await run_in_threadpool(
+                _generate_report_serialized, engine, sid, config=cfg
+            )
         else:
             sessions = engine.db_manager.list_sessions()
             if sessions:
-                path = engine.generate_final_reports(
-                    sessions[0]["session_id"], config=cfg
+                path = await run_in_threadpool(
+                    _generate_report_serialized,
+                    engine,
+                    sessions[0]["session_id"],
+                    config=cfg,
                 )
             else:
                 path = None
@@ -1956,7 +1996,7 @@ async def download_report(format: str = Query("xlsx")):
 async def download_heatmap():
     """Download last generated heatmap PNG (sensitivity/risk heatmap for the most recent session)."""
     engine = _get_engine()
-    resolved = _safe_report_path_for_heatmap(engine)
+    resolved = await run_in_threadpool(_safe_report_path_for_heatmap, engine)
     if not resolved:
         raise HTTPException(
             status_code=404, detail="Heatmap not available. Run a scan first."
@@ -2225,7 +2265,9 @@ async def download_report_by_session(session_id: str, format: str = Query("xlsx"
 
     engine = _get_engine()
     cfg = config_ensuring_spreadsheet_format(engine.config, fmt)
-    path = engine.generate_final_reports(session_id, config=cfg)
+    path = await run_in_threadpool(
+        _generate_report_serialized, engine, session_id, config=cfg
+    )
     if path:
         candidate = Path(path).with_suffix(f".{fmt}")
         safe = _safe_report_output_path(str(candidate), engine)
@@ -2255,7 +2297,7 @@ async def download_heatmap_by_session(session_id: str):
     """Regenerate report (if needed) and download heatmap PNG for the given session_id."""
     _validate_session_id(session_id)
     engine = _get_engine()
-    path = engine.generate_final_reports(session_id)
+    path = await run_in_threadpool(_generate_report_serialized, engine, session_id)
     if not path or _safe_report_output_path(path, engine) is None:
         raise HTTPException(
             status_code=404,
@@ -2497,10 +2539,9 @@ async def scan_database(config: DatabaseConfig, background_tasks: BackgroundTask
                 "the operator sets it on the matching configured target",
             )
             raise HTTPException(status_code=400, detail=detail) from exc
-        from core.session import new_session_id
+        _prepare_run_or_http_error(engine)
         from core.validation import sanitize_tenant_technician
 
-        session_id = new_session_id()
         tenant = sanitize_tenant_technician(config.tenant)
         technician = sanitize_tenant_technician(config.technician)
         jh_db = bool(config.jurisdiction_hint)
@@ -2517,30 +2558,17 @@ async def scan_database(config: DatabaseConfig, background_tasks: BackgroundTask
             engine.config["report"]["jurisdiction_hints"]["enabled"] = True
         if vc_db:
             engine.config.setdefault("scan", {})["validate_crypto"] = True
-        engine.db_manager.set_current_session_id(session_id)
-        engine.db_manager.create_session_record(
-            session_id,
+        session_id = engine.open_session(
             tenant_name=tenant,
             technician_name=technician,
             jurisdiction_hint=jh_db,
+            targets=[target],
         )
 
-        from core.licensing import get_license_guard
-
-        guard = get_license_guard(cfg_snap)
-
         def run_one_target():
-            status = "completed"
-            guard.scan_started(session_id)
             try:
-                engine._run_target(target)
-            except KeyboardInterrupt:
-                status = "interrupted"
-                raise
+                engine._run_audit_targets([target])
             finally:
-                guard.scan_finished()
-                engine.clear_running()
-                engine.db_manager.finish_session(session_id, status)
                 if jh_db:
                     engine.config.setdefault("report", {}).setdefault(
                         "jurisdiction_hints", {}

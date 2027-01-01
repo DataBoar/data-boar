@@ -338,10 +338,8 @@ See
 .IR docs/USAGE.md .
 .TP
 .B api.workers
-(optional, integer) Number of HTTP server workers (uvicorn).
-Default 1 (minimal footprint); increase to 2-4 for higher concurrent API traffic
-(scans are I/O-bound so extra workers mainly help dashboard responsiveness
-during an active scan). Distinct from
+(optional, integer) Number of HTTP server processes. Only 1 is supported:
+a higher value prints a warning and the dashboard runs with 1. Distinct from
 .BR scan.max_workers
 (parallel scan targets).
 .TP

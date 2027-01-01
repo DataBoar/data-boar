@@ -61,7 +61,7 @@ def test_finished_session_rescans_only_the_table_with_an_unreadable_column(
     try:
         sid = eng.start_audit()
         db = eng.db_manager
-        assert db.get_session_status(sid) == "completed"
+        assert db.get_session_status(sid) == "completed_errors"
         found, in_files, _, failures = db.get_findings(sid)
         columns = sorted((f["table_name"], f["column_name"]) for f in found)
         assert columns == [("t_ok", "bad"), ("t_ok", "good"), ("t_partial", "good")]
@@ -132,7 +132,7 @@ def _unreadable_until_fixed(
     return AuditEngine(config, db_path=str(tmp_path / "audit.db")), broken, stop
 
 
-def test_interrupted_rescan_leaves_the_session_completed(
+def test_interrupted_rescan_returns_only_to_the_unread_target(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Otherwise the next resume would run every target again."""
@@ -142,7 +142,7 @@ def test_interrupted_rescan_leaves_the_session_completed(
         broken[0], stop[0] = False, True
         with pytest.raises(KeyboardInterrupt):
             eng.start_audit(resume_session_id=sid)
-        assert eng.db_manager.get_session_status(sid) == "completed"
+        assert eng.db_manager.get_session_status(sid) == "completed_errors"
 
         stop[0] = False
         ran: list[Any] = []

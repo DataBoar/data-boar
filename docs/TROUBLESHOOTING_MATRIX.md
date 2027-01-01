@@ -223,10 +223,9 @@ scan:
 
 **Fix (API unresponsive):**
 
-```yaml
-api:
-  workers: 2
-```
+`api.workers` above 1 is not supported: it prints a warning and the dashboard
+runs with a single process. Scale horizontally (multiple instances behind a load
+balancer) for concurrent API traffic instead.
 
 Also check: `docker stats data_boar`
 

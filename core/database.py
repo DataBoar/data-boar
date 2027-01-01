@@ -5,6 +5,7 @@ Session id comes from core.session (UUID + timestamp); set via set_current_sessi
 """
 
 import os
+import re
 import socket
 from datetime import UTC, datetime
 from pathlib import Path
@@ -360,6 +361,40 @@ _OBJECT_STORAGE_HINTS: dict[str, str] = {
         "clean result; see the Target coverage sheet and the hints of each reason."
     ),
 }
+
+
+# Reasons that leave a target, or a part of it, unread because of an error. Per-file
+# coverage notes (skipped, limit_reached, archive_*, encrypted_*) are not listed.
+_TARGET_FAILURE_REASONS = frozenset(
+    {
+        "auth_failed",
+        "auth_required",
+        "authentication_failed",
+        "config_error",
+        "download_failed",
+        "error",
+        "extract_failed",
+        "missing_optional_dependency",
+        "not_found",
+        "permission_denied",
+        "protocol_error",
+        "redis_error",
+        "sampling_error",
+        "scope_violation",
+        "size_mismatch",
+        "throttled",
+        "tier_blocked",
+        "timeout",
+        "unknown_connector_type",
+        "unreachable",
+    }
+)
+# Reasons also recorded per file or column, next to items that were read.
+_PER_ITEM_FAILURE_REASONS = frozenset(
+    {"missing_optional_dependency", "permission_denied", "sampling_error"}
+)
+# On a local tree a missing reader affects single files, not the target.
+_LOCAL_TREE_TYPES = frozenset({"filesystem", "nfs"})
 
 
 def failure_hint(reason: str) -> str:
@@ -1717,10 +1752,149 @@ class LocalDBManager:
         finally:
             session.close()
 
-    def save_failure(
-        self, target_name: str, reason: str, details: str | None = None
+    def failed_target_names(self, session_id: str) -> set[str]:
+        """Targets of the session that an error left unread, in full or in part."""
+        session = self._session_factory()
+        try:
+            rows = (
+                session.query(ScanFailure.target_name, ScanFailure.reason)
+                .filter(
+                    ScanFailure.session_id == session_id,
+                    ScanFailure.reason.in_(_TARGET_FAILURE_REASONS),
+                )
+                .distinct()
+                .all()
+            )
+        finally:
+            session.close()
+        origins = self.get_target_origins(session_id) if rows else {}
+        failed: set[str] = set()
+        for target_name, reason in rows:
+            if not target_name:
+                continue
+            origin = origins.get(target_name)
+            if (
+                reason == "missing_optional_dependency"
+                and origin is not None
+                and origin.connector_type in _LOCAL_TREE_TYPES
+            ):
+                continue
+            failed.add(target_name)
+        return failed
+
+    @staticmethod
+    def _failures_to_be_read_again(
+        session: Any, sid: str, target_name: str, failures: list[ScanFailure]
+    ) -> list[ScanFailure]:
+        """Failures of a checkpointed target that its next run records again if they
+        persist. The checkpoint of a file that was denied is voided here: ``chmod``
+        changes neither its mtime nor its size, so the run would skip it.
+        """
+        from core.validation import sanitize_log_text
+
+        files = (
+            session.query(ScanFileCheckpoint)
+            .filter_by(session_id=sid, target_name=target_name)
+            .all()
+            if any(f.reason in _PER_ITEM_FAILURE_REASONS for f in failures)
+            else []
+        )
+        by_label: dict[str, list[ScanFileCheckpoint]] = {}
+        for rec in files:
+            path = sanitize_log_text(rec.abs_path)
+            name = re.split(r"[\\/]", path)[-1]
+            by_label.setdefault(path, []).append(rec)
+            by_label.setdefault(f"{name}: permission denied while reading", []).append(
+                rec
+            )
+        tables_read = tuple(
+            f"{t.schema_name}.{t.table_name}." if t.schema_name else f"{t.table_name}."
+            for t in session.query(ScanTableCheckpoint).filter_by(
+                session_id=sid, target_name=target_name, status="completed"
+            )
+        )
+        again: list[ScanFailure] = []
+        for row in failures:
+            details = row.details or ""
+            if row.reason not in _TARGET_FAILURE_REASONS:
+                continue
+            if row.reason == "permission_denied" and files:
+                denied = by_label.get(details, [])
+                if not denied and ": folder not read (" not in details:
+                    continue
+                for rec in denied:
+                    rec.size = -1
+            elif row.reason in _PER_ITEM_FAILURE_REASONS and files:
+                continue
+            elif row.reason == "sampling_error" and details.startswith(tables_read):
+                continue
+            again.append(row)
+        return again
+
+    def clear_target_artifacts(
+        self,
+        target_name: str,
+        *,
+        clear_findings: bool,
     ) -> None:
+        """Drop *target_name*'s failures (and, when *clear_findings*, findings) from
+        the current session, so a re-scan starts clean on resume (#2685).
+
+        Checkpointed connectors (filesystem/NFS, SQL/Snowflake) replace their own
+        findings, so the caller passes ``clear_findings=False`` for those; the
+        others re-insert everything, so stale rows would duplicate. A checkpointed
+        re-scan skips what was read, so a failure only goes away when its file or
+        table will be read again.
+        """
         sid = self._current_session_id
+        if not sid:
+            return
+        session = self._session_factory()
+        try:
+            failures = (
+                session.query(ScanFailure)
+                .filter(
+                    ScanFailure.session_id == sid,
+                    ScanFailure.target_name == target_name,
+                )
+                .all()
+            )
+            if not clear_findings:
+                failures = self._failures_to_be_read_again(
+                    session, sid, target_name, failures
+                )
+            for row in failures:
+                session.delete(row)
+            if clear_findings:
+                session.query(DatabaseFinding).filter(
+                    DatabaseFinding.session_id == sid,
+                    DatabaseFinding.target_name == target_name,
+                ).delete(synchronize_session=False)
+                session.query(FilesystemFinding).filter(
+                    FilesystemFinding.session_id == sid,
+                    FilesystemFinding.target_name == target_name,
+                ).delete(synchronize_session=False)
+                session.query(ApplicationFinding).filter(
+                    ApplicationFinding.session_id == sid,
+                    ApplicationFinding.target_name == target_name,
+                ).delete(synchronize_session=False)
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def save_failure(
+        self,
+        target_name: str,
+        reason: str,
+        details: str | None = None,
+        *,
+        session_id: str | None = None,
+    ) -> None:
+        """Record a failure for *session_id* (default: the session being scanned)."""
+        sid = session_id or self._current_session_id
         if not sid:
             return
         row = self._failure_row(sid, target_name, reason, details)
@@ -1825,7 +1999,12 @@ class LocalDBManager:
             session.close()
 
     def diff_sessions(self, session_a: str, session_b: str) -> dict[str, Any]:
-        """Return new/resolved/changed findings between two scan sessions."""
+        """Return new/resolved/unread/changed findings between two scan sessions.
+
+        ``unread``: findings of *session_a* missing from *session_b* whose target
+        failed in *session_b*. The target was not re-read, so they are unknown,
+        not resolved.
+        """
         a = (session_a or "").strip()
         b = (session_b or "").strip()
         if not self._session_exists(a):
@@ -1889,9 +2068,14 @@ class LocalDBManager:
         finally:
             session.close()
 
-        def _diff(dict_a: dict, dict_b: dict) -> tuple[dict, dict, dict]:
+        failed_targets = self.failed_target_names(b)
+
+        def _diff(dict_a: dict, dict_b: dict) -> tuple[dict, dict, dict, dict]:
             new = {k: dict_b[k] for k in dict_b if k not in dict_a}
-            resolved = {k: dict_a[k] for k in dict_a if k not in dict_b}
+            missing = {k: dict_a[k] for k in dict_a if k not in dict_b}
+            # Every key starts with the target name.
+            unread = {k: f for k, f in missing.items() if k[0] in failed_targets}
+            resolved = {k: f for k, f in missing.items() if k not in unread}
             changed = {
                 k: (dict_a[k], dict_b[k])
                 for k in dict_a
@@ -1899,11 +2083,11 @@ class LocalDBManager:
                 and (dict_a[k].sensitivity_level or "")
                 != (dict_b[k].sensitivity_level or "")
             }
-            return new, resolved, changed
+            return new, resolved, unread, changed
 
-        db_new, db_resolved, db_changed = _diff(db_a, db_b)
-        fs_new, fs_resolved, fs_changed = _diff(fs_a, fs_b)
-        app_new, app_resolved, app_changed = _diff(app_a, app_b)
+        db_new, db_resolved, db_unread, db_changed = _diff(db_a, db_b)
+        fs_new, fs_resolved, fs_unread, fs_changed = _diff(fs_a, fs_b)
+        app_new, app_resolved, app_unread, app_changed = _diff(app_a, app_b)
 
         new_high_count = sum(
             1
@@ -1919,16 +2103,19 @@ class LocalDBManager:
             "database": {
                 "new": db_new,
                 "resolved": db_resolved,
+                "unread": db_unread,
                 "changed": db_changed,
             },
             "filesystem": {
                 "new": fs_new,
                 "resolved": fs_resolved,
+                "unread": fs_unread,
                 "changed": fs_changed,
             },
             "application": {
                 "new": app_new,
                 "resolved": app_resolved,
+                "unread": app_unread,
                 "changed": app_changed,
             },
             "new_high_count": new_high_count,
