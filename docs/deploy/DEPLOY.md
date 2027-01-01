@@ -145,7 +145,7 @@ In production the main bottlenecks are **network I/O** (database and API targets
 
 - **Memory:** Reservations/requests of **256Mi** and limits of **1Gi** are default. Use at least 256Mi so the process does not get OOM-killed; 1Gi allows report generation (Excel, heatmaps) and concurrent scans. Increase limits if you run many parallel targets or large reports.
 - **CPU:** A small **request** (e.g. 0.25 in Compose, 100m in Kubernetes) helps the scheduler place the container/pod; **CPU limits are left unset or high** so short CPU bursts (e.g. report generation) are not throttled. The workload is I/O-bound, so CPU is not the bottleneck.
-- **api.workers:** Default **1** keeps footprint minimal. Set **2** (or more) in config if you need to serve many concurrent API requests while scans run; each worker is a separate process.
+- **api.workers:** Only **1** is supported, because the scan slot and the status live in the process. A higher value prints a warning and runs with 1. To scale, run separate instances, each with its own SQLite file.
 - **scan.max_workers:** Default **1** (sequential targets). Set **2–4** when you have many targets and want parallel scan threads; I/O (DB/FS) remains the bottleneck, so this improves throughput without requiring much more CPU.
 - **Storage for /data:** Use **fast storage** (SSD, local NVMe) for the volume that holds SQLite and report output; this reduces write latency and speeds up report generation and dashboard reads.
 - **Timeouts:** REST/API connectors use configurable timeouts (see [USAGE.md](../USAGE.md)). Increase them in target config if your network or APIs are slow to avoid false timeouts.

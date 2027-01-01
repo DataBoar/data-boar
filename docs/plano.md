@@ -327,11 +327,19 @@ Exigências do operador para o upload (13/dez): efêmero, destruição de tudo, 
 | 5.38 | Dívida de lint: 2 erros de pyright em connectors/filesystem_connector.py | #2631 | Não iniciada | backend |
 | 5.39 | Desenho: cobertura do pré-limite do leitor ZipCrypto do pptx (conflito D5.29-14 com C4) | #2632 | Não iniciada | backend |
 | 5.40 | Corrigir os erros de pyright do url_guard.py e do test_security.py | #2633 | Não iniciada | backend |
+| 5.41 | python-calamine como extra opcional para ler .xls e .xlsb | #2635 | Não iniciada | backend |
+| 5.42 | Desenho: caso de caixa-preta que alcance o ramo MAX_PLAIN do ODF 1.4 (D5.25-11) | #2636 | Não iniciada | backend |
+| 5.43 | Teste: known_secrets do config_error do Datadog | #2637 | Não iniciada | qa |
 | 5.44 | Sugestões da revisão do PR #2641 | #2643 | Não iniciada | backend |
 | 5.45 | .xlsx cifrado registra uma segunda falha errada | #2644 | Não iniciada | backend |
 | 5.46 | ODF cifrado legado sem achado sobre conteúdo não lido (mensagem de erro ainda a corrigir) | #2646 | No PR da 1.8.1 | backend |
 | ~~5.48~~ | ~~`native-packages.yml` não verifica o manifesto de integridade antes de empacotar~~ Fechada como duplicata da 5.51 (#2655/#2663): mesmo achado, encontrado em duas revisões (#2652 e #2660). ID não volta. | #2663 | Encerrada, duplicata | backend |
 | 5.49 | Sugestões de robustez do gate Docker/Grype (S1, S2, S4-S7 da revisão do PR #2660) | #2665 | Não iniciada (1.8.2) | backend |
 | 5.50 | Docker Hub 1.8.1.post1: gate do Grype falhava (contexto sujo, uv desatualizado, `_sqlite3`, krb5) | #2661 | Entregue (PR #2660) | backend |
-| 5.53 | CI: Ansible syntax-check falha com galaxy.ansible.com 503 (sem retry) | #2670 | Não iniciada | backend |
+| 5.51 | `native-packages.yml` não confere `release_label` do manifesto baixado (S8 da revisão do PR #2652) | #2655 | Não iniciada | backend |
+| 5.52 | `pypi-publish.ps1` só é checado por sintaxe, sem teste comportamental (S9 da revisão do PR #2652) | #2656 | Não iniciada | backend |
+| 5.53 | CI: Ansible syntax-check falha com galaxy.ansible.com 503 (sem retry) | #2670 | Entregue (PR #2684) | backend |
 | 5.54 | Follow-ups da revisão do PR #2625: branch protection docs, SARIF URI, GIL gate, testes da matriz | #2671 | Não iniciada | backend |
+| 5.55 | Homebrew: `brew install` falha no macOS (cbor2 Mach-O header padding) | #2156 | Não iniciada | backend |
+| 5.56 | Ciclo de vida do scan: CLI e API pelo mesmo caminho | #2685 | No PR #2719 | backend |
+| 5.57 | `check-all.sh` sai 0 quando o bats falha | #2687 | No PR #2719 | backend |

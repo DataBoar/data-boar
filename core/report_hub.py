@@ -266,7 +266,8 @@ def fetch_snapshot(
         completed = [
             s
             for s in sessions
-            if isinstance(s, dict) and s.get("status") == "completed"
+            if isinstance(s, dict)
+            and s.get("status") in ("completed", "completed_errors")
         ]
         if not completed:
             return NodeSnapshot(
@@ -284,6 +285,8 @@ def fetch_snapshot(
         note = ""
         if sessions and sessions[0] is not chosen:
             note = "newest session is not completed; using the newest completed one"
+        elif chosen["status"] == "completed_errors":
+            note = "session completed with errors; coverage is partial"
         data = _get_json(
             node,
             f"/findings/{quote(session_id, safe='')}",
@@ -310,7 +313,7 @@ def fetch_snapshot(
             note,
             version,
             session_id,
-            "completed",
+            chosen["status"],
             fetched_at,
             [r for r in rows if isinstance(r, dict)],
         )

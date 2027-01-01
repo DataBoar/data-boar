@@ -2219,7 +2219,7 @@ def _normalize_config_body(
         out["api"]["port"] = 8088
     if "workers" not in out["api"]:
         out["api"]["workers"] = (
-            1  # 1 = minimal footprint; 2+ for concurrent API traffic
+            1  # only 1 is supported: the scan slot lives in the process
         )
     # Optional API key (enterprise): when require_api_key is true, API checks X-API-Key or Authorization: Bearer
     out["api"]["require_api_key"] = bool(out["api"].get("require_api_key", False))

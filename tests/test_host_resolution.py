@@ -59,6 +59,40 @@ def test_api_rejects_untrusted_host_header() -> None:
     assert response.status_code == 400
 
 
+def test_trusted_hosts_follow_use_validated_config_path(tmp_path) -> None:
+    """``--config`` Host names must apply after import, not only CONFIG_PATH at import."""
+    from fastapi.testclient import TestClient
+
+    import api.routes as routes
+
+    cfg = tmp_path / "served.yaml"
+    cfg.write_text(
+        "targets: []\n"
+        "report:\n"
+        f"  output_dir: {tmp_path}\n"
+        f"sqlite_path: {tmp_path / 'audit.db'}\n"
+        "api:\n"
+        "  port: 8088\n"
+        "  trusted_hosts:\n"
+        "    - dashboard.example\n",
+        encoding="utf-8",
+    )
+    orig_path = routes._config_path
+    orig_cfg = routes._config
+    orig_engine = routes._audit_engine
+    try:
+        routes.use_validated_config_path(str(cfg))
+        client = TestClient(routes.app)
+        ok = client.get("/health", headers={"host": "dashboard.example"})
+        assert ok.status_code == 200
+        bad = client.get("/health", headers={"host": "attacker.example"})
+        assert bad.status_code == 400
+    finally:
+        routes._config_path = orig_path
+        routes._config = orig_cfg
+        routes._audit_engine = orig_engine
+
+
 def test_resolve_api_host_uses_env_api_host_when_no_config() -> None:
     import os
 

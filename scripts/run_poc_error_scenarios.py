@@ -530,7 +530,7 @@ def run_category_d(host: str, concurrency: int = 5) -> list[ScenarioResult]:
             passed=(ok_status >= 18),
             expected_behavior="Todos retornam 200. Rate limit não deve afetar /status.",
             finding=f"{ok_status}/20 retornaram 200",
-            recommendation="Se /status falhou: verificar workers do servidor (api.workers no config).",
+            recommendation="Se /status falhou: verificar a carga e o log do servidor. Para escalar, use instâncias separadas.",
             severity="WARN" if ok_status < 18 else "INFO",
         )
     )

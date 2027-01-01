@@ -208,6 +208,7 @@ def test_b18_encrypted_office_hostile_member_refused(tmp_path, kind, mode, monke
     db, peak = _run_with_peak(tmp_path, data_dir, yaml)
     assert peak < _PEAK_LIMIT, f"peak {peak / 2**20:.1f} MiB ({kind},{mode})"
     assert db.failures, (kind, mode, db.failures)
+    assert len(db.failures) == 1, (kind, mode, db.failures)  # I1: exactly ONE failure
     assert any(
         r
         in (
@@ -514,8 +515,14 @@ def test_b17_docx_encrypted_member_with_password_still_fails(tmp_path):
     assert any("word/document.xml" in d for _, _, d in enc_fails), enc_fails
 
 
-def test_b17_pptx_zipcrypto_total_slide_size_exceeds_limit(tmp_path):
+def test_b17_pptx_zipcrypto_total_slide_size_exceeds_limit(tmp_path, monkeypatch):
     """Each slide fits max_inner_size, the sum does not (#2586 item 2)."""
+    import connectors.filesystem_connector as fc_module
+
+    # C4 (#2593): with max_total_uncompressed set, the document pre-check refuses
+    # the deck before the ZipCrypto reader runs. Stub it so the reader's own
+    # pre-read bound is the code under test.
+    monkeypatch.setattr(fc_module, "_check_ooxml_archive_limits", lambda *a, **k: True)
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     members = [
@@ -537,12 +544,7 @@ def test_b17_pptx_zipcrypto_total_slide_size_exceeds_limit(tmp_path):
         f for f in db.failures if f[1] == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
     ]
     assert len(over) == 1, db.failures
-    # C4 (#2593): o total é o max_total_uncompressed; a pré-checagem do documento
-    # (mesmo limite) pode recusar antes do leitor ZipCrypto.
-    assert (
-        "total slide size exceeded" in over[0][2]
-        or "max_total_uncompressed exceeded" in over[0][2]
-    ), over[0][2]
+    assert "total slide size exceeded" in over[0][2], over[0][2]
 
 
 # --- Mammoth .doc: ZIP (misnamed OOXML) must use shared pre-check --------------
@@ -801,21 +803,70 @@ def test_b17_pptx_zipcrypto_preread_bound_refuses_before_inflating(
         return real_read(z, info, limit, pwd, max_dict_size=max_dict_size)
 
     monkeypatch.setattr(fc_module, "read_zip_member_bounded", _spy)
+    # C4 (#2593): the document pre-check (same max_total_uncompressed) would refuse
+    # the deck before the ZipCrypto reader; stub it so the pre-read bound is tested.
+    monkeypatch.setattr(fc_module, "_check_ooxml_archive_limits", lambda *a, **k: True)
 
     db, _peak = _run_with_peak(tmp_path, data_dir, yaml)
     over = [
         f for f in db.failures if f[1] == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
     ]
     assert len(over) == 1, db.failures
-    assert (
-        "total slide size exceeded" in over[0][2]
-        or "max_total_uncompressed exceeded" in over[0][2]
-    ), over[0][2]
+    assert "total slide size exceeded" in over[0][2]
     projected = 700_007 * 2
     assert f"{projected} > 1048576" in over[0][2], over[0][2]
 
     # S10: Assert slide2.xml was never passed to read_zip_member_bounded
     read_names = [c[0] for c in calls]
+    assert "ppt/slides/slide1.xml" in read_names, "slide1 should have been read"
     assert "ppt/slides/slide2.xml" not in read_names, (
         "slide2.xml must NOT be read by the pre-read bound"
     )
+
+
+def test_b17_pptx_zipcrypto_remaining_budget_limits_each_read(tmp_path, monkeypatch):
+    """D5.29-13: each slide read is capped by the REMAINING total, not part_limit."""
+    import connectors.filesystem_connector as fc_module
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    # 600 007 + 400 007 = 1 000 014 < 1 048 576: both slides fit the total, so
+    # both are read; the second read must be capped at what is left of the total.
+    members = [
+        {
+            "name": "ppt/slides/slide1.xml",
+            "data": f"<a>{os.urandom(300_000).hex()}</a>".encode(),
+            "password": _PW_ZIP.encode(),
+        },
+        {
+            "name": "ppt/slides/slide2.xml",
+            "data": f"<b>{os.urandom(200_000).hex()}</b>".encode(),
+            "password": _PW_ZIP.encode(),
+        },
+    ]
+    _build_zip(data_dir / "deck.pptx", members)
+    yaml = (
+        f'  extensions: [".pptx"]\n  file_passwords:\n    ".pptx": "{_PW_ZIP}"\n'
+        "  max_inner_size: 4194304\n"
+        "  max_total_uncompressed: 1048576\n"
+    )
+
+    calls: list[tuple] = []
+    real_read = fc_module.read_zip_member_bounded
+
+    def _spy(z, info, limit, pwd=None, max_dict_size=None):
+        calls.append((info.filename, limit))
+        return real_read(z, info, limit, pwd, max_dict_size=max_dict_size)
+
+    monkeypatch.setattr(fc_module, "read_zip_member_bounded", _spy)
+    monkeypatch.setattr(fc_module, "_check_ooxml_archive_limits", lambda *a, **k: True)
+
+    db, _peak = _run_with_peak(tmp_path, data_dir, yaml)
+    over = [
+        f for f in db.failures if f[1] == SCAN_FAILURE_REASON_ARCHIVE_BUDGET_EXCEEDED
+    ]
+    assert not over, db.failures
+    assert calls == [
+        ("ppt/slides/slide1.xml", 1048576),
+        ("ppt/slides/slide2.xml", 1048576 - 600_007),
+    ], calls

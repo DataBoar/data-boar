@@ -289,7 +289,7 @@ def _missing_extra_failures(
 
 
 def _latest_session_id(conn: sqlite3.Connection) -> tuple[str | None, str | None]:
-    """Latest scan by started_at; only status=completed is acceptable evidence."""
+    """Latest scan by started_at; completed/completed_errors is acceptable evidence."""
     row = conn.execute(
         "SELECT session_id, status FROM scan_sessions ORDER BY started_at DESC LIMIT 1"
     ).fetchone()
@@ -297,10 +297,10 @@ def _latest_session_id(conn: sqlite3.Connection) -> tuple[str | None, str | None
         return None, "no scan_sessions row in sqlite"
     session_id = str(row[0])
     status = str(row[1] if row[1] is not None else "")
-    if status != "completed":
+    if status not in ("completed", "completed_errors"):
         return None, (
-            f"latest scan_sessions row has status={status!r}, expected 'completed' "
-            f"(session_id={session_id})"
+            f"latest scan_sessions row has status={status!r}, "
+            f"expected 'completed' or 'completed_errors' (session_id={session_id})"
         )
     return session_id, None
 
@@ -318,8 +318,8 @@ def _check_findings_sentinel(
     conn = sqlite3.connect(str(sqlite_path))
     try:
         session_id, session_err = _latest_session_id(conn)
-        if session_err:
-            return [session_err]
+        if session_err or session_id is None:
+            return [session_err or "no scan session id in sqlite"]
 
         for target_name, details in _missing_extra_failures(conn, session_id):
             errors.append(

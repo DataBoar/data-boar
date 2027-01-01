@@ -61,7 +61,7 @@ def test_finished_session_rescans_only_the_table_with_an_unreadable_column(
     try:
         sid = eng.start_audit()
         db = eng.db_manager
-        assert db.get_session_status(sid) == "completed"
+        assert db.get_session_status(sid) == "completed_errors"
         found, in_files, _, failures = db.get_findings(sid)
         columns = sorted((f["table_name"], f["column_name"]) for f in found)
         assert columns == [("t_ok", "bad"), ("t_ok", "good"), ("t_partial", "good")]
@@ -132,7 +132,7 @@ def _unreadable_until_fixed(
     return AuditEngine(config, db_path=str(tmp_path / "audit.db")), broken, stop
 
 
-def test_interrupted_rescan_leaves_the_session_completed(
+def test_interrupted_rescan_returns_only_to_the_unread_target(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Otherwise the next resume would run every target again."""
@@ -142,7 +142,7 @@ def test_interrupted_rescan_leaves_the_session_completed(
         broken[0], stop[0] = False, True
         with pytest.raises(KeyboardInterrupt):
             eng.start_audit(resume_session_id=sid)
-        assert eng.db_manager.get_session_status(sid) == "completed"
+        assert eng.db_manager.get_session_status(sid) == "completed_errors"
 
         stop[0] = False
         ran: list[Any] = []
@@ -171,3 +171,61 @@ def test_target_without_a_name_is_rescanned(
         assert eng.db_manager.list_targets_with_pending_sql_tables() == set()
     finally:
         eng.db_manager.dispose()
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+@pytest.mark.parametrize("still_broken", [("bad",), ("good", "bad")])
+def test_table_that_fails_again_keeps_its_findings_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    still_broken: tuple[str, ...],
+    workers: int,
+) -> None:
+    """The earlier findings leave only when the table was read in full (#2719)."""
+    eng, broken, _ = _unreadable_until_fixed(tmp_path, monkeypatch, name="db")
+    monkeypatch.setattr(sql.SQLConnector, "intra_target_workers", lambda _s: workers)
+    try:
+        sid = eng.start_audit()
+        first = sql.execute_column_sample_plan
+
+        def execute(conn: Any, plan: Any) -> Any:
+            statement = str(plan.query)
+            if "t_partial" in statement and any(c in statement for c in still_broken):
+                raise RuntimeError("connection lost")
+            return first(conn, plan)
+
+        monkeypatch.setattr(sql, "execute_column_sample_plan", execute)
+        for _ in range(2):
+            eng.start_audit(resume_session_id=sid)
+            assert _partial_columns(eng, sid) == ["good"]
+            assert eng.db_manager.get_session_status(sid) == "completed_errors"
+
+        broken[0] = False
+        monkeypatch.setattr(sql, "execute_column_sample_plan", first)
+        eng.start_audit(resume_session_id=sid)
+        assert _partial_columns(eng, sid) == ["bad", "good"]
+        assert eng.db_manager.get_session_status(sid) == "completed"
+    finally:
+        eng.db_manager.dispose()
+
+
+def test_interrupted_rescan_keeps_the_findings_of_the_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    eng, _, stop = _unreadable_until_fixed(tmp_path, monkeypatch, name="db")
+    try:
+        sid = eng.start_audit()
+        stop[0] = True
+        with pytest.raises(KeyboardInterrupt):
+            eng.start_audit(resume_session_id=sid)
+        assert _partial_columns(eng, sid) == ["good"]
+    finally:
+        eng.db_manager.dispose()
+
+
+def _partial_columns(eng: AuditEngine, sid: str) -> list[str]:
+    return sorted(
+        f["column_name"]
+        for f in eng.db_manager.get_findings(sid)[0]
+        if f["table_name"] == "t_partial"
+    )

@@ -92,7 +92,7 @@ def _force_flush_otel() -> None:
     """Best-effort flush for short-lived CLI processes (#1535)."""
     try:
         from opentelemetry import metrics, trace
-        from opentelemetry._logs import get_logger_provider
+        from opentelemetry.logs import get_logger_provider
 
         tp = trace.get_tracer_provider()
         if hasattr(tp, "force_flush"):
@@ -176,8 +176,8 @@ def maybe_setup_otel(app: Any | None = None) -> bool:
     endpoint = otel_endpoint()
     try:
         from opentelemetry import metrics, trace
-        from opentelemetry._logs import set_logger_provider
-        from opentelemetry.exporter.otlp.proto.grpc._log_exporter import (
+        from opentelemetry.logs import set_logger_provider
+        from opentelemetry.exporter.otlp.proto.grpc.log_exporter import (
             OTLPLogExporter,
         )
         from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import (
@@ -188,8 +188,8 @@ def maybe_setup_otel(app: Any | None = None) -> bool:
         )
         from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
         from opentelemetry.instrumentation.logging.handler import LoggingHandler
-        from opentelemetry.sdk._logs import LoggerProvider
-        from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+        from opentelemetry.sdk.logs import LoggerProvider
+        from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
         from opentelemetry.sdk.metrics import MeterProvider
         from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
         from opentelemetry.sdk.resources import Resource
