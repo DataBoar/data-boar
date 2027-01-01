@@ -1279,15 +1279,31 @@ Menor privilégio: um SAS de container com apenas leitura (`r`) e listagem (`l`)
 
 **Testado contra o Azure Blob Storage real em 2026-11-25** (sessão `882f4d7642da_20261125_172825`, ver [#2312](https://github.com/DataBoar/data-boar/issues/2312#issuecomment-7177171006)) apenas com dados sintéticos, usando SAS de container com `sp=rl`, `sr=c` e `spr=https` no container alvo. Defina `prefix:` quando o SAS ou o escopo de listagem exigir. Valide na sua conta antes de produção.
 
-### Exemplo — MinIO / endpoint compatível genérico (não testado contra appliances de fornecedor)
+### Exemplo — MinIO / endpoint compatível genérico
 
 Use `driver: s3_compatible` e `endpoint_url` (muitas vezes `addressing_style: path`). Mesmo padrão de credenciais do YAML acima.
 
-**Não testado contra MinIO real ou outros appliances** sem a sua própria prova. A evidência local do operador usou **SeaweedFS 4.54** (API compatível com S3), não MinIO.
+**Testado em 2027-01-01** com dados sintéticos contra um **MinIO** local (edição comunitária, compilação de 2025-05-24) e **Garage** v2.1.0, por HTTP e HTTPS, com endereçamento `path` e `virtual`: [object_storage_minio_garage_2519_2027-01-01.pt_BR.md](ops/evidence/object_storage_minio_garage_2519_2027-01-01.pt_BR.md). O AIStor e outros appliances **não foram testados**.
+
+```yaml
+- name: "minio-internal"
+  type: object_storage
+  driver: s3_compatible
+  bucket: audit-bucket
+  region: us-east-1
+  endpoint_url: http://minio.internal.example:9000
+  allow_insecure_http: true        # só para http://; remova as duas linhas para https:// em endereço público
+  allow_private_networks: true     # também exigido para https:// em endereço privado
+  auth:
+    access_key_id_from_env: DATA_BOAR_S3_ACCESS_KEY_ID
+    secret_access_key_from_env: DATA_BOAR_S3_SECRET_ACCESS_KEY
+```
+
+Com o segredo errado, o MinIO registra `auth_failed`; o Garage responde `AccessDenied`, então o registro é `permission_denied`. No Garage, `region` precisa ser a da configuração dele (`garage` nos exemplos do projeto).
 
 ### Exemplo — Endpoint S3-compatível auto-hospedado (HTTPS, ex.: SeaweedFS com TLS)
 
-O operador validou o conector S3 contra AWS S3, **SeaweedFS 4.54** e JuiceFS. O arquivo de evidência guardado neste repositório cobre o SeaweedFS por HTTPS com certificado autoassinado (2026-11-20): [object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md](ops/evidence/object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md). MinIO e Cloudflare R2 **não foram testados contra o serviço real**.
+O operador validou o conector S3 contra AWS S3, **SeaweedFS 4.54** e JuiceFS. O arquivo de evidência guardado neste repositório cobre o SeaweedFS por HTTPS com certificado autoassinado (2026-11-20): [object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md](ops/evidence/object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md). MinIO: veja o exemplo acima. Cloudflare R2 **não foi testado contra o serviço real**.
 
 ```yaml
 - name: "seaweedfs-https"
@@ -1359,11 +1375,12 @@ Substitua `<ACCOUNT_ID>` pelo id da conta Cloudflare. **Não testado contra o Cl
 - **Credenciais:** valores só no ambiente, via nomes `auth.*_from_env` (sem chaves inline, sem cadeia de credenciais da AWS, sem arquivo de perfil compartilhado, sem metadados de instância, sem acesso anônimo). Os nomes das variáveis seguem as regras de prefixo do projeto ([#1977](https://github.com/DataBoar/data-boar/issues/1977)). `session_token_from_env` opcional para chaves temporárias no estilo STS.
 - **Transporte:** `https` por padrão; verificação de certificado TLS sempre ativa. Somente em **`s3_compatible`**, use **`allow_insecure_http: true`** (mesma chave e semântica de opt-in do dashboard `api.allow_insecure_http`) junto com **`allow_private_networks: true`** para `http://` em endpoint **privado** (o resolvedor precisa devolver endereço RFC1918/ULA; IP público é recusado). A varredura emite **aviso** e o inventário registra **`transport_security: none`**. `allow_private_networks: true` sozinho continua valendo para `endpoint_url` de laboratório em `s3_compatible` via HTTPS.
 - **Limites (padrões são sugestões):** `max_objects`, `max_download_bytes` e `max_object_bytes` podem ser inteiro positivo ou `unlimited`. Ao atingir um teto, a listagem ou o download para, a varredura registra **cobertura parcial** (contagens e bytes não varridos) e a planilha **Target coverage** no Excel explica o motivo. Subir limites aumenta tráfego de listagem, disco temporário e tempo de execução. Ajuste pontual de limite por varredura **não** entra nesta entrega ([#2313](https://github.com/DataBoar/data-boar/issues/2313)). Definir `unlimited` não desativa o teto interno de páginas de listagem (o conector ainda para de listar no seu máximo interno de páginas e registra `limit_reached`).
+- **`Content-Encoding`:** objetos gravados com `gzip` ou `deflate` são descompactados antes da varredura, até `max_object_bytes`. Outra codificação (por exemplo `br`), ou conteúdo que não possa ser descompactado por inteiro, registra `extract_failed` para aquele objeto.
 - **Chaves de objeto:** segmentos com `.` ou `..` são ignorados e reportados como `unsafe_key`. Versões de objeto e buckets anônimos **não** são suportados.
 - **Cobertura parcial vs “sem achados”:** **Target coverage** pode mostrar `PARTIAL` com a planilha de achados vazia — isso **não** é atestado de higiene. Por padrão, **nomes de objetos não varridos** aparecem só como **contagens**; use `report_object_names: true` no alvo se precisar dos nomes na cobertura (achados sempre carregam o caminho do objeto quando há hit).
 - **LGPD / GDPR:** varrer um bucket do cliente processa **dados pessoais dele**. Base legal, finalidade, retenção e DPA continuam com o **cliente**; o Data Boar faz leitura e classificação técnicas.
 - **Postura de evidência:** os relatórios descrevem o que foi lido sob a sua config — **evidência para triagem, não conclusão jurídica** e sem proteção contra multa regulatória.
-- **Evidência:** o CI usa um S3 simulado. Prova do operador contra **SeaweedFS 4.54** (Podman, TLS) em **2026-11-20** com corpus sintético em [object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md](ops/evidence/object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md). Amazon S3: prova do operador contra o serviço real em **2026-11-25** (sessão `882f4d7642da_20261125_172825`, ver [#2312](https://github.com/DataBoar/data-boar/issues/2312#issuecomment-7177171006)) com usuário IAM somente leitura. Cloudflare R2 e MinIO: **não testados contra o serviço real**. Um gateway S3 do JuiceFS ce-v1.4.2 (Podman, HTTP sem TLS em loopback) também foi lido em **2026-12-12** com um CSV sintético, e as duas recusas sem as flags de liberação foram confirmadas ([#2519](https://github.com/DataBoar/data-boar/issues/2519)).
+- **Evidência:** o CI usa um S3 simulado. Prova do operador contra **SeaweedFS 4.54** (Podman, TLS) em **2026-11-20** com corpus sintético em [object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md](ops/evidence/object_storage_seaweedfs_2306_5_2026-11-20.pt_BR.md). Amazon S3: prova do operador contra o serviço real em **2026-11-25** (sessão `882f4d7642da_20261125_172825`, ver [#2312](https://github.com/DataBoar/data-boar/issues/2312#issuecomment-7177171006)) com usuário IAM somente leitura. MinIO e Garage: prova local em **2027-01-01** em [object_storage_minio_garage_2519_2027-01-01.pt_BR.md](ops/evidence/object_storage_minio_garage_2519_2027-01-01.pt_BR.md). Cloudflare R2: **não testado contra o serviço real**. Um gateway S3 do JuiceFS ce-v1.4.2 (Podman, HTTP sem TLS em loopback) também foi lido em **2026-12-12** com um CSV sintético, e as duas recusas sem as flags de liberação foram confirmadas ([#2519](https://github.com/DataBoar/data-boar/issues/2519)).
 
 ### IAM — menor privilégio (AWS)
 
@@ -1394,7 +1411,7 @@ Notas:
 - Objetos SSE-KMS exigem **`kms:Decrypt`** na CMK do bucket.
 - Nunca conceda **`s3:*`** genérico nem ações de escrita/exclusão para auditoria somente leitura.
 - **Cloudflare R2:** prefira token de API com escopo **Object Read** no bucket. **Não testado contra o serviço real.**
-- **MinIO:** política JSON equivalente no bucket ou usuário. **Não testado contra o serviço real.**
+- **MinIO:** associe uma política JSON equivalente ao usuário. Testado em 2027-01-01 com um usuário que só pode listar e ler um prefixo.
 
 Semântica das ações IAM: [Actions, resources, and condition keys for Amazon S3](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazons3.html) (documentação AWS; confira no console IAM da sua organização antes do deploy).
 

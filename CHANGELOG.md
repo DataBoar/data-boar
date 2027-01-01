@@ -12,6 +12,7 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **MongoDB collection cut in the middle (#2711):** when the cursor fails, the documents already read are examined, and the failure is still recorded. Before, they were discarded.
 - **WebDAV behind a proxy that rewrites the path (#2711):** folders are listed correctly, without failures for folders that do not exist. If the answer cannot be mapped to the folder, one failure names the cause.
 - **MongoDB and Redis from the container (#2518):** the documented `docker run`, `podman run` and Kubernetes steps for the `nosql` pack now work as written. Before, the container refused to start.
+- **Objects stored with `Content-Encoding` (#2519):** in S3-compatible and Azure targets, `gzip` and `deflate` objects are now read. Before, an S3 object stored as `gzip` was skipped with `size_mismatch`, and one with invalid content ended the whole target. An encoding that cannot be decoded records `extract_failed` instead of counting as read. The S3-compatible driver was proven against MinIO and Garage.
 
 ## 1.8.1.post2 (2026-12-31)
 

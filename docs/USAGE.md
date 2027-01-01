@@ -1343,15 +1343,31 @@ Least privilege: a container SAS with only read (`r`) and list (`l`) permissions
 
 **Tested against the real Azure Blob Storage service on 2026-11-25** (session `882f4d7642da_20261125_172825`, see [#2312](https://github.com/DataBoar/data-boar/issues/2312#issuecomment-7177171006)) with synthetic data only, using a container SAS with `sp=rl`, `sr=c`, and `spr=https` scoped to the target container. Set `prefix:` when the SAS or listing scope requires it. Validate in your account before production.
 
-### Example — MinIO / generic compatible endpoint (not tested against vendor appliances)
+### Example — MinIO / generic compatible endpoint
 
 Use `driver: s3_compatible` and `endpoint_url` (often `addressing_style: path`). Same credential pattern as the YAML above.
 
-**Not tested against real MinIO or other vendor appliances** unless you run your own proof. Local operator evidence used **SeaweedFS 4.54** (S3-compatible API), not MinIO.
+**Tested on 2027-01-01** with synthetic data against a local **MinIO** (community edition, build of 2025-05-24) and **Garage** v2.1.0, over HTTP and HTTPS, with `path` and `virtual` addressing: [object_storage_minio_garage_2519_2027-01-01.md](ops/evidence/object_storage_minio_garage_2519_2027-01-01.md). AIStor and other vendor appliances are **not tested**.
+
+```yaml
+- name: "minio-internal"
+  type: object_storage
+  driver: s3_compatible
+  bucket: audit-bucket
+  region: us-east-1
+  endpoint_url: http://minio.internal.example:9000
+  allow_insecure_http: true        # only for http://; remove both lines for https:// on a public address
+  allow_private_networks: true     # also required for https:// on a private address
+  auth:
+    access_key_id_from_env: DATA_BOAR_S3_ACCESS_KEY_ID
+    secret_access_key_from_env: DATA_BOAR_S3_SECRET_ACCESS_KEY
+```
+
+With a wrong secret, MinIO records `auth_failed`; Garage answers `AccessDenied`, so the record is `permission_denied`. For Garage, `region` must be the one in its configuration (`garage` in its examples).
 
 ### Example — Self-hosted S3-compatible endpoint (HTTPS, e.g., SeaweedFS with TLS)
 
-The operator validated the S3 connector against AWS S3, **SeaweedFS 4.54** and JuiceFS. The evidence file kept in this repository covers SeaweedFS over HTTPS with a self-signed certificate (2026-11-20): [object_storage_seaweedfs_2306_5_2026-11-20.md](ops/evidence/object_storage_seaweedfs_2306_5_2026-11-20.md). MinIO and Cloudflare R2 are **not tested against the real service**.
+The operator validated the S3 connector against AWS S3, **SeaweedFS 4.54** and JuiceFS. The evidence file kept in this repository covers SeaweedFS over HTTPS with a self-signed certificate (2026-11-20): [object_storage_seaweedfs_2306_5_2026-11-20.md](ops/evidence/object_storage_seaweedfs_2306_5_2026-11-20.md). MinIO: see the example above. Cloudflare R2 is **not tested against the real service**.
 
 ```yaml
 - name: "seaweedfs-https"
@@ -1423,11 +1439,12 @@ Replace `<ACCOUNT_ID>` with your Cloudflare account id. **Not tested against the
 - **Credentials:** values live only in the environment via `auth.*_from_env` names (no inline keys, no AWS credential chain, no shared credentials file, no instance metadata, no anonymous access). Env var names follow the project prefix rules ([#1977](https://github.com/DataBoar/data-boar/issues/1977)). Optional `session_token_from_env` supports short-lived STS-style keys when you inject them at runtime.
 - **Transport:** `https` by default; TLS certificate verification is always on. On **`s3_compatible` only**, set **`allow_insecure_http: true`** (same key and opt-in semantics as dashboard `api.allow_insecure_http`) together with **`allow_private_networks: true`** to use plaintext `http://` against a **private** endpoint (the resolver must return an RFC1918/ULA address; public IPs are refused). The scan emits a **warning** and inventory reports **`transport_security: none`**. `allow_private_networks: true` alone still applies when you set a lab-style `endpoint_url` on `s3_compatible` over HTTPS.
 - **Limits (defaults are suggestions):** `max_objects`, `max_download_bytes`, and `max_object_bytes` may each be a positive integer or `unlimited`. When a cap is hit, listing or download stops, the scan records **partial coverage** (counts and bytes not scanned), and the Excel **Target coverage** sheet explains why. Raising limits increases list traffic, temporary disk use, and runtime — tune per target. Per-scan limit override is **not** in this release ([#2313](https://github.com/DataBoar/data-boar/issues/2313)). Setting `unlimited` does not disable the built-in listing page ceiling (the connector still stops listing at its internal maximum of pages and records `limit_reached`).
+- **`Content-Encoding`:** objects stored with `gzip` or `deflate` are decoded before the scan, up to `max_object_bytes`. Another encoding (for example `br`), or content that cannot be decoded in full, records `extract_failed` for that object.
 - **Object keys:** segments containing `.` or `..` are skipped and reported as `unsafe_key`. Object versions and anonymous buckets are **not** supported.
 - **Partial coverage vs “no findings”:** **Target coverage** can show `PARTIAL` even when the findings sheet is empty — that is not a clean bill of health. By default, **unscanned object names** appear only as **counts** in coverage output; set `report_object_names: true` on the target when you need names in the coverage sheet (findings always carry the object path for hits).
 - **LGPD / GDPR:** scanning a customer bucket processes **their** personal data. Lawful basis, purpose limitation, retention, and DPA terms stay with the **customer**; Data Boar performs technical read and classification only.
 - **Evidence posture:** reports describe what was read under your config — **evidence for triage, not a legal conclusion** and not protection against regulatory fines.
-- **Evidence:** CI uses a simulated S3. Operator proof against **SeaweedFS 4.54** (Podman, TLS) on **2026-11-20** with the synthetic corpus is in [object_storage_seaweedfs_2306_5_2026-11-20.md](ops/evidence/object_storage_seaweedfs_2306_5_2026-11-20.md). Amazon S3: operator proof against real service on **2026-11-25** (session `882f4d7642da_20261125_172825`, see [#2312](https://github.com/DataBoar/data-boar/issues/2312#issuecomment-7177171006)) with read-only IAM user. Cloudflare R2 and MinIO: **not tested against the real service**. A JuiceFS ce-v1.4.2 S3 gateway (Podman, plaintext HTTP on loopback) was also read on **2026-12-12** with one synthetic CSV, and both refusals without the opt-in flags were confirmed ([#2519](https://github.com/DataBoar/data-boar/issues/2519)).
+- **Evidence:** CI uses a simulated S3. Operator proof against **SeaweedFS 4.54** (Podman, TLS) on **2026-11-20** with the synthetic corpus is in [object_storage_seaweedfs_2306_5_2026-11-20.md](ops/evidence/object_storage_seaweedfs_2306_5_2026-11-20.md). Amazon S3: operator proof against real service on **2026-11-25** (session `882f4d7642da_20261125_172825`, see [#2312](https://github.com/DataBoar/data-boar/issues/2312#issuecomment-7177171006)) with read-only IAM user. MinIO and Garage: local proof on **2027-01-01** in [object_storage_minio_garage_2519_2027-01-01.md](ops/evidence/object_storage_minio_garage_2519_2027-01-01.md). Cloudflare R2: **not tested against the real service**. A JuiceFS ce-v1.4.2 S3 gateway (Podman, plaintext HTTP on loopback) was also read on **2026-12-12** with one synthetic CSV, and both refusals without the opt-in flags were confirmed ([#2519](https://github.com/DataBoar/data-boar/issues/2519)).
 
 ### IAM — least privilege (AWS)
 
@@ -1458,7 +1475,7 @@ Notes:
 - SSE-KMS objects need **`kms:Decrypt`** on the CMK used by the bucket.
 - Never grant blanket **`s3:*`** or any write/delete action for audit-only use.
 - **Cloudflare R2:** prefer an API token scoped to **Object Read** on the bucket. **Not tested against the real service.**
-- **MinIO:** attach an equivalent JSON policy on the bucket or user. **Not tested against the real service.**
+- **MinIO:** attach an equivalent JSON policy to the user. Tested on 2027-01-01 with a user that may only list and read one prefix.
 
 IAM action semantics: [Actions, resources, and condition keys for Amazon S3](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazons3.html) (AWS documentation; verify against your org's IAM console before deploy).
 
