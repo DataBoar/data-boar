@@ -196,8 +196,7 @@ def test_authentication_verify_sets_strict_twelve_hour_cookie(
         public_key=b"k" * 64,
         sign_count=0,
     )
-    token = challenges.new_state_token()
-    challenges.put_pending(token=token, kind="auth", challenge=b"x" * 32)
+    token = challenges.issue("auth", b"x" * 32)
     monkeypatch.setattr(
         webauthn_routes,
         "verify_authentication_response",

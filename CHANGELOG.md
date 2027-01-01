@@ -8,6 +8,7 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **`--resume` of a session that ended:** only the targets that failed or were not fully read run again, without duplicating findings. If a target still cannot be read, or the resume is interrupted, the findings it already had are kept. A file that was denied is read again once its permission is fixed.
 - **Trusted hosts from `--config`:** `api.host` and `api.trusted_hosts` of the file given with `--config` now apply to the Host check. Before, only the file known at import was used, so a valid name got 400.
 - **Encrypted spreadsheets and ODF 1.4:** a refused file records one failure instead of two, and an inner package above the limit records `decrypt_error`.
+- **Passkey behind a shared address (#2707):** unfinished registrations and sign-ins no longer count against a limit, so users behind one NAT or an undeclared proxy are not refused with 429 because of each other. Each request still finishes only once, within 5 minutes.
 
 ## 1.8.1.post2 (2026-12-31)
 
