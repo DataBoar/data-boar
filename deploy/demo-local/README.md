@@ -19,7 +19,7 @@ deploy/demo-local/down.sh                  # remove containers + every ephemeral
 | `Lab_Redis` | `redis:7.4.12-alpine` | 48 MiB | `lab-smoke-stack/init/redis/01_lab_smoke_seed.sh` |
 | `Lab_Mongo` | `mongo:7.0.48` (WiredTiger cache 0.25 GB) | 256 MiB | `lab-smoke-stack/init/mongodb/01_lab_smoke_seed.js` |
 | `WebDAV_Demo`, `REST_Demo` (optional, `--no-web` skips) | one `httpd:2.4-alpine` with `mod_dav` | 48 MiB | `seed_web.py` |
-| Data Boar | `docker.io/fabioleitao/data_boar:1.8.1.post1` + `/extras`, or `uv run python main.py --web` | 700 MiB | - |
+| Data Boar | `docker.io/fabioleitao/data_boar:1.8.1.post2` + `/extras`, or `uv run python main.py --web` | 700 MiB | - |
 
 Every container: `--memory`, `--cap-drop all`, `no-new-privileges`, published on
 `127.0.0.1` only. `Supabase_Simulated` is a **local** PostgreSQL 17 database; it
@@ -33,7 +33,7 @@ Ports and paths can be overridden with `DEMO_LOCAL_*_PORT`, `DEMO_LOCAL_STATE`,
 
 ## Container mode needs the `/extras` overlay
 
-The 1.8.1.post1 image is free-threaded CPython 3.14 without pip and without the
+The 1.8.1.post2 image is free-threaded CPython 3.14 without pip and without the
 `nosql`, `shares` and `compressed` extras. `build-extras.sh` builds them
 (`extras.txt`, versions from `uv.lock`) as cp314t wheels with `uv pip install
 --target`, drops what the image already ships (the overlay comes first on

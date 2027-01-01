@@ -88,7 +88,7 @@ config_env_names() { # config
   uv run --no-sync python -I "$DL_DIR/render_config.py" --list-env "$1"
 }
 
-# The pinned image 1.8.1.post1 already has "fix(smb): pass the target port to
+# The pinned image 1.8.1.post2 already has "fix(smb): pass the target port to
 # walk, scandir and open_file" (0f9e931f), so nothing is mounted. An image without
 # that fix always dials 445 and cannot scan the harness SMB share on a high port:
 # for those, container mode mounts the repo's fixed connector over the image file
