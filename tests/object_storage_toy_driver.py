@@ -189,7 +189,7 @@ class ToyStore:
             key = urllib.parse.unquote(tail[len("blob/") :], errors="strict")
             if key not in self.objects:
                 return httpx.Response(404, json={"error": "no such blob"})
-            return httpx.Response(200, content=self.objects[key])
+            return httpx.Response(200, stream=httpx.ByteStream(self.objects[key]))
         return httpx.Response(400, json={"error": "bad request"})
 
 

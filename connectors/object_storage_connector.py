@@ -20,6 +20,7 @@ Security notes (section 6 and section 12):
 
 from __future__ import annotations
 
+import gzip
 import ipaddress
 import os
 import re
@@ -28,11 +29,12 @@ import tempfile
 import time
 import urllib.parse
 import warnings
-from collections.abc import Callable
+import zlib
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import httpx
 
@@ -96,6 +98,7 @@ _MAX_CONSECUTIVE_EXHAUSTED = 3
 _MAX_FAILURES_PER_REASON = 100
 _DISPLAY_MAX = 512
 _SERVER_HEADER_MAX = 48
+_DECODE_CHUNK = 64 * 1024
 _PREFIX_MAX_BYTES = 1024
 
 # Reasons of objects that were listed and not scanned (R6-6).
@@ -283,6 +286,16 @@ def _retry_after(headers: httpx.Headers) -> int | None:
     if not re.fullmatch(r"[0-9]{1,20}", stripped):
         return None
     return min(int(stripped), _RETRY_AFTER_MAX)
+
+
+def _inflate(source: BinaryIO) -> Iterator[bytes]:
+    """Decoded chunks of an HTTP ``deflate`` body (zlib format)."""
+    decoder = zlib.decompressobj()
+    while not decoder.eof:
+        data = decoder.unconsumed_tail or source.read(_DECODE_CHUNK)
+        if not data:
+            raise EOFError("compressed data ended early")
+        yield decoder.decompress(data, _DECODE_CHUNK)
 
 
 def _key_ext(key: str) -> str:
@@ -712,9 +725,11 @@ class ObjectStorageConnector:
         while True:
             prepared = prepare(self._now())
             self._check_prepared(prepared)
-            request = client.build_request(
-                "GET", prepared.url, headers=prepared.headers
-            )
+            headers = dict(prepared.headers)
+            if during == "get":
+                # The stored bytes, so their count matches the listed size (#2519).
+                headers["Accept-Encoding"] = "identity"
+            request = client.build_request("GET", prepared.url, headers=headers)
             try:
                 response = client.send(request, stream=True)
             except httpx.TransportError as net:
@@ -987,6 +1002,7 @@ class ObjectStorageConnector:
             finally:
                 response.close()
             self._stats.bytes_downloaded += os.path.getsize(local)
+            self._decode_file(response.headers.get("content-encoding", ""), ext, local)
             try:
                 self._extract(local, key, ext)
             except (KeyboardInterrupt, _ObjectFailed):
@@ -1042,7 +1058,7 @@ class ObjectStorageConnector:
         fd = os.open(local, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             with os.fdopen(fd, "wb") as out:
-                for chunk in response.iter_bytes():
+                for chunk in response.iter_raw():
                     read += len(chunk)
                     if self._budget_left is not None:
                         self._budget_left = max(0, self._budget_left - len(chunk))
@@ -1059,6 +1075,45 @@ class ObjectStorageConnector:
             ) from None
         if entry.size is not None and read != entry.size:
             raise _ObjectFailed("size_mismatch", _OBJECT_MESSAGES["size_mismatch"])
+
+    def _decode_file(self, content_encoding: str, ext: str, local: str) -> None:
+        """Undo the ``Content-Encoding`` the object was stored with, in place (#2519).
+
+        What cannot be decoded in full is a failure of this object: scanning the
+        compressed bytes would report it as read and clean.
+        """
+        codings = [c.strip().lower() for c in content_encoding.split(",")]
+        # aws-chunked describes the upload; the stored bytes do not have it.
+        codings = [c for c in codings if c not in ("", "identity", "aws-chunked")]
+        if not codings or (codings == ["gzip"] and ext in (".gz", ".tgz")):
+            return  # some tools label an archive this way; the archive is the object
+        if codings not in (["gzip"], ["x-gzip"], ["deflate"]):
+            raise _ObjectFailed("extract_failed", "content encoding not supported")
+        assert self._limits is not None
+        ceiling = self._limits.max_object_bytes
+        decoded = f"{local}.decoded"
+        size = 0
+        try:
+            with open(local, "rb") as source, open(decoded, "xb") as out:
+                if codings == ["deflate"]:
+                    chunks = _inflate(source)
+                else:
+                    unzipped = gzip.GzipFile(fileobj=source)
+                    chunks = iter(lambda: unzipped.read(_DECODE_CHUNK), b"")
+                for chunk in chunks:
+                    size += len(chunk)
+                    if ceiling is not None and size > ceiling:
+                        raise _ObjectFailed(
+                            "too_large", "decoded object larger than max_object_bytes"
+                        )
+                    out.write(chunk)
+            os.replace(decoded, local)
+        except (OSError, EOFError, zlib.error):
+            raise _ObjectFailed(
+                "extract_failed", "content encoding could not be decoded"
+            ) from None
+        finally:
+            Path(decoded).unlink(missing_ok=True)
 
     # ------------------------------------------------------------ extraction
 
