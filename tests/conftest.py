@@ -91,6 +91,23 @@ _FIXTURE_OPERATOR_HOSTS = ",".join(
 
 
 @pytest.fixture(autouse=True)
+def _restore_environment() -> Iterator[None]:
+    """Undo what a test, or the code it ran, left in ``os.environ``.
+
+    ``main.main()`` publishes the dashboard transport there. Without this, a later
+    test of the same process sees it, or not, depending on the order (#2584).
+    """
+    before = dict(os.environ)
+    yield
+    # pytest itself keeps PYTEST_CURRENT_TEST up to date.
+    for name in set(os.environ) - set(before) - {"PYTEST_CURRENT_TEST"}:
+        del os.environ[name]
+    for name, value in before.items():
+        if name != "PYTEST_CURRENT_TEST" and os.environ.get(name) != value:
+            os.environ[name] = value
+
+
+@pytest.fixture(autouse=True)
 def _signed_integrity_manifest_for_tests(
     tmp_path_factory: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
