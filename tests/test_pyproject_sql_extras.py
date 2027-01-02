@@ -65,7 +65,7 @@ def test_maturity_build_matches_181_post3() -> None:
     """ADR-0073: post3 fix band — one octet per fix (docs/releases/1.8.1.post3.md)."""
     data = _load_pyproject()
     maturity = data.get("tool", {}).get("databoar", {}).get("maturity_build")
-    assert maturity == 282
+    assert maturity == 284
 
 
 def test_version_is_181_post3_not_phantom_175() -> None:

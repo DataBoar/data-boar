@@ -1024,7 +1024,7 @@ targets:
 
 Install the optional extra: `uv pip install -e ".[nosql]"`.
 
-**What is scanned:** `SCAN` collects up to **`file_scan.sample_limit`** keys (engine default **5** when the YAML key is omitted). Key **names** in that window are joined as **shared** context for name-based detection (cross-key co-occurrence). If a key name stays **LOW** (and is not `SUGGESTED_REVIEW`), the connector samples the **payload** by Redis **`TYPE`**: **string** `GETRANGE` (first 2000 bytes), **hash** `HSCAN`, **list** `LRANGE`, **set** `SSCAN`, **zset** `ZRANGE`, **stream** `XRANGE`. Other types are **not** treated as `unreachable`; they increment **`scan_failures`** with reason **`redis_value_not_sampled`** and a JSON detail (`keys_discovered`, `keys_name_classified`, `values_sampled`, `value_not_sampled_by_type`). Value preview is `str(raw)[:500]`. Findings use `table_name="keys"` and `column_name=<key>`.
+**What is scanned:** `SCAN` collects up to **`file_scan.sample_limit`** keys (engine default **5** when the YAML key is omitted). Key **names** in that window are joined as **shared** context for name-based detection (cross-key co-occurrence). If a key name stays **LOW** (and is not `SUGGESTED_REVIEW`), the connector samples the **payload** by Redis **`TYPE`**: **string** `GETRANGE` (first 2000 bytes), **hash** `HSCAN`, **list** `LRANGE`, **set** `SSCAN`, **zset** `ZRANGE`, **stream** `XRANGE`. Other types are **not** treated as `unreachable`; they increment **`scan_failures`** with reason **`redis_value_not_sampled`** and a JSON detail (`keys_discovered`, `keys_name_classified`, `values_sampled`, `value_not_sampled_by_type`). Value preview is `str(raw)[:500]`. With more keys than the limit, `scan_failures` gets **`limit_reached`**. So it does when a value was read only in part (more than 500 characters or 100 items) or not read (after 100 values). `--diff` then shows old findings of this target as `NOT READ`. Raise `file_scan.sample_limit` to read more keys; the limits of each value are fixed. Findings use `table_name="keys"` and `column_name=<key>`.
 
 **Constraint:** there is **no YAML key** for `value_sample_limit`. The engine passes `sample_limit` from `file_scan` and leaves payload sampling at the connector constructor default (**100**). TCP/SSRF pinning is the same as other outbound connectors.
 
@@ -1304,7 +1304,7 @@ For **AWS only**, use `driver: s3` (virtual-hosted; do not set `endpoint_url` or
 
 The `object_storage` type uses **one driver per provider**; shipped drivers are `s3`, `s3_compatible` and `azure_blob`.
 
-**Reading the objects:** each object goes through the same `file_scan` pipeline as a local file, with the same limits (`max_inner_size`, `max_members`, `max_total_uncompressed`, `max_expansion_ratio`) and the same `file_passwords`. An object that is downloaded but not fully read records `extract_failed`, with the reason in the details, and does not count as scanned; findings already made are kept.
+**Reading the objects:** each object goes through the same `file_scan` pipeline as a local file, with the same limits (`max_inner_size`, `max_members`, `max_total_uncompressed`, `max_expansion_ratio`) and the same `file_passwords`. An object that is downloaded but not fully read records `extract_failed`, with the reason in the details, and does not count as scanned; findings already made are kept. The same applies to an archive with a part that could not be read, or whose content is not an archive.
 
 ### Example — AWS S3 (tested against the real AWS service with synthetic data)
 

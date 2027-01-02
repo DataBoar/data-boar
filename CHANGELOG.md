@@ -16,6 +16,8 @@ Human-readable summary of user-facing changes. **Detailed release notes:** [docs
 - **`--diff` and limits:** findings of a target that stopped at a limit (`limit_reached`) are printed as `NOT READ`, not as resolved.
 - **Failed image check in a database column:** `image_probe_error` now ends the session as `completed_errors`, and `--resume` reads the table again.
 - **`--resume` and single files:** a SQLite file that was not fully sampled is read again, and so is a file without a reader that changed. Before, their failures stayed in the session forever. A finding read twice at the same place is kept once, even if its confidence changed.
+- **Archives in a bucket (#2731):** an archive that could not be read in full records `extract_failed` and no longer counts as read, so the coverage is partial. An object named as an archive that is not one is reported too.
+- **Redis limits (#2732):** when keys are left out by `file_scan.sample_limit` (5 by default), or a value is not read or read in part, the target records `limit_reached`. Before, it said nothing.
 - **Worker limit:** the limit of the licence is worked out again for each scan, so a licence change applies without restarting the API.
 - **Reports during a scan:** requests that wait for a report no longer hold the threads the scan uses.
 - **Error messages:** when one known secret contains another, the longer one is masked in full.

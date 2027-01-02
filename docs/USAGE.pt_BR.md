@@ -960,7 +960,7 @@ targets:
 
 Instale o extra opcional: `uv pip install -e ".[nosql]"`.
 
-**O que é varrido:** `SCAN` coleta até **`file_scan.sample_limit`** chaves (padrão do engine **5** se a chave YAML for omitida). Os **nomes** nessa janela entram juntos como contexto **compartilhado** para detecção por nome. Se o nome da chave permanecer **LOW** (e não for o padrão de revisão sugerida), o conector amostra o **payload** pelo **`TYPE`** do Redis: **string** `GETRANGE` (primeiros 2000 bytes), **hash** `HSCAN`, **list** `LRANGE`, **set** `SSCAN`, **zset** `ZRANGE`, **stream** `XRANGE`. Outros tipos **não** viram `unreachable`; entram em **`scan_failures`** com razão **`redis_value_not_sampled`** e detalhe JSON (`keys_discovered`, `keys_name_classified`, `values_sampled`, `value_not_sampled_by_type`). Preview do valor: `str(raw)[:500]`. Achados usam `table_name="keys"` e `column_name=<chave>`.
+**O que é varrido:** `SCAN` coleta até **`file_scan.sample_limit`** chaves (padrão do engine **5** se a chave YAML for omitida). Os **nomes** nessa janela entram juntos como contexto **compartilhado** para detecção por nome. Se o nome da chave permanecer **LOW** (e não for o padrão de revisão sugerida), o conector amostra o **payload** pelo **`TYPE`** do Redis: **string** `GETRANGE` (primeiros 2000 bytes), **hash** `HSCAN`, **list** `LRANGE`, **set** `SSCAN`, **zset** `ZRANGE`, **stream** `XRANGE`. Outros tipos **não** viram `unreachable`; entram em **`scan_failures`** com razão **`redis_value_not_sampled`** e detalhe JSON (`keys_discovered`, `keys_name_classified`, `values_sampled`, `value_not_sampled_by_type`). Preview do valor: `str(raw)[:500]`. Com mais chaves do que o limite, `scan_failures` recebe **`limit_reached`**. O mesmo vale quando um valor foi lido só em parte (mais de 500 caracteres ou 100 itens) ou não foi lido (depois de 100 valores). O `--diff` mostra então os achados antigos desse alvo como `NOT READ`. Aumente `file_scan.sample_limit` para ler mais chaves; os limites de cada valor são fixos. Achados usam `table_name="keys"` e `column_name=<chave>`.
 
 **Restrição:** **não há chave YAML** para `value_sample_limit`. O engine passa `sample_limit` de `file_scan` e deixa a amostragem de payload no padrão do construtor (**100**). Pin TCP/SSRF é o mesmo dos outros conectores de saída.
 
@@ -1240,7 +1240,7 @@ Para **só AWS**, use `driver: s3` (virtual-hosted; não defina `endpoint_url` n
 
 O tipo `object_storage` usa **um driver por provedor**; os drivers entregues são `s3`, `s3_compatible` e `azure_blob`.
 
-**Leitura dos objetos:** cada objeto passa pelo mesmo pipeline `file_scan` de um arquivo local, com os mesmos limites (`max_inner_size`, `max_members`, `max_total_uncompressed`, `max_expansion_ratio`) e as mesmas `file_passwords`. Um objeto baixado mas não lido por inteiro registra `extract_failed`, com o motivo nos detalhes, e não conta como varrido; os achados já feitos são mantidos.
+**Leitura dos objetos:** cada objeto passa pelo mesmo pipeline `file_scan` de um arquivo local, com os mesmos limites (`max_inner_size`, `max_members`, `max_total_uncompressed`, `max_expansion_ratio`) e as mesmas `file_passwords`. Um objeto baixado mas não lido por inteiro registra `extract_failed`, com o motivo nos detalhes, e não conta como varrido; os achados já feitos são mantidos. O mesmo vale para um arquivo compactado com uma parte que não pôde ser lida, ou cujo conteúdo não é de arquivo compactado.
 
 ### Exemplo — Amazon S3 (testado contra o serviço AWS real com dados sintéticos)
 
