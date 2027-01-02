@@ -50,8 +50,10 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
+# One worker per CPU, each test file kept whole in one worker (#2584).
+# Fewer workers: PYTEST_XDIST_AUTO_NUM_WORKERS=2. One at a time: =0.
 Write-Host "Running pytest (full suite, warnings treated as errors)..." -ForegroundColor Cyan
-uv run pytest -v -W error --tb=short --deselect tests/security/test_mem_integrity.py
+uv run pytest -v -W error --tb=short -n auto --dist loadfile --deselect tests/security/test_mem_integrity.py
 if ($LASTEXITCODE -ne 0) {
     Write-Host "pytest failed. Fix test failures before committing or pushing." -ForegroundColor Red
 }

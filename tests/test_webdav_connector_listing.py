@@ -13,7 +13,10 @@ from typing import Any
 from unittest.mock import patch
 from urllib.parse import quote, unquote, urlsplit
 
+import pytest
+
 from connectors.webdav_connector import WebDAVConnector
+
 from tests.m365_fake_graph import FakeDB, RegexScanner
 
 CPF_TXT = "Cliente: CPF 123.456.789-09\n"
@@ -62,9 +65,15 @@ def _parse(content: str) -> list[dict[str, Any]]:
 
 class _LibraryShapedClient:
     def __init__(
-        self, base: str, files: dict[str, str], refused: dict[str, int] | None = None
+        self,
+        base: str,
+        files: dict[str, str],
+        refused: dict[str, int] | None = None,
+        server_base: str | None = None,
     ) -> None:
         self.base = base
+        # What the server writes in its answers; a proxy may publish another path.
+        self.server_base = base if server_base is None else server_base
         self.files = files
         self.refused = refused or {}
         self.downloads: list[str] = []
@@ -74,13 +83,15 @@ class _LibraryShapedClient:
         folder = remote_path.strip("/")
         if folder in self.refused:
             raise ListingRefused(self.refused[folder])
+        if folder and not any(name.startswith(f"{folder}/") for name in self.files):
+            raise ListingRefused(404)
         prefix = f"{folder}/" if folder else ""
-        entries: dict[str, int | None] = {f"{self.base}/{prefix}": None}
+        entries: dict[str, int | None] = {f"{self.server_base}/{prefix}": None}
         for name, content in self.files.items():
             if not name.startswith(prefix):
                 continue
             head, sep, _ = name[len(prefix) :].partition("/")
-            href = f"{self.base}/{prefix}{head}{sep}"
+            href = f"{self.server_base}/{prefix}{head}{sep}"
             entries[href] = None if sep else len(content)
         # The library compares with a path that lacks the base_url path.
         own = f"/{prefix}".strip("/")
@@ -153,3 +164,44 @@ def test_refused_subfolder_is_a_failure_and_the_rest_is_scanned() -> None:
     assert client.downloads == ["ok/b.txt"]
     assert db.reasons() == ["unreachable"]
     assert "bad" in db.failures[0][2]
+
+
+@pytest.mark.parametrize(
+    ("public", "server"),
+    [
+        ("/files", "/remote.php/dav/user"),
+        ("", "/dav"),
+        ("", "/remote.php/dav/user"),
+        ("/files", ""),
+        ("/a/b", "/b"),
+    ],
+)
+@pytest.mark.parametrize("target", [{}, {"path": "docs"}])
+def test_proxy_that_rewrites_the_path_lists_the_real_folders_only(
+    public: str, server: str, target: dict[str, str]
+) -> None:
+    files = {"docs/a.txt": CPF_TXT, "docs/sub/deep/b.txt": CPF_TXT}
+    client = _LibraryShapedClient(public, files, server_base=server)
+    db = _scan(client, **target)
+    assert sorted(client.downloads) == sorted(files)
+    assert db.failures == []
+
+
+def test_empty_folder_behind_a_rewriting_proxy_is_not_a_failure() -> None:
+    client = _LibraryShapedClient("/files", {}, server_base="/remote.php/dav/user")
+    db = _scan(client)
+    assert client.downloads == []
+    assert db.failures == []
+
+
+def test_answer_with_unrelated_paths_is_one_failure_that_names_the_cause() -> None:
+    client = _LibraryShapedClient("/files", {"a.txt": CPF_TXT})
+    listing = [
+        {"path": "/one/x.txt", "isdir": False},
+        {"path": "/two/y.txt", "isdir": False},
+    ]
+    with patch.object(client, "list", return_value=listing):
+        db = _scan(client)
+    assert client.downloads == []
+    assert db.reasons() == ["error"]
+    assert "proxy" in db.failures[0][2]

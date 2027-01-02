@@ -170,6 +170,7 @@ CREATE TABLE scan_sessions (
 	pid INTEGER, 
 	owner_hostname VARCHAR(255), 
 	owner_process_identity VARCHAR(128), 
+	retry_started_at DATETIME, 
 	PRIMARY KEY (id)
 )
 CREATE UNIQUE INDEX ix_scan_sessions_session_id ON scan_sessions (session_id)
@@ -380,6 +381,7 @@ CREATE TABLE scan_sessions (
 	pid INTEGER, 
 	owner_hostname VARCHAR(255), 
 	owner_process_identity VARCHAR(128), 
+	retry_started_at TIMESTAMP WITHOUT TIME ZONE, 
 	PRIMARY KEY (id)
 )
 CREATE UNIQUE INDEX ix_scan_sessions_session_id ON scan_sessions (session_id)
@@ -552,6 +554,7 @@ scan_sessions:
   pid: type=Integer() nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
   owner_hostname: type=String(length=255) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
   owner_process_identity: type=String(length=128) nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
+  retry_started_at: type=DateTime() nullable=True pk=False autoincrement='auto' unique=None index=None default=- onupdate=- server_default=-
 scan_table_checkpoints:
   id: type=Integer() nullable=False pk=True autoincrement=True unique=None index=None default=- onupdate=- server_default=-
   session_id: type=String(length=64) nullable=False pk=False autoincrement='auto' unique=None index=True default=- onupdate=- server_default=-

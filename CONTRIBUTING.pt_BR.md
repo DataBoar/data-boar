@@ -18,7 +18,7 @@ Obrigado por considerar contribuir. Este documento cobre a configuração local,
   uvx data-boar --demo
   ```
 
-  O último artefato publicado no PyPI e no Hub é a **`1.8.1.post2`** (**2026-12-31**), a versão que está no `main`. Antes dela, a **`1.8.1.post1`** (**2026-12-24**) corrigiu a **`1.8.1`** (**2026-12-23**, com defeito: sem o manifesto de integridade assinado). A estável anterior é a **`1.8.0`** (**2026-11-01**). Para colaboradores, ou para rodar esta árvore, use **clone git** + **`uv sync`** ou **`pip install -e .`**. O repositório ainda contém o pacote Python histórico **`lgpd_crawler`** (imports) — é detalhe de implementação, não o nome do produto. Contexto da renomeação: **[ADR 0014](docs/adr/ADR-0014-rename-repo-and-package-python3-lgpd-crawler-to-data-boar.md)**.
+  O último artefato publicado no PyPI e no Hub é a **`1.8.1.post2`** (**2026-12-31**); o `main` traz a **`1.8.1.post3`**, preparada e ainda não publicada. Antes da **`1.8.1.post2`**, a **`1.8.1.post1`** (**2026-12-24**) corrigiu a **`1.8.1`** (**2026-12-23**, com defeito: sem o manifesto de integridade assinado). A estável anterior é a **`1.8.0`** (**2026-11-01**). Para colaboradores, ou para rodar esta árvore, use **clone git** + **`uv sync`** ou **`pip install -e .`**. O repositório ainda contém o pacote Python histórico **`lgpd_crawler`** (imports) — é detalhe de implementação, não o nome do produto. Contexto da renomeação: **[ADR 0014](docs/adr/ADR-0014-rename-repo-and-package-python3-lgpd-crawler-to-data-boar.md)**.
 
 **Conectores SQL (extras opcionais):** o **`pip install data-boar`** *core* cobre **arquivos + SQLite** — sem wheels C-extension de PostgreSQL/MySQL/MariaDB/MSSQL/Oracle. Instale por motor:
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import threading
 from pathlib import Path
@@ -135,8 +136,6 @@ def test_config_save_keeps_the_slot_until_the_scan_ends(cfg) -> None:
 
 
 def test_report_is_generated_outside_the_event_loop(cfg, monkeypatch) -> None:
-    import asyncio
-
     seen: list[bool] = []
 
     def fake_report(_sid: str, **_k: Any) -> None:
@@ -167,14 +166,14 @@ def test_reports_are_generated_one_at_a_time() -> None:
             with guard:
                 active -= 1
 
-    threads = [
-        threading.Thread(target=routes._generate_report_serialized, args=(Engine(), s))
-        for s in ("a", "b", "c")
-    ]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    async def three() -> None:
+        calls = (
+            routes._in_report_thread(Engine().generate_final_reports, sid)
+            for sid in ("a", "b", "c")
+        )
+        await asyncio.gather(*calls)
+
+    asyncio.run(three())
     assert peak == 1
 
 

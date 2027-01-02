@@ -187,6 +187,7 @@ def test_authentication_verify_sets_strict_twelve_hour_cookie(
     client.get("/health")
     cfg = yaml.safe_load(Path(routes_mod._config_path).read_text(encoding="utf-8"))
     wa = webauthn_block(cfg)
+    assert wa is not None
     uid = user_id_bytes(wa)
     credential_id = b"unit-test-credential-id-32bytes!!"
     dbm = routes_mod._get_engine().db_manager
@@ -196,8 +197,7 @@ def test_authentication_verify_sets_strict_twelve_hour_cookie(
         public_key=b"k" * 64,
         sign_count=0,
     )
-    token = challenges.new_state_token()
-    challenges.put_pending(token=token, kind="auth", challenge=b"x" * 32)
+    token = challenges.issue("auth", b"x" * 32)
     monkeypatch.setattr(
         webauthn_routes,
         "verify_authentication_response",

@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -350,6 +351,23 @@ def test_sbom_workflow_generates_build_digest_before_docker_build() -> None:
     docker_idx = text.index("docker build -t data_boar:sbom")
     assert digest_idx < docker_idx
     assert "build-digest.txt" in text
+
+
+def test_sbom_workflow_runs_the_readme_demo_command_on_the_built_image() -> None:
+    """#2544: the command users copy from the README must start the demo."""
+    steps = _load_workflow("sbom.yml")["jobs"]["generate"]["steps"]
+    names = [s.get("name") for s in steps]
+    demo = names.index("README demo command starts the demo")
+    assert names.index("Build image for SBOM (same Dockerfile as publish)") < demo
+    run = steps[demo]["run"]
+    assert "docker tag data_boar:sbom fabioleitao/data_boar:latest" in run
+    assert "README.md" in run
+    assert "http://127.0.0.1:8088/pt-br/" in run
+    readme = (WORKFLOWS.parents[1] / "README.md").read_text(encoding="utf-8")
+    commands = re.findall(r"`(docker run [^`]* demo)`", readme)
+    assert commands[0] == (
+        "docker run --rm --network host fabioleitao/data_boar:latest demo"
+    )
 
 
 def test_sbom_workflow_generates_release_manifest_after_docker_build() -> None:
@@ -921,6 +939,20 @@ def test_ci_yml_has_windows_test_job() -> None:
     ]
     assert pytest_steps, "Windows job must have a pytest step"
     assert pytest_steps[0].get("shell") == "bash"
+
+
+@pytest.mark.parametrize("job", ["test", "test-extras", "test-windows"])
+def test_ci_yml_runs_the_suite_in_parallel(job: str) -> None:
+    """#2584: in series, the Windows job reached its time limit."""
+    jobs = _load_workflow("ci.yml").get("jobs") or {}
+    suite = [
+        line
+        for run in _ci_step_run_texts(jobs[job])
+        for line in run.splitlines()
+        if "pytest -v" in line
+    ]
+    assert suite
+    assert all("-n auto --dist loadfile" in line for line in suite)
 
 
 def test_claude_workflow_token_permissions() -> None:

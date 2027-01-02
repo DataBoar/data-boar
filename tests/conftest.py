@@ -91,6 +91,23 @@ _FIXTURE_OPERATOR_HOSTS = ",".join(
 
 
 @pytest.fixture(autouse=True)
+def _restore_environment() -> Iterator[None]:
+    """Undo what a test, or the code it ran, left in ``os.environ``.
+
+    ``main.main()`` publishes the dashboard transport there. Without this, a later
+    test of the same process sees it, or not, depending on the order (#2584).
+    """
+    before = dict(os.environ)
+    yield
+    # pytest itself keeps PYTEST_CURRENT_TEST up to date.
+    for name in set(os.environ) - set(before) - {"PYTEST_CURRENT_TEST"}:
+        del os.environ[name]
+    for name, value in before.items():
+        if name != "PYTEST_CURRENT_TEST" and os.environ.get(name) != value:
+            os.environ[name] = value
+
+
+@pytest.fixture(autouse=True)
 def _signed_integrity_manifest_for_tests(
     tmp_path_factory: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
@@ -130,6 +147,15 @@ def _restore_license_verify_key_loader():
     restore_embedded_ed25519_loader()
 
 
+@pytest.fixture(autouse=True)
+def _reset_license_guard():
+    """Drop the process-wide licence evaluation, so its tier does not reach the next test."""
+    yield
+    from core.licensing import reset_license_guard_for_tests
+
+    reset_license_guard_for_tests()
+
+
 @pytest.fixture
 def hermetic_license_env(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -164,3 +190,20 @@ def warm_pwsh() -> None:
             return
         except (FileNotFoundError, subprocess.TimeoutExpired):
             continue
+
+
+@pytest.fixture
+def own_temp_dir(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """System temp folder of this test alone, also for the processes it starts.
+
+    The demo uses one fixed name there and deletes it: two pytest workers would
+    remove each other's files (#2584).
+    """
+    import tempfile
+
+    folder = str(tmp_path_factory.mktemp("systemp"))
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        monkeypatch.setenv(name, folder)
+    monkeypatch.setattr(tempfile, "tempdir", folder)

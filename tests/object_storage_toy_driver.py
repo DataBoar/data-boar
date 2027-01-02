@@ -28,7 +28,7 @@ import urllib.parse
 from dataclasses import dataclass
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import httpx
 
@@ -189,7 +189,7 @@ class ToyStore:
             key = urllib.parse.unquote(tail[len("blob/") :], errors="strict")
             if key not in self.objects:
                 return httpx.Response(404, json={"error": "no such blob"})
-            return httpx.Response(200, content=self.objects[key])
+            return httpx.Response(200, stream=httpx.ByteStream(self.objects[key]))
         return httpx.Response(400, json={"error": "bad request"})
 
 
@@ -295,4 +295,4 @@ def register_toy_driver() -> None:
     """Register the toy driver in the driver registry (needs task 2306.1)."""
     from connectors.object_storage_driver import register_driver
 
-    register_driver("toy", ToyDriver)
+    register_driver("toy", cast(Any, ToyDriver))

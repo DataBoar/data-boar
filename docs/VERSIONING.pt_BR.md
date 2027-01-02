@@ -64,16 +64,16 @@ Ao abrir uma **nova linha semver** (ex.: **`1.8.0`** após **`1.7.4`**), **`matu
 
 Sufixos (`-beta`, `-rc`, `-rc-N`) são obrigatórios em `main` enquanto um issue de **release gate** (ex.: GitHub #406) estiver **aberto**. **Commit gate** verde (`check-all`) **não** autoriza removê-los — ver ADR-0072. Gate **#406** fechado com **1.7.4** stable (PR **#1024**).
 
-### Linhas atuais (`1.8.1.post2` publicada)
+### Linhas atuais (`1.8.1.post2` publicada; `1.8.1.post3` preparada, não publicada)
 
 | Rótulo | Status |
 | --- | --- |
-| **Working tree `main`** | **`1.8.1.post2`** no `pyproject.toml` — publicada em **2026-12-31**; correções de confiabilidade, disponibilidade e segurança (`maturity_build = 263`; ver [docs/releases/1.8.1.post2.md](releases/1.8.1.post2.md)). Última tag **`v1.8.1.post2`**. |
+| **Working tree `main`** | **`1.8.1.post3`** no `pyproject.toml`, preparada, ainda não publicada; correções de varredura, retomada e conectores (`maturity_build = 285`; ver [docs/releases/1.8.1.post3.md](releases/1.8.1.post3.md)). Última tag **`v1.8.1.post2`**. |
 | **Canais publicados** | **`1.8.1.post2`** / **`v1.8.1.post2`** no PyPI + Hub + GitHub Release (**2026-12-31**); **`1.8.1.post1`** / **`v1.8.1.post1`** nos mesmos canais (**2026-12-24**); **`1.8.1`** / **`v1.8.1`** no PyPI (**2026-12-23**, com defeito: sem o manifesto assinado) + GitHub Release; **`1.8.0`** / **`v1.8.0`** no PyPI + Hub + GitHub Release (**2026-11-01**). Histórico: **`1.7.4.post12`**, **`1.7.4`**, **`1.7.3`**. |
 | **#970** | Bump/tag stable prematuro sem release gate — corrigido por **ADR-0072** + gate **#406**; **`1.7.4` não é VOID** |
 | **Numeração pública pós-GA** | **Resolvido** (#977) — fix-line **`1.7.4`** usou **`.postN`** + octeto; **`.postN` não carrega** para a próxima linha pública (ex. **`1.8.1`**) |
 
-Escada (histórico `1.7.4`): `1.7.4-beta` → `1.7.4-rc` → `1.7.4-rc-2` → **`1.7.4`** (GA, PR **#1024**) → **`.postN`**. Histórico `1.8.0`: **`1.8.0-beta`** → **`1.8.0-rc`** → **`1.8.0`** (GA **2026-11-01**). Histórico `1.8.1`: **`1.8.1`** (23/12/2026, versão da apresentação, #2240) → **`1.8.1.post1`** (24/12/2026). Agora: **`1.8.1.post2`** (31/12/2026, última publicada, no `main`).
+Escada (histórico `1.7.4`): `1.7.4-beta` → `1.7.4-rc` → `1.7.4-rc-2` → **`1.7.4`** (GA, PR **#1024**) → **`.postN`**. Histórico `1.8.0`: **`1.8.0-beta`** → **`1.8.0-rc`** → **`1.8.0`** (GA **2026-11-01**). Histórico `1.8.1`: **`1.8.1`** (23/12/2026, versão da apresentação, #2240) → **`1.8.1.post1`** (24/12/2026) → **`1.8.1.post2`** (31/12/2026, última publicada). Agora: **`1.8.1.post3`** (preparada no `main`, ainda não publicada).
 
 ### Roadmap de linha (intenção — sem incremento ingênuo)
 

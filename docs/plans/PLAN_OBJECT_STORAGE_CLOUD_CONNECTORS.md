@@ -42,7 +42,7 @@ S3-compatible was delivered in Phase 1 (#2306, PR #2350).
 
 | #   | To-do                                                                                                                   | Status    |
 | -   | -----                                                                                                                   | ------    |
-| 2.1 | Validate **MinIO** / custom `endpoint_url` + path-style vs virtual-hosted; document quirks. **Pending: MinIO image repos no longer public, upstream archived (source-only); local proof done with SeaweedFS 4.54 (see ops/evidence/object_storage_seaweedfs_2306_5_2026-11-20.md).** | ⬜ Pending |
+| 2.1 | Validate **MinIO** / custom `endpoint_url` + path-style vs virtual-hosted; document quirks. Local proof with SeaweedFS 4.54, and on 2027-01-01 with MinIO community (archived upstream) and Garage v2.1.0 (see ops/evidence/object_storage_minio_garage_2519_2027-01-01.md, #2519). AIStor not tested. | ✅ Done |
 | 2.2 | **Azure Blob:** `driver: azure_blob` with container SAS **delivered** ([#2307](https://github.com/DataBoar/data-boar/issues/2307)); Entra ID ([#2368](https://github.com/DataBoar/data-boar/issues/2368)) and Shared Key ([#2369](https://github.com/DataBoar/data-boar/issues/2369)) pending. | ✅ SAS / ⬜ Entra ID / ⬜ Shared Key |
 | 2.3 | **#2489:** `s3_compatible` opt-in `allow_insecure_http` with `allow_private_networks` for plaintext HTTP against **private** lab endpoints (refused on `driver: s3`; scan warning + `transport_security: none` in inventory). Operator docs: [USAGE.md](../USAGE.md) object storage transport bullet. | ✅ Epic branch `epica/2487-2488-saida-e-sonda` (simulated S3 / SeaweedFS tests; not a claim against every vendor appliance) |
 
@@ -65,7 +65,7 @@ S3-compatible was delivered in Phase 1 (#2306, PR #2350).
 
 ## Pitch / README
 
-**S3-class object storage** is in the README "data soup" paragraph on epic branch (**#2306**); after local **SeaweedFS 4.54** evidence ([#2312](https://github.com/DataBoar/data-boar/issues/2312)) and **real Amazon S3 proof** on **2026-11-25** (session `882f4d7642da_20261125_172825`, see [#2312](https://github.com/DataBoar/data-boar/issues/2312#issuecomment-7177171006)), README polish may cite those proofs while **R2 / MinIO appliance** stay "not tested against the real service". Trim "not implemented" rows in [PLANS_TODO.md](PLANS_TODO.md) when the epic PR merges.
+**S3-class object storage** is in the README "data soup" paragraph on epic branch (**#2306**); after local **SeaweedFS 4.54** evidence ([#2312](https://github.com/DataBoar/data-boar/issues/2312)) and **real Amazon S3 proof** on **2026-11-25** (session `882f4d7642da_20261125_172825`, see [#2312](https://github.com/DataBoar/data-boar/issues/2312#issuecomment-7177171006)), README polish may cite those proofs while **R2 and AIStor** stay "not tested against the real service". Trim "not implemented" rows in [PLANS_TODO.md](PLANS_TODO.md) when the epic PR merges.
 
 ---
 

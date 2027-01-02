@@ -6,12 +6,14 @@ Requires optional dependency: pip install webdavclient3 (or uv pip install -e ".
 
 import os
 import tempfile
+import warnings
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from core.connector_registry import register
+from core.validation import clean_error
 from core.archives import (
     archive_temp_suffix,
     default_compressed_extensions,
@@ -34,13 +36,16 @@ from core.content_type import (
 )
 
 try:
-    from webdav3.client import Client as WebDAVClient
+    # webdav3 has invalid string escapes. Python warns when it compiles them, and with
+    # warnings as errors the library would count as missing until it has a cache.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        from webdav3.client import Client as WebDAVClient
 
     _WEBDAV_AVAILABLE = True
 except (ImportError, SyntaxError):
-    # SyntaxError: some webdav3 builds use invalid string escapes (e.g. Python 3.13+).
     _WEBDAV_AVAILABLE = False
-    WebDAVClient = None
+    WebDAVClient: Any = None  # type: ignore[no-redef]
 
 SQLITE_EXTENSIONS = {".sqlite", ".sqlite3", ".db"}
 
@@ -55,10 +60,108 @@ def _normalize_extensions(extensions: Any) -> set[str]:
     return {e if e.startswith(".") else f".{e.lstrip('*')}" for e in exts}
 
 
+class _PathsOutsideFolderError(Exception):
+    """The server answered with paths that do not belong to the listed folder."""
+
+
+class _DownloadRefusedError(Exception):
+    """The server answered the download with a status that carries no whole file."""
+
+    def __init__(self, code: int) -> None:
+        super().__init__(f"HTTP {code}")
+        self.code = code
+
+
+class _NoListingError(Exception):
+    """The answer names nothing, not even the listed folder (a login page, bad XML)."""
+
+
+def _own_path(entries: dict[str, bool], folder: str, expected: str) -> str:
+    """Return the path the server gives to the listed folder (#2711).
+
+    It is *expected*, unless a proxy publishes the server under another path. Then
+    the answer still names the folder itself, and every other entry is its child.
+    ``entries``: path -> is a folder.
+    """
+
+    def is_child(path: str, parent: str) -> bool:
+        prefix = f"{parent}/" if parent else ""
+        return path.startswith(prefix) and "/" not in path[len(prefix) :]
+
+    # *folder* comes before the entries: the library removes it from the answer when
+    # the server has no base path, and a lone subfolder would then pass for it.
+    folders = (path for path, is_dir in entries.items() if is_dir)
+    for own in [expected, folder, *folders]:
+        if all(path == own or is_child(path, own) for path in entries):
+            return own
+    raise _PathsOutsideFolderError
+
+
+def _is_not_found(exc: Exception) -> bool:
+    # By name: webdavclient3 is optional, and its "not found" error has no code.
+    return (
+        getattr(exc, "code", None) == 404
+        or type(exc).__name__ == "RemoteResourceNotFound"
+    )
+
+
+def _is_folder_itself(client: Any, folder: str, own: str, path: str) -> bool:
+    """Tell if *path*, alone in the answer for *folder*, is that folder, now empty.
+
+    Call it after the server said that *path* does not exist inside *folder*.
+    """
+    if path == own:
+        return True  # No path we expected explains the answer.
+    # It could still be a subfolder that the server lists and then denies. ``info``
+    # finds the folder only when the server uses the path we expected for it.
+    try:
+        client.info(folder)
+    except Exception as exc:
+        return _is_not_found(exc)
+    return False
+
+
+def _check_empty_answer(client: Any, folder: str) -> None:
+    """Raise unless the server names *folder* itself in its answer.
+
+    The library returns the same empty list for an empty folder, whose own entry it
+    hides, and for an answer that is not a listing. ``info`` tells them apart.
+    """
+    try:
+        client.info(folder)
+    except Exception as exc:
+        # MethodNotSupported is what ``info`` raises for an answer that is not XML.
+        if _is_not_found(exc) or type(exc).__name__ == "MethodNotSupported":
+            raise _NoListingError from exc
+        raise
+
+
+def _download_webdav(client: Any, remote: str, local_path: str) -> None:
+    """Download *remote*, also when a proxy publishes the server under another path.
+
+    ``client.download`` first looks for the requested path in a PROPFIND answer, and
+    says "not found" when the answer carries the rewritten one. Then send the plain
+    GET through the library, with the same session, credentials and timeout.
+    """
+    try:
+        client.download(remote, local_path)
+        return
+    except Exception as exc:
+        if not _is_not_found(exc):
+            raise
+    # The library raises for 4xx and 5xx, so a missing file is still an error.
+    with client.execute_request("download", quote(f"/{remote}")) as response:
+        if response.status_code != 200:
+            raise _DownloadRefusedError(response.status_code)
+        with open(local_path, "wb") as out:
+            for block in response.iter_content(chunk_size=client.chunk_size):
+                out.write(block)
+
+
 def _list_webdav(
     client: Any,
     folder: str,
-    base_path: str,
+    server_path: str,
     *,
     recursive: bool,
     on_error: Callable[[str, Exception], None],
@@ -66,25 +169,52 @@ def _list_webdav(
     """Return file paths relative to base_url; a folder that fails goes to *on_error*.
 
     webdavclient3 items carry ``path`` (absolute on the server) and ``isdir``.
+    ``server_path``: the path the server is expected to give to *folder*.
     """
     try:
-        items = client.list(folder, get_info=True)
+        entries = {
+            item["path"].strip("/"): bool(item.get("isdir"))
+            for item in client.list(folder, get_info=True)
+            if item.get("path")
+        }
+        if not entries:
+            _check_empty_answer(client, folder)
+        own = _own_path(entries, folder, server_path.strip("/"))
     except Exception as exc:
         on_error(folder, exc)
         return []
-    own = f"{base_path}/{folder}".strip("/")
+
+    # A lone folder under a path we did not expect is the listed folder, now empty, or
+    # its only subfolder (some servers leave the listed folder out). The answer is the
+    # same, so try to list it as a subfolder: "not found" means it is not one.
+    lone = len(entries) == 1 and server_path.strip("/") not in entries
+
+    def lone_failed(failed: str, exc: Exception) -> None:
+        if (
+            failed == rel
+            and _is_not_found(exc)
+            and _is_folder_itself(client, folder, own, path)
+        ):
+            return
+        on_error(failed, exc)
+
     out: list[str] = []
-    for item in items:
-        href = (item.get("path") or "").strip("/")
+    for path, is_dir in entries.items():
         # The listed folder comes back as an entry when base_url has a path.
-        if not href or href == own:
+        if path == own and not lone:
             continue
-        rel = f"{folder}/{href.rsplit('/', 1)[-1]}".strip("/")
-        if not item.get("isdir"):
+        rel = f"{folder}/{path.rsplit('/', 1)[-1]}".strip("/")
+        if not is_dir:
             out.append(rel)
         elif recursive:
             out.extend(
-                _list_webdav(client, rel, base_path, recursive=True, on_error=on_error)
+                _list_webdav(
+                    client,
+                    rel,
+                    path,
+                    recursive=True,
+                    on_error=lone_failed if lone else on_error,
+                )
             )
     return out
 
@@ -198,6 +328,9 @@ class WebDAVConnector:
             "webdav_hostname": base_url,
             "webdav_login": user,
             "webdav_password": password,
+            # Without this the library sends HEAD first and reports "not found" for any
+            # status but 200, so a server without HEAD looks like a missing folder.
+            "webdav_disable_check": True,
         }
         if self.config.get("verify_ssl") is False:
             options["webdav_verify"] = False
@@ -213,6 +346,22 @@ class WebDAVConnector:
             return
 
         def _listing_failed(folder: str, exc: Exception) -> None:
+            if isinstance(exc, _PathsOutsideFolderError):
+                self.db_manager.save_failure(
+                    target_name,
+                    "error",
+                    f"/{folder}: folder not listed (the server answered with paths "
+                    "outside it; check base_url and any proxy that rewrites the path)",
+                )
+                return
+            if isinstance(exc, _NoListingError):
+                self.db_manager.save_failure(
+                    target_name,
+                    "error",
+                    f"/{folder}: folder not listed (the answer is not a WebDAV listing, "
+                    "maybe a login page; check base_url and the credentials)",
+                )
+                return
             # Never str(exc): the library puts the response body in it.
             code = getattr(exc, "code", None)
             reason, status = "unreachable", ""
@@ -230,7 +379,7 @@ class WebDAVConnector:
         files = _list_webdav(
             client,
             path_in_share,
-            unquote(urlsplit(base_url).path),
+            f"{unquote(urlsplit(base_url).path)}/{path_in_share}",
             recursive=recursive,
             on_error=_listing_failed,
         )
@@ -254,10 +403,13 @@ class WebDAVConnector:
             ) as tmp:
                 temp_path = tmp.name
             try:
-                client.download(remote, temp_path)
+                _download_webdav(client, remote, temp_path)
             except Exception as e:
+                # An error with a status code has the response body in str(e).
+                code = getattr(e, "code", None)
+                detail = clean_error(e) if code is None else f"HTTP {code}"
                 self.db_manager.save_failure(
-                    target_name, "permission_denied", f"{remote}: {e}"
+                    target_name, "permission_denied", f"{remote}: {detail}"
                 )
                 try:
                     os.unlink(temp_path)

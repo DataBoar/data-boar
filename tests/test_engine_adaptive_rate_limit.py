@@ -51,13 +51,18 @@ def test_engine_fixed_parallel_uses_thread_pool_concurrency(
     active = 0
     max_active = 0
     lock = threading.Lock()
+    # Each target waits for the others, not for a fixed time: a busy machine may
+    # start the threads late.
+    together = threading.Event()
 
     def _slow_run(_target: dict[str, Any]) -> None:
         nonlocal active, max_active
         with lock:
             active += 1
             max_active = max(max_active, active)
-        time.sleep(0.06)
+            if max_active >= 3:
+                together.set()
+        together.wait(timeout=10)
         with lock:
             active -= 1
 
@@ -119,7 +124,9 @@ def test_engine_adaptive_throttler_ceiling_uses_clamped_max_workers(
 
     captured: list[int] = []
 
-    real_init = None
+    from core import throttler as throttler_mod
+
+    real_init = throttler_mod.BoarThrottler.__init__
 
     def _spy_init(self, *, target_latency_ms=200.0, max_workers=10, **kwargs):
         captured.append(int(max_workers))
@@ -130,9 +137,6 @@ def test_engine_adaptive_throttler_ceiling_uses_clamped_max_workers(
             **kwargs,
         )
 
-    from core import throttler as throttler_mod
-
-    real_init = throttler_mod.BoarThrottler.__init__
     monkeypatch.setattr(throttler_mod.BoarThrottler, "__init__", _spy_init)
     eng._run_audit_targets()
     assert captured == [2]

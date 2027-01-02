@@ -55,14 +55,16 @@ class TestChordLikeTokenizerRedosRegression(unittest.TestCase):
 
     Do **not** fold these into ``TestDetectorEntertainmentRegression``: that class skips the
     whole case when sklearn is missing, and the tokenizer must stay covered everywhere.
+
+    CPU time, not wall time: other test workers must not count against the limit.
     """
 
     def test_chord_token_count_stays_fast_on_codeql_poison_tail(self) -> None:
         """CodeQL example: input shaped like ``a`` + many ``m7`` must not blow up matching."""
         poison = "a" + ("m7" * 800)
-        t0 = time.perf_counter()
+        t0 = time.process_time()
         _chord_like_token_count(poison)
-        elapsed = time.perf_counter() - t0
+        elapsed = time.process_time() - t0
         self.assertLess(
             elapsed,
             0.2,
@@ -72,9 +74,9 @@ class TestChordLikeTokenizerRedosRegression(unittest.TestCase):
     def test_chord_token_count_stays_fast_on_maj_prefix_ambiguity_tail(self) -> None:
         """Extra tail: ``A`` + repeated ``maj7`` fragments (historically ambiguous with ``m``)."""
         poison = "A" + ("maj7" * 400)
-        t0 = time.perf_counter()
+        t0 = time.process_time()
         _chord_like_token_count(poison)
-        self.assertLess(time.perf_counter() - t0, 0.2)
+        self.assertLess(time.process_time() - t0, 0.2)
 
     def test_chord_like_token_count_golden_cifra_lines(self) -> None:
         """Stable counts for real cifra spellings (regression if lexer is tightened wrong)."""
@@ -115,7 +117,7 @@ class TestChordLikeTokenizerRedosRegression(unittest.TestCase):
             "Keep module-level _CHORD_SUFFIX_ATOMS for auditable linear suffix matching.",
         )
         self.assertGreater(
-            len(atoms), 5, "Suffix atom table should cover major chord families."
+            len(atoms or ()), 5, "Suffix atom table should cover major chord families."
         )
 
 

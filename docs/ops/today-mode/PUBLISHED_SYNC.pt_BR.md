@@ -13,12 +13,12 @@
 | Campo | Valor |
 | ----- | ----- |
 | **Verificado** | **2026-12-31** |
-| **`pyproject.toml` em `main`** | **`1.8.1.post2`** (`maturity_build=263`) — publicada. Mapa: [`docs/releases/1.8.1.post2.md`](../../releases/1.8.1.post2.md). |
+| **`pyproject.toml` em `main`** | **`1.8.1.post3`** (`maturity_build=285`), preparada, ainda não publicada. Mapa: [`docs/releases/1.8.1.post3.md`](../../releases/1.8.1.post3.md). |
 | **PyPI** (publicado) | [**data-boar `1.8.1.post2`**](https://pypi.org/project/data-boar/1.8.1.post2/) — leva o manifesto de integridade assinado (wheel enviado **2026-12-31T22:43:26Z** sha256 `4eeaa04754110ecb0804751822ac48d867102228d711d38999d2a9d9987efb37`). O wheel defeituoso `1.8.1` (enviado em 2026-12-23T23:42:10Z) continua no PyPI como release superado; nunca reenviar a ele. |
 | **GitHub Release Latest** (publicado) | [**v1.8.1.post2**](https://github.com/DataBoar/data-boar/releases/tag/v1.8.1.post2) — título **Data Boar 1.8.1.post2** (não pré-release), publicado **2026-12-31T21:10:34Z**. |
 | **Docker Hub** (publicado) | **`fabioleitao/data_boar:1.8.1.post2`** + **`latest`** = `sha256:74fb60891aa39468c55556eba50942d6482b0a64db22e98217e50e4697fbf378` (linux/amd64, enviado **2026-12-31T22:39:51Z**). |
 | **Wheelhouse** | [**`wheelhouse-x86-64-v1-2026-07-29`**](https://github.com/DataBoar/data-boar-site/releases/tag/wheelhouse-x86-64-v1-2026-07-29) — **58** `.whl` (incl. **14× `cp314t`**: 10 ML + 4 extras SQL `linux_x86_64`); anterior ao `1.8.1`. |
-| **Próximo publicável** | Nada preparado ainda. A **`1.8.1.post2`** está em todos os canais. Linha publicada histórica: **`1.7.4.post12`**. |
+| **Próximo publicável** | **`1.8.1.post3`** (preparada; tag, GitHub Release, PyPI e Docker Hub dependem do operador). A **`1.8.1.post2`** está em todos os canais. Linha publicada histórica: **`1.7.4.post12`**. |
 
 ---
 

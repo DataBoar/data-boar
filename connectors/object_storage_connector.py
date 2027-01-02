@@ -20,6 +20,7 @@ Security notes (section 6 and section 12):
 
 from __future__ import annotations
 
+import gzip
 import ipaddress
 import os
 import re
@@ -28,17 +29,21 @@ import tempfile
 import time
 import urllib.parse
 import warnings
-from collections.abc import Callable
+import zlib
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import httpx
 
 from connectors import url_guard
 from connectors.filesystem_connector import (
+    MIN_MAX_TOTAL_UNCOMPRESSED,
     SUPPORTED_EXTENSIONS,
+    _clamp_max_expansion_ratio,
+    _clamp_max_total_uncompressed,
     _is_unread_encrypted_odf,
     _read_text_sample,
     _scan_sqlite_file_as_db,
@@ -60,6 +65,7 @@ from connectors.object_storage_driver import (
 from core.about import get_http_user_agent
 from core.archives import (
     default_compressed_extensions,
+    SCAN_FAILURE_REASON_ARCHIVE_TYPE_MISMATCH,
     is_supported_archive,
     normalize_compressed_extensions,
 )
@@ -96,6 +102,7 @@ _MAX_CONSECUTIVE_EXHAUSTED = 3
 _MAX_FAILURES_PER_REASON = 100
 _DISPLAY_MAX = 512
 _SERVER_HEADER_MAX = 48
+_DECODE_CHUNK = 64 * 1024
 _PREFIX_MAX_BYTES = 1024
 
 # Reasons of objects that were listed and not scanned (R6-6).
@@ -285,9 +292,34 @@ def _retry_after(headers: httpx.Headers) -> int | None:
     return min(int(stripped), _RETRY_AFTER_MAX)
 
 
+def _inflate(source: BinaryIO) -> Iterator[bytes]:
+    """Decoded chunks of an HTTP ``deflate`` body (zlib format)."""
+    decoder = zlib.decompressobj()
+    while not decoder.eof:
+        data = decoder.unconsumed_tail or source.read(_DECODE_CHUNK)
+        if not data:
+            raise EOFError("compressed data ended early")
+        yield decoder.decompress(data, _DECODE_CHUNK)
+
+
 def _key_ext(key: str) -> str:
     last = key.rsplit("/", 1)[-1]
     return Path(last).suffix.lower() if "." in last else ""
+
+
+class _FailureReasons:
+    """Results database that also notes the reason of each failure written to it."""
+
+    def __init__(self, db_manager: Any, reasons: set[str]) -> None:
+        self._db = db_manager
+        self._reasons = reasons
+
+    def save_failure(self, target_name: str, reason: str, details: str) -> None:
+        self._reasons.add(reason)
+        self._db.save_failure(target_name, reason, details)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._db, name)
 
 
 class ObjectStorageConnector:
@@ -712,9 +744,11 @@ class ObjectStorageConnector:
         while True:
             prepared = prepare(self._now())
             self._check_prepared(prepared)
-            request = client.build_request(
-                "GET", prepared.url, headers=prepared.headers
-            )
+            headers = dict(prepared.headers)
+            if during == "get":
+                # The stored bytes, so their count matches the listed size (#2519).
+                headers["Accept-Encoding"] = "identity"
+            request = client.build_request("GET", prepared.url, headers=headers)
             try:
                 response = client.send(request, stream=True)
             except httpx.TransportError as net:
@@ -987,6 +1021,7 @@ class ObjectStorageConnector:
             finally:
                 response.close()
             self._stats.bytes_downloaded += os.path.getsize(local)
+            self._decode_file(response.headers.get("content-encoding", ""), ext, local)
             try:
                 self._extract(local, key, ext)
             except (KeyboardInterrupt, _ObjectFailed):
@@ -1042,7 +1077,7 @@ class ObjectStorageConnector:
         fd = os.open(local, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             with os.fdopen(fd, "wb") as out:
-                for chunk in response.iter_bytes():
+                for chunk in response.iter_raw():
                     read += len(chunk)
                     if self._budget_left is not None:
                         self._budget_left = max(0, self._budget_left - len(chunk))
@@ -1060,6 +1095,68 @@ class ObjectStorageConnector:
         if entry.size is not None and read != entry.size:
             raise _ObjectFailed("size_mismatch", _OBJECT_MESSAGES["size_mismatch"])
 
+    def _decode_ceiling(self, stored: int) -> tuple[int, str]:
+        """Most bytes a stored body may decode to, and the limit that sets it.
+
+        The archive budgets always apply, with their defaults and clamps, so there is
+        a ceiling even with ``max_object_bytes: unlimited``. Unlike for archives, the
+        ratio never refuses a body that decodes to ``MIN_MAX_TOTAL_UNCOMPRESSED``
+        bytes or less: small repetitive text can pass the ratio and is no bomb.
+        """
+        assert self._limits is not None
+        ratio = _clamp_max_expansion_ratio(self.max_expansion_ratio)
+        total = _clamp_max_total_uncompressed(self.max_total_uncompressed)
+        caps = [
+            (total, "max_total_uncompressed"),
+            (
+                max(MIN_MAX_TOTAL_UNCOMPRESSED, int(stored * ratio)),
+                "max_expansion_ratio",
+            ),
+        ]
+        if self._limits.max_object_bytes is not None:
+            caps.insert(0, (self._limits.max_object_bytes, "max_object_bytes"))
+        return min(caps, key=lambda cap: cap[0])
+
+    def _decode_file(self, content_encoding: str, ext: str, local: str) -> None:
+        """Undo the ``Content-Encoding`` the object was stored with, in place (#2519).
+
+        What cannot be decoded in full is a failure of this object: scanning the
+        compressed bytes would report it as read and clean.
+        """
+        codings = [c.strip().lower() for c in content_encoding.split(",")]
+        # aws-chunked describes the upload; the stored bytes do not have it.
+        codings = [c for c in codings if c not in ("", "identity", "aws-chunked")]
+        if not codings or (codings == ["gzip"] and ext in (".gz", ".tgz")):
+            return  # some tools label an archive this way; the archive is the object
+        if codings not in (["gzip"], ["x-gzip"], ["deflate"]):
+            raise _ObjectFailed("extract_failed", "content encoding not supported")
+        ceiling, limit = self._decode_ceiling(os.path.getsize(local))
+        decoded = f"{local}.decoded"
+        size = 0
+        try:
+            with open(local, "rb") as source, open(decoded, "xb") as out:
+                if codings == ["deflate"]:
+                    chunks = _inflate(source)
+                else:
+                    unzipped = gzip.GzipFile(fileobj=source)
+                    chunks = iter(lambda: unzipped.read(_DECODE_CHUNK), b"")
+                for chunk in chunks:
+                    size += len(chunk)
+                    if size > ceiling:
+                        raise _ObjectFailed(
+                            "too_large",
+                            f"decoded object larger than {limit} allows"
+                            f" ({ceiling} bytes)",
+                        )
+                    out.write(chunk)
+            os.replace(decoded, local)
+        except (OSError, EOFError, zlib.error):
+            raise _ObjectFailed(
+                "extract_failed", "content encoding could not be decoded"
+            ) from None
+        finally:
+            Path(decoded).unlink(missing_ok=True)
+
     # ------------------------------------------------------------ extraction
 
     def _display(self, key: str) -> str:
@@ -1072,6 +1169,8 @@ class ObjectStorageConnector:
 
         display = self._display(key)
         file_name = _printable(key.rsplit("/", 1)[-1])
+        # Reasons only: details carry names, which need report_object_names (DEC-11).
+        reasons: set[str] = set()
         if (
             self.scan_compressed
             and ext in self.compressed_extensions
@@ -1083,7 +1182,7 @@ class ObjectStorageConnector:
                 target_name=self._name,
                 path_display=display,
                 scanner=self.scanner,
-                db_manager=self.db_manager,
+                db_manager=_FailureReasons(self.db_manager, reasons),
                 extensions=self.extensions,
                 max_inner_size=self.max_inner_size,
                 max_members=self.max_members,
@@ -1101,9 +1200,11 @@ class ObjectStorageConnector:
                     self.config, default="object storage"
                 ),
             )
+            self._raise_if_unread(reasons)
             return
-        # Reasons only: details carry names, which need report_object_names (DEC-11).
-        reasons: set[str] = set()
+        if ext in self.compressed_extensions and ext not in self.extensions:
+            # Named as an archive, but no archive reader recognises the content.
+            self._raise_if_unread({SCAN_FAILURE_REASON_ARCHIVE_TYPE_MISMATCH})
 
         def on_read_barrier(reason: str, _detail: str) -> None:
             reasons.add(reason)

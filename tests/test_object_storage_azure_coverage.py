@@ -57,7 +57,7 @@ def _scan(
         asked.append(request.url.path)
         if request.url.path.endswith("/a.txt"):
             return bad
-        return httpx.Response(200, content=CPF_TXT)
+        return httpx.Response(200, stream=httpx.ByteStream(CPF_TXT))
 
     target = _cfg(
         prefix="p/",

@@ -12,6 +12,9 @@ A partir da raiz do projeto:
 # Suíte completa (recomendado; usa addopts do pyproject.toml incluindo -W error)
 uv run pytest -v -W error
 
+# Suíte completa em paralelo, como o check-all: um processo por CPU (#2584)
+uv run pytest -v -W error -n auto --dist loadfile
+
 # Ou confiar apenas nos addopts
 uv run pytest -v
 
@@ -26,9 +29,11 @@ uv run pytest -v -W error --include-private
 # Ou: INCLUDE_PRIVATE_LINT=1 (mesmo efeito para markdown e scripts privados)
 ```
 
+Em paralelo, cada arquivo de teste roda inteiro em um processo, e os arquivos rodam em qualquer ordem. Um teste não pode depender de outro arquivo, de um nome fixo na pasta temporária do sistema (use a fixture `own_temp_dir`), de uma porta fixa nem de ids de parametrize que mudam entre execuções. Para usar menos processos, defina `PYTEST_XDIST_AUTO_NUM_WORKERS` (por exemplo `2`, ou `0` para rodar um teste por vez).
+
 ### Ver motivos de testes ignorados (skip) — fora do `check-all`
 
-`./scripts/check-all.sh`, `.\scripts\check-all.ps1` e **`[tool.pytest.ini_options]`** no `pyproject.toml` usam **`-v -W error`** **sem** **`-ra`/`-rs`**, para o gate completo (~10 minutos) continuar legível e ainda mostrar falhas e a **contagem** de skips no rodapé.
+`./scripts/check-all.sh`, `.\scripts\check-all.ps1` e **`[tool.pytest.ini_options]`** no `pyproject.toml` usam **`-v -W error`** **sem** **`-ra`/`-rs`**, para o gate completo continuar legível e ainda mostrar falhas e a **contagem** de skips no rodapé.
 
 Quando o total de skips mudar, você mexer em **extras opcionais** / conectores / testes só de lab, ou precisar do **motivo** de cada skip, rode um **segundo passo** (não substitui o gate de publicação):
 

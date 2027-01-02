@@ -2,12 +2,27 @@
 
 Human-readable summary of user-facing changes. **Detailed release notes:** [docs/releases/](docs/releases/) (full checklists, Docker publish commands, GitHub Release text).
 
-## Unreleased
+## 1.8.1.post3 (prepared, not yet published)
 
 - **One scan path for CLI and API:** `POST /scan` and `/scan_database` now apply the licensing worker cap and record the config scope hash, as the CLI does. A session whose target could not be read ends as `completed_errors` instead of `completed`, and findings of that target are no longer counted as resolved (`--diff` prints them as `NOT READ`). Downloading an old report during a scan no longer redirects new findings to the old session, saving the configuration no longer frees the scan slot, and report generation no longer blocks the API. `api.workers` above 1, which stopped the dashboard at startup, now prints a warning and runs with 1.
-- **`--resume` of a session that ended:** only the targets that failed or were not fully read run again, without duplicating findings. If a target still cannot be read, or the resume is interrupted, the findings it already had are kept. A file that was denied is read again once its permission is fixed.
+- **`--resume` of a session that ended:** only the targets that failed or were not fully read run again, without duplicating findings. If a target still cannot be read, or the resume is interrupted, the findings it already had are kept: after a partly failed re-read, an old finding may no longer exist at the source, and only a complete re-read proves its removal. If the process is killed during such a resume, the next one runs only what is still missing (#2711). A file that was denied is read again once its permission is fixed.
 - **Trusted hosts from `--config`:** `api.host` and `api.trusted_hosts` of the file given with `--config` now apply to the Host check. Before, only the file known at import was used, so a valid name got 400.
 - **Encrypted spreadsheets and ODF 1.4:** a refused file records one failure instead of two, and an inner package above the limit records `decrypt_error`.
+- **Passkey behind a shared address (#2707):** unfinished registrations and sign-ins no longer count against a limit, so users behind one NAT or an undeclared proxy are not refused with 429 because of each other. Each request still finishes only once, within 5 minutes. When a proxy that is not in `api.trusted_proxy_cidrs` sends `X-Forwarded-For` or `X-Forwarded-Proto`, the log gets one warning that names the key, without header values.
+- **MongoDB collection cut in the middle (#2711):** when the cursor fails, the documents already read are examined, and the failure is still recorded. Before, they were discarded.
+- **WebDAV behind a proxy that rewrites the path (#2711):** folders are listed correctly, without failures for folders that do not exist. If the answer cannot be mapped to the folder, one failure names the cause. Files in those folders are now read too.
+- **WebDAV answer that is not a listing:** a server that answers the root with something else, such as a login page, records a failure. Before, the target looked empty. A refused download records the HTTP status only, no longer the body of the answer, which could contain personal data.
+- **MongoDB and Redis from the container (#2518):** the documented `docker run`, `podman run` and Kubernetes steps for the `nosql` pack now work as written. Before, the container refused to start.
+- **Objects stored with `Content-Encoding` (#2519):** in S3-compatible and Azure targets, `gzip` and `deflate` objects are now read. Before, an S3 object stored as `gzip` was skipped with `size_mismatch`, and one with invalid content ended the whole target. An encoding that cannot be decoded records `extract_failed` instead of counting as read. The decoded size always has a limit, also with `max_object_bytes: unlimited`. The S3-compatible driver was proven against MinIO and Garage.
+- **`--diff` and limits:** findings of a target that stopped at a limit (`limit_reached`) are printed as `NOT READ`, not as resolved.
+- **Failed image check in a database column:** `image_probe_error` now ends the session as `completed_errors`, and `--resume` reads the table again.
+- **`--resume` and single files:** a SQLite file that was not fully sampled is read again, and so is a file without a reader that changed or whose reader was installed, even when it is the only failure. Before, their failures stayed in the session forever. A finding read twice at the same place is kept once, even if its confidence changed.
+- **Archives in a bucket (#2731):** an archive that could not be read in full records `extract_failed` and no longer counts as read, so the coverage is partial. An object named as an archive that is not one is reported too.
+- **Redis limits (#2732):** when keys are left out by `file_scan.sample_limit` (5 by default), or a value is not read or read in part, the target records `limit_reached`. Before, it said nothing.
+- **Worker limit:** the limit of the licence is worked out again for each scan, so a licence change applies without restarting the API.
+- **Reports during a scan:** requests that wait for a report no longer hold the threads the scan uses.
+- **Error messages:** when one known secret contains another, the longer one is masked in full.
+- **Database:** `scan_sessions` gains the column `retry_started_at`, added automatically on first open.
 
 ## 1.8.1.post2 (2026-12-31)
 

@@ -12,6 +12,9 @@ From the project root:
 # Full suite (recommended; uses pyproject.toml addopts including -W error)
 uv run pytest -v -W error
 
+# Full suite in parallel, as check-all does: one worker per CPU (#2584)
+uv run pytest -v -W error -n auto --dist loadfile
+
 # Or rely on addopts only
 uv run pytest -v
 
@@ -26,9 +29,11 @@ uv run pytest -v -W error --include-private
 # Or: set INCLUDE_PRIVATE_LINT=1 (same effect for markdown + private script checks)
 ```
 
+In parallel, each test file runs whole in one worker, and the files run in any order. A test must not depend on another file, on a fixed name in the system temp folder (use the `own_temp_dir` fixture), on a fixed port, or on parametrize ids that change between runs. To use fewer workers, set `PYTEST_XDIST_AUTO_NUM_WORKERS` (for example `2`, or `0` to run one test at a time).
+
 ### Inspecting skipped tests (not part of `check-all`)
 
-`./scripts/check-all.sh`, `.\scripts\check-all.ps1`, and **`[tool.pytest.ini_options]`** in `pyproject.toml` use **`-v -W error`** without **`-ra`/`-rs`** so the full gate (~10 minutes, thousands of tests) stays readable while still surfacing failures and the **skip count** in the footer.
+`./scripts/check-all.sh`, `.\scripts\check-all.ps1`, and **`[tool.pytest.ini_options]`** in `pyproject.toml` use **`-v -W error`** without **`-ra`/`-rs`** so the full gate (thousands of tests) stays readable while still surfacing failures and the **skip count** in the footer.
 
 When the skip total changes, you touched **optional extras** / connectors / lab-only tests, or you need the **reason** each test skipped, run a **second pass** (does not replace the publish gate):
 

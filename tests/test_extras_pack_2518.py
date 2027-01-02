@@ -220,6 +220,38 @@ def test_kubernetes_extras_example_mounts_pack_at_extras() -> None:
     assert "use a read-only PVC on a real cluster" in lines[volume_line - 1]
 
 
+def test_documented_container_commands_do_not_start_the_open_dashboard() -> None:
+    """The image default listens on every interface and refuses to start without a key."""
+    for name in (
+        "docs/DOCKER_SETUP.md",
+        "docs/DOCKER_SETUP.pt_BR.md",
+        "deploy/README.md",
+        "deploy/README.pt_BR.md",
+    ):
+        text = (REPO / name).read_text(encoding="utf-8").replace("\\\n", " ")
+        runs = [
+            line
+            for line in text.splitlines()
+            if line.startswith(("docker run", "podman run")) and "/extras:ro" in line
+        ]
+        assert len(runs) == 2, name
+        for run in runs:
+            assert run.endswith("data_boar:latest main.py --config /data/config.yaml")
+            assert "--network " in run and "/data:/data" in run
+        assert " kubernetes/configmap.yaml" not in text, name
+
+
+def test_kubernetes_extras_example_starts_without_an_api_key() -> None:
+    import yaml
+
+    path = REPO / "deploy" / "kubernetes" / "extras-nosql.example.yaml"
+    pod = yaml.safe_load(path.read_text(encoding="utf-8"))["spec"]["template"]["spec"]
+    (container,) = pod["containers"]
+    assert {"name": "API_HOST", "value": "127.0.0.1"} in container["env"]
+    # The kubelet cannot reach the pod's loopback, so the probe runs inside it.
+    assert "127.0.0.1:8088/health" in container["readinessProbe"]["exec"]["command"][-1]
+
+
 def test_swarm_stack_override_mounts_pack_at_extras() -> None:
     import yaml
 

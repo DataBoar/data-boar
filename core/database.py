@@ -39,6 +39,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from sqlalchemy.pool import NullPool
 
 from core.connector_origin import ConnectorOrigin
+from core.extras_manifest import _module_available as module_available
 
 
 class Base(DeclarativeBase):
@@ -113,6 +114,9 @@ class ScanSession(Base):
     owner_process_identity: Mapped[str | None] = mapped_column(
         String(128), nullable=True
     )
+    # Set while a resume re-reads the unread targets of a session that had ended.
+    # Still set after that process died: the next resume reads only what is missing.
+    retry_started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 def process_identity(pid: int | None) -> str | None:
@@ -334,7 +338,8 @@ _OBJECT_STORAGE_HINTS: dict[str, str] = {
         "the limit. Object storage: raise or disable max_objects, max_download_bytes or "
         "max_object_bytes. The built-in listing page ceiling cannot be disabled; split "
         "the target by prefix. Microsoft 365: raise messages.max_pages_per_mailbox "
-        "(Exchange Online) or max_depth (SharePoint Online). MongoDB, HubSpot and Datadog: "
+        "(Exchange Online) or max_depth (SharePoint Online). Redis: raise file_scan.sample_limit "
+        "for more keys; what is read of each value is fixed. MongoDB, HubSpot and Datadog: "
         "the limit is built in; narrow the target where possible and review the rest by "
         "other means. See USAGE.md."
     ),
@@ -377,6 +382,7 @@ _TARGET_FAILURE_REASONS = frozenset(
         "download_failed",
         "error",
         "extract_failed",
+        "image_probe_error",
         "missing_optional_dependency",
         "not_found",
         "permission_denied",
@@ -392,9 +398,28 @@ _TARGET_FAILURE_REASONS = frozenset(
         "unreachable",
     }
 )
+# Not an error, so the session does not fail and ``--resume`` has nothing to retry, but a
+# finding missing from such a target may only be beyond the limit (``diff_sessions``).
+_PARTIAL_COVERAGE_REASONS = frozenset({"limit_reached"})
 # Reasons also recorded per file or column, next to items that were read.
 _PER_ITEM_FAILURE_REASONS = frozenset(
     {"missing_optional_dependency", "permission_denied", "sampling_error"}
+)
+# Recorded per column of a SQL table; the table stays open until it is read in full.
+_COLUMN_FAILURE_REASONS = frozenset({"image_probe_error", "sampling_error"})
+# What may differ between two readings of the same place and pattern (#2719 S12).
+_COLUMNS_NOT_COMPARED = frozenset(
+    {
+        "id",
+        "created_at",
+        "content_fingerprint",
+        "data_type",
+        "engine_details",
+        "ml_confidence",
+        "server_ip",
+        "source_mtime_ns",
+        "source_size",
+    }
 )
 # On a local tree a missing reader affects single files, not the target.
 _LOCAL_TREE_TYPES = frozenset({"filesystem", "nfs"})
@@ -653,6 +678,52 @@ class MaturityAssessmentAnswer(Base):
     row_hmac: Mapped[str] = mapped_column(String(64), nullable=False, default="")
 
 
+def _names_a_table(row: ScanFailure, tables: tuple[str, ...]) -> bool:
+    """True when *row* is the failure of a column of one of *tables*."""
+    details = (row.details or "").removeprefix("image_probe ")
+    return row.reason in _COLUMN_FAILURE_REASONS and details.startswith(tables)
+
+
+def _changed_on_disk(rec: ScanFileCheckpoint) -> bool:
+    """True when the file is gone or is not the one the checkpoint was written for."""
+    try:
+        st = os.stat(rec.abs_path)
+    except OSError:
+        return True
+    return (st.st_mtime_ns, st.st_size) != (rec.mtime_ns, rec.size)
+
+
+# Modules pandas needs for each spreadsheet; its failure does not name them.
+_SPREADSHEET_READERS = {
+    ".xlsx": "openpyxl",
+    ".xlsm": "openpyxl",
+    ".xls": "xlrd",
+    ".xlsb": "pyxlsb",
+}
+
+
+def _reader_installed(details: str) -> bool:
+    """True when the module that a "no reader installed" failure misses is here now."""
+    named = re.search(r"No module named '(\w+)", details)
+    ext = re.search(r"no reader installed for (\.\w+)", details)
+    module = named[1] if named else None
+    if module is None and ext:
+        module = _SPREADSHEET_READERS.get(ext[1].lower())
+    return module is not None and module_available(module)
+
+
+def _file_name_in(details: str) -> str:
+    """File name in "<name>: ..." or "<root>/<name>: ..."."""
+    return re.split(r"[\\/]", details.split(": ")[0])[-1]
+
+
+def _may_be_read_now(details: str, files: list[ScanFileCheckpoint]) -> bool:
+    """True when a file left without a reader changed, or its reader was installed."""
+    return bool(files) and (
+        _reader_installed(details) or any(map(_changed_on_disk, files))
+    )
+
+
 _FINDING_MODELS: tuple[Any, ...] = (
     DatabaseFinding,
     FilesystemFinding,
@@ -792,6 +863,12 @@ class LocalDBManager:
                     text(
                         "ALTER TABLE scan_sessions "
                         "ADD COLUMN owner_process_identity VARCHAR(128)"
+                    )
+                )
+            if "retry_started_at" not in cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE scan_sessions ADD COLUMN retry_started_at DATETIME"
                     )
                 )
             conn.commit()
@@ -953,12 +1030,12 @@ class LocalDBManager:
         finally:
             session.close()
 
-    def webauthn_list_credentials(self) -> list[dict[str, object]]:
+    def webauthn_list_credentials(self) -> list[dict[str, Any]]:
         """Return all credentials for authentication allowCredentials."""
         session = self._session_factory()
         try:
             rows = session.query(WebAuthnCredential).all()
-            out: list[dict[str, object]] = []
+            out: list[dict[str, Any]] = []
             for r in rows:
                 out.append(
                     {
@@ -1292,8 +1369,49 @@ class LocalDBManager:
         finally:
             session.close()
 
-    def reopen_session_for_resume(self, session_id: str) -> None:
-        """Mark an interrupted/failed/running session as running again (#1330)."""
+    def killed_retry_since(self, session_id: str) -> datetime | None:
+        """When a retry of an ended session began, if its process died during it."""
+        session = self._session_factory()
+        try:
+            return (
+                session.query(ScanSession.retry_started_at)
+                .filter(ScanSession.session_id == session_id)
+                .scalar()
+            )
+        finally:
+            session.close()
+
+    def settle_killed_retry(self, target_names: Iterable[str], since: datetime) -> None:
+        """Drop the second copies a killed retry left in the current session (#2711)."""
+        sid = self._current_session_id
+        for name in set(target_names):
+            before = RowsBeforeResume()
+            session = self._session_factory()
+            try:
+                for model in (*_FINDING_MODELS, ScanFailure):
+                    ids = {
+                        row_id
+                        for (row_id,) in session.query(model.id).filter(
+                            model.session_id == sid,
+                            model.target_name == name,
+                            model.created_at < since,
+                        )
+                    }
+                    if model is ScanFailure:
+                        before.failures = before.stale_failures = ids
+                    else:
+                        before.findings[model] = ids
+            finally:
+                session.close()
+            self.settle_resumed_target(name, before, finished=False)
+
+    def reopen_session_for_resume(
+        self, session_id: str, *, retry: bool = False
+    ) -> None:
+        """Mark an interrupted/failed/running session as running again (#1330).
+
+        ``retry``: the session had ended, and only its unread targets run.
+        """
         session = self._session_factory()
         try:
             rec = (
@@ -1308,6 +1426,7 @@ class LocalDBManager:
             rec.pid = os.getpid()
             rec.owner_hostname = socket.gethostname() or None
             rec.owner_process_identity = process_identity(os.getpid())
+            rec.retry_started_at = _utc_now() if retry else None
             session.commit()
         except Exception:
             session.rollback()
@@ -1811,7 +1930,12 @@ class LocalDBManager:
         finally:
             session.close()
 
-    def failed_target_names(self, session_id: str) -> set[str]:
+    def failed_target_names(
+        self,
+        session_id: str,
+        *,
+        reasons: frozenset[str] = _TARGET_FAILURE_REASONS,
+    ) -> set[str]:
         """Targets of the session that an error left unread, in full or in part."""
         session = self._session_factory()
         try:
@@ -1819,7 +1943,7 @@ class LocalDBManager:
                 session.query(ScanFailure.target_name, ScanFailure.reason)
                 .filter(
                     ScanFailure.session_id == session_id,
-                    ScanFailure.reason.in_(_TARGET_FAILURE_REASONS),
+                    ScanFailure.reason.in_(reasons),
                 )
                 .distinct()
                 .all()
@@ -1841,13 +1965,47 @@ class LocalDBManager:
             failed.add(target_name)
         return failed
 
+    def targets_with_files_to_read_now(self, session_id: str) -> set[str]:
+        """Local targets with a file that had no reader and may be read now.
+
+        Such a file alone does not fail its target, so ``failed_target_names`` leaves
+        the target out.
+        """
+        from core.validation import sanitize_log_text
+
+        session = self._session_factory()
+        try:
+            missing: dict[str, list[str]] = {}
+            for target_name, details in session.query(
+                ScanFailure.target_name, ScanFailure.details
+            ).filter_by(session_id=session_id, reason="missing_optional_dependency"):
+                missing.setdefault(target_name or "", []).append(details or "")
+            found: set[str] = set()
+            for target_name, rows in missing.items():
+                by_name: dict[str, list[ScanFileCheckpoint]] = {}
+                for rec in session.query(ScanFileCheckpoint).filter_by(
+                    session_id=session_id, target_name=target_name
+                ):
+                    name = re.split(r"[\\/]", sanitize_log_text(rec.abs_path))[-1]
+                    by_name.setdefault(name, []).append(rec)
+                if any(
+                    _may_be_read_now(details, by_name.get(_file_name_in(details), []))
+                    for details in rows
+                ):
+                    found.add(target_name)
+            return found
+        finally:
+            session.close()
+
     @staticmethod
     def _failures_to_be_read_again(
         session: Any, sid: str, target_name: str, failures: list[ScanFailure]
     ) -> list[ScanFailure]:
         """Failures of a checkpointed target that its next run records again if they
-        persist. The checkpoint of a file that was denied is voided here: ``chmod``
-        changes neither its mtime nor its size, so the run would skip it.
+        persist. The checkpoint of their file is voided here, so the run reads it
+        again: a file that was denied (``chmod`` changes neither its mtime nor its
+        size), a SQLite file not fully sampled, and a file without a reader that
+        changed since or whose reader was installed.
         """
         from core.validation import sanitize_log_text
 
@@ -1859,10 +2017,12 @@ class LocalDBManager:
             else []
         )
         by_label: dict[str, list[ScanFileCheckpoint]] = {}
+        by_name: dict[str, list[ScanFileCheckpoint]] = {}
         for rec in files:
             path = sanitize_log_text(rec.abs_path)
             name = re.split(r"[\\/]", path)[-1]
             by_label.setdefault(path, []).append(rec)
+            by_name.setdefault(name, []).append(rec)
             by_label.setdefault(f"{name}: permission denied while reading", []).append(
                 rec
             )
@@ -1881,8 +2041,16 @@ class LocalDBManager:
                 for rec in denied:
                     rec.size = -1
             elif row.reason in _PER_ITEM_FAILURE_REASONS and files:
-                continue
-            elif row.reason == "sampling_error" and details.startswith(tables_read):
+                named = by_name.get(_file_name_in(details), [])
+                if not named:
+                    continue
+                if row.reason != "sampling_error" and not _may_be_read_now(
+                    details, named
+                ):
+                    continue
+                for rec in named:
+                    rec.size = -1
+            elif _names_a_table(row, tables_read):
                 continue
             again.append(row)
         return again
@@ -1959,11 +2127,11 @@ class LocalDBManager:
                 # A table completed before the interruption will not be read again.
                 read_now = self._completed_table_prefixes(session, sid, target_name)
                 for row in session.query(ScanFailure).filter_by(
-                    session_id=sid, target_name=target_name, reason="sampling_error"
+                    session_id=sid, target_name=target_name
                 ):
-                    if row.id in before.stale_failures and (
-                        row.details or ""
-                    ).startswith(read_now):
+                    if row.id in before.stale_failures and _names_a_table(
+                        row, read_now
+                    ):
                         session.delete(row)
                 self._delete_new_copies(
                     session, ScanFailure, sid, target_name, before.failures
@@ -1984,7 +2152,7 @@ class LocalDBManager:
     def _completed_table_prefixes(
         session: Any, sid: str, target_name: str
     ) -> tuple[str, ...]:
-        """Start of the ``sampling_error`` details of each table read in full."""
+        """Start of the failure details of each table read in full."""
         return tuple(
             f"{t.schema_name}.{t.table_name}." if t.schema_name else f"{t.table_name}."
             for t in session.query(ScanTableCheckpoint).filter_by(
@@ -2009,7 +2177,7 @@ class LocalDBManager:
         if not old:
             return
         columns = [
-            c for c in model.__table__.columns if c.name not in ("id", "created_at")
+            c for c in model.__table__.columns if c.name not in _COLUMNS_NOT_COMPARED
         ]
         rows = [
             (row[0], tuple(row[1:]))
@@ -2208,7 +2376,9 @@ class LocalDBManager:
         finally:
             session.close()
 
-        failed_targets = self.failed_target_names(b)
+        failed_targets = self.failed_target_names(
+            b, reasons=_TARGET_FAILURE_REASONS | _PARTIAL_COVERAGE_REASONS
+        )
 
         def _diff(dict_a: dict, dict_b: dict) -> tuple[dict, dict, dict, dict]:
             new = {k: dict_b[k] for k in dict_b if k not in dict_a}
@@ -2869,6 +3039,7 @@ class LocalDBManager:
             if rec and rec.status == "running":
                 rec.finished_at = datetime.now(UTC)
                 rec.status = status
+                rec.retry_started_at = None
                 session.commit()
         except Exception:
             session.rollback()

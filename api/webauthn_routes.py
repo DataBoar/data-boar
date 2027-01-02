@@ -35,7 +35,7 @@ from core.webauthn_rp.settings import (
     user_id_bytes,
     webauthn_block,
 )
-from core.forwarded_headers import client_host_for_auth, forwarded_proto_posture
+from core.forwarded_headers import forwarded_proto_posture
 
 router = APIRouter(prefix="/auth/webauthn", tags=["webauthn"])
 
@@ -124,25 +124,18 @@ def _enforce_first_passkey_registration_auth(request: Request) -> None:
         )
 
 
-def _store_challenge(
-    request: Request, kind: Literal["reg", "auth"], challenge: bytes
-) -> str:
-    """Keep the challenge and return its state token, or answer 429 when full."""
-    token = challenges.new_state_token()
+def _finish_ceremony(state: str, kind: Literal["reg", "auth"]) -> None:
+    """Use up the state of a verified credential: 400 if already used, 429 when full."""
     try:
-        challenges.put_pending(
-            token=token,
-            kind=kind,
-            challenge=challenge,
-            client=client_host_for_auth(request, _get_config()),
-        )
-    except challenges.TooManyPendingError as exc:
+        finished = challenges.finish(state, kind)
+    except challenges.TooManyFinishedError as exc:
         raise HTTPException(
             status_code=429,
-            detail="Too many pending WebAuthn requests. Try again later.",
+            detail="Too many WebAuthn requests. Try again later.",
             headers={"Retry-After": str(exc.retry_after)},
         ) from exc
-    return token
+    if not finished:
+        raise HTTPException(status_code=400, detail="Invalid or expired state.")
 
 
 @router.post("/registration/options")
@@ -175,7 +168,7 @@ async def registration_options(request: Request) -> JSONResponse:
     )
     chal_raw = options.challenge
     chal = bytes(chal_raw) if not isinstance(chal_raw, bytes) else chal_raw
-    token = _store_challenge(request, "reg", chal)
+    token = challenges.issue("reg", chal)
     payload = json.loads(options_to_json(options))
     resp = JSONResponse(content={"options": payload, "state": token})
     return resp
@@ -193,15 +186,15 @@ async def registration_verify(request: Request) -> JSONResponse:
     cred = body.get("credential")
     if not state or cred is None:
         raise HTTPException(status_code=400, detail="Missing state or credential.")
-    pending = challenges.pop_pending(state)
-    if pending is None or pending.kind != "reg":
+    challenge = challenges.challenge_of(state, "reg")
+    if challenge is None:
         raise HTTPException(status_code=400, detail="Invalid or expired state.")
     rp_id = str(wa.get("rp_id") or "localhost")
     origins = expected_origins(wa)
     try:
         verified = verify_registration_response(
             credential=cred,
-            expected_challenge=pending.challenge,
+            expected_challenge=challenge,
             expected_rp_id=rp_id,
             expected_origin=origins,
         )
@@ -209,6 +202,7 @@ async def registration_verify(request: Request) -> JSONResponse:
         raise HTTPException(
             status_code=400, detail=f"Verification failed: {e!s}"
         ) from e
+    _finish_ceremony(state, "reg")
     uid = user_id_bytes(wa)
     dbm = _get_engine().db_manager
     # TOCTOU: another client may have registered between options and save (#1553).
@@ -255,7 +249,7 @@ async def authentication_options(request: Request) -> JSONResponse:
     )
     chal_raw = options.challenge
     chal = bytes(chal_raw) if not isinstance(chal_raw, bytes) else chal_raw
-    token = _store_challenge(request, "auth", chal)
+    token = challenges.issue("auth", chal)
     payload = json.loads(options_to_json(options))
     return JSONResponse(content={"options": payload, "state": token})
 
@@ -270,8 +264,8 @@ async def authentication_verify(request: Request) -> JSONResponse:
     cred = body.get("credential")
     if not state or cred is None:
         raise HTTPException(status_code=400, detail="Missing state or credential.")
-    pending = challenges.pop_pending(state)
-    if pending is None or pending.kind != "auth":
+    challenge = challenges.challenge_of(state, "auth")
+    if challenge is None:
         raise HTTPException(status_code=400, detail="Invalid or expired state.")
     rp_id = str(wa.get("rp_id") or "localhost")
     origins = expected_origins(wa)
@@ -296,7 +290,7 @@ async def authentication_verify(request: Request) -> JSONResponse:
     try:
         verified = verify_authentication_response(
             credential=cred,
-            expected_challenge=pending.challenge,
+            expected_challenge=challenge,
             expected_rp_id=rp_id,
             expected_origin=origins,
             credential_public_key=bytes(match["public_key"]),
@@ -306,6 +300,7 @@ async def authentication_verify(request: Request) -> JSONResponse:
         raise HTTPException(
             status_code=400, detail=f"Verification failed: {e!s}"
         ) from e
+    _finish_ceremony(state, "auth")
     dbm.webauthn_update_sign_count(cid, verified.new_sign_count)
     uid = bytes(match["user_id"])
     epoch = dbm.webauthn_session_epoch_for_user_id(uid)

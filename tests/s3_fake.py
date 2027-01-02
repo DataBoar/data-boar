@@ -445,6 +445,8 @@ class FakeS3:
         self._network: dict[str, Any] | None = None
         self._lies: dict[str, tuple[int | None, int]] = {}
         self._content_lengths: dict[str, int] = {}
+        # Stored ``Content-Encoding`` by key; the listing never tells it, as in real S3.
+        self.content_encodings: dict[str, str] = {}
         self._injected: dict[str, bytes] = {}
         self._injected_raw: list[str] = []
         self._redirect: dict[str, Any] | None = None
@@ -950,7 +952,7 @@ class FakeS3:
         if "continuation-token" in params:
             try:
                 offset = _offset_of(params["continuation-token"])
-            except (ValueError, base64.binascii.Error):
+            except ValueError:
                 return self._error(400, "InvalidArgument", headers)
         entries = self._entries(prefix)
         page = entries[offset : offset + maxkeys]
@@ -1050,6 +1052,8 @@ class FakeS3:
             "Server": self.server_header,
             "Content-Length": str(self._content_lengths.get(key, len(data))),
         }
+        if key in self.content_encodings:
+            out["Content-Encoding"] = self.content_encodings[key]
         self._delivered_sinks.setdefault(key, []).append(sink)
         return httpx.Response(200, headers=out, stream=_CountingStream(data, sink))
 
