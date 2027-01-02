@@ -274,7 +274,7 @@ def clean_error(
         depth += 1
     merged = " | ".join(parts)
     # Mask secrets sorted by length (longest first) to avoid exposing suffixes
-    for secret in sorted(known_secrets, key=len, reverse=True):
-        if isinstance(secret, str) and len(secret) >= 8:
-            merged = merged.replace(secret, "***REDACTED***")
+    secrets = [s for s in known_secrets if isinstance(s, str) and len(s) >= 8]
+    for secret in sorted(secrets, key=len, reverse=True):
+        merged = merged.replace(secret, "***REDACTED***")
     return sanitize_log_text(merged)[: max(1, max_length)]
