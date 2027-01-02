@@ -64,16 +64,16 @@ When the project opens a **new semver line** (e.g. **`1.8.0`** after **`1.7.4`**
 
 Suffixes (`-beta`, `-rc`, `-rc-N`) are required on `main` while a **release gate** issue (e.g. GitHub #406) is **open**. A green **commit gate** (`check-all`) never authorizes removing them — see ADR-0072. Gate **#406** closed with **1.7.4** stable (PR **#1024**).
 
-### Current lines (`1.8.1.post2` published)
+### Current lines (`1.8.1.post2` published; `1.8.1.post3` prepared, not published)
 
 | Label | Status |
 | --- | --- |
-| **`main` working tree** | **`1.8.1.post2`** in `pyproject.toml` — published **2026-12-31**; reliability, availability and security fixes (`maturity_build = 263`; see [docs/releases/1.8.1.post2.md](releases/1.8.1.post2.md)). Last tag **`v1.8.1.post2`**. |
+| **`main` working tree** | **`1.8.1.post3`** in `pyproject.toml`, prepared, not yet published; scan, resume and connector fixes (`maturity_build = 282`; see [docs/releases/1.8.1.post3.md](releases/1.8.1.post3.md)). Last tag **`v1.8.1.post2`**. |
 | **Published customer channels** | **`1.8.1.post2`** / **`v1.8.1.post2`** on PyPI + Hub + GitHub Release (**2026-12-31**); **`1.8.1.post1`** / **`v1.8.1.post1`** on the same channels (**2026-12-24**); **`1.8.1`** / **`v1.8.1`** on PyPI (**2026-12-23**, defective: no signed manifest) + GitHub Release; **`1.8.0`** / **`v1.8.0`** on PyPI + Hub + GitHub Release (**2026-11-01**). Historical: **`1.7.4.post12`**, **`1.7.4`**, **`1.7.3`**. |
 | **#970** | Premature stable bump/tag without release gate — corrected by **ADR-0072** + gate **#406**; **`1.7.4` is not VOID** |
 | **Post-GA public fix numbering** | **Resolved** (#977) — **`1.7.4`** fix-line used **`.postN`** + octet; **`.postN` does not carry** onto the next public line (e.g. **`1.8.1`**) |
 
-Ladder (historic `1.7.4`): `1.7.4-beta` → `1.7.4-rc` → `1.7.4-rc-2` → **`1.7.4`** (GA, PR **#1024**) → **`.postN`** fix-line. Historic `1.8.0`: **`1.8.0-beta`** → **`1.8.0-rc`** → **`1.8.0`** (GA **2026-11-01**). Historic `1.8.1`: **`1.8.1`** (2026-12-23, presentation version, #2240) → **`1.8.1.post1`** (2026-12-24). Now: **`1.8.1.post2`** (2026-12-31, last published, on `main`).
+Ladder (historic `1.7.4`): `1.7.4-beta` → `1.7.4-rc` → `1.7.4-rc-2` → **`1.7.4`** (GA, PR **#1024**) → **`.postN`** fix-line. Historic `1.8.0`: **`1.8.0-beta`** → **`1.8.0-rc`** → **`1.8.0`** (GA **2026-11-01**). Historic `1.8.1`: **`1.8.1`** (2026-12-23, presentation version, #2240) → **`1.8.1.post1`** (2026-12-24) → **`1.8.1.post2`** (2026-12-31, last published). Now: **`1.8.1.post3`** (prepared on `main`, not yet published).
 
 ### Release-line roadmap (intent — not naive semver increment)
 

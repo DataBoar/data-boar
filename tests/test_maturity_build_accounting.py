@@ -9,6 +9,8 @@ import re
 import tomllib
 from pathlib import Path
 
+import pytest
+
 # Canonical anchors from docs/releases/1.7.4.post5.md (git-literal appendix).
 POST4_PUBLISHED_MATURITY_BUILD = 226
 POST5_FIX_COUNT = 14
@@ -39,6 +41,14 @@ LINE_181_POST1_MATURITY_BUILD = LINE_180_GA_MATURITY_BUILD + LINE_181_POST1_FIX_
 # Fixes on main after post1, one per row of docs/releases/1.8.1.post2.md.
 LINE_181_POST2_FIX_COUNT = 62
 LINE_181_POST2_MATURITY_BUILD = LINE_181_POST1_MATURITY_BUILD + LINE_181_POST2_FIX_COUNT
+# Fixes after post2, one per row of docs/releases/1.8.1.post3.md.
+LINE_181_POST3_FIX_COUNT = 19
+LINE_181_POST3_MATURITY_BUILD = LINE_181_POST2_MATURITY_BUILD + LINE_181_POST3_FIX_COUNT
+# Release note -> (octet before its first fix, octet of its last fix).
+FIX_BANDS = {
+    "1.8.1.post2": (LINE_181_POST1_MATURITY_BUILD, LINE_181_POST2_MATURITY_BUILD),
+    "1.8.1.post3": (LINE_181_POST2_MATURITY_BUILD, LINE_181_POST3_MATURITY_BUILD),
+}
 
 
 def _load_pyproject() -> dict:
@@ -63,44 +73,44 @@ def test_post12_canonical_map_arithmetic_is_internally_consistent() -> None:
     assert POST7_MATURITY_BUILD + POST8_FIX_COUNT == POST8_MATURITY_BUILD
 
 
-def test_pyproject_maturity_build_matches_181_post2_fixes() -> None:
+def test_pyproject_maturity_build_matches_181_post3_fixes() -> None:
     data = _load_pyproject()
     version = data.get("project", {}).get("version")
     maturity = data.get("tool", {}).get("databoar", {}).get("maturity_build")
-    assert version == "1.8.1.post2"
+    assert version == "1.8.1.post3"
     assert LINE_181_POST1_MATURITY_BUILD == 201
-    assert maturity == LINE_181_POST2_MATURITY_BUILD
-    assert maturity == 263
-    # Same number as 1.7.4.post12 by count, not by carry-over: this line restarts
-    # at its own GA anchor, and each step has a row and a commit in the note.
+    assert LINE_181_POST2_MATURITY_BUILD == 263
+    assert maturity == LINE_181_POST3_MATURITY_BUILD
+    # This line restarts at its own GA anchor, and each step has a row and a
+    # commit in the note of its version.
     assert LINE_180_GA_MATURITY_BUILD == 200
     assert maturity - LINE_180_GA_MATURITY_BUILD == (
-        LINE_181_POST1_FIX_COUNT + LINE_181_POST2_FIX_COUNT
+        LINE_181_POST1_FIX_COUNT + LINE_181_POST2_FIX_COUNT + LINE_181_POST3_FIX_COUNT
     )
     assert maturity != LINE_180_RC_MATURITY_BUILD  # GA band reset, not rc+1
     assert maturity > LINE_180_BETA_MATURITY_BUILD
     assert maturity > LINE_180_RC_MATURITY_BUILD
 
 
-def test_post2_map_has_one_row_per_fix() -> None:
-    note = Path(__file__).resolve().parents[1] / "docs/releases/1.8.1.post2.md"
+@pytest.mark.parametrize("version", sorted(FIX_BANDS))
+def test_release_map_has_one_row_per_fix(version: str) -> None:
+    before, last = FIX_BANDS[version]
+    note = Path(__file__).resolve().parents[1] / f"docs/releases/{version}.md"
     rows = re.findall(
         r"(?m)^\| \*\(fix[^|]*\| \*\*`\.(\d+)`\*\*", note.read_text("utf-8")
     )
-    first = LINE_181_POST1_MATURITY_BUILD + 1
-    assert [int(r) for r in rows] == list(
-        range(first, LINE_181_POST2_MATURITY_BUILD + 1)
-    )
+    assert [int(r) for r in rows] == list(range(before + 1, last + 1))
 
 
-def test_post2_appendix_names_a_commit_for_every_fix() -> None:
+@pytest.mark.parametrize("version", sorted(FIX_BANDS))
+def test_release_appendix_names_a_commit_for_every_fix(version: str) -> None:
     """The octet is earned: no fix is counted without a commit behind it."""
-    note = Path(__file__).resolve().parents[1] / "docs/releases/1.8.1.post2.md"
+    before, last = FIX_BANDS[version]
+    note = Path(__file__).resolve().parents[1] / f"docs/releases/{version}.md"
     appendix = note.read_text("utf-8").split("## Appendix", 1)[1]
     rows = re.findall(r"(?m)^\| (`\.\d+`.*?) \| `[0-9a-f]{9}` \| .+ \|$", appendix)
     octets: set[int] = set()
     for row in rows:  # "`.224` to `.226`" is an inclusive range
         ends = [int(o) for o in re.findall(r"`\.(\d+)`", row)]
         octets.update(range(ends[0], ends[-1] + 1))
-    first = LINE_181_POST1_MATURITY_BUILD + 1
-    assert octets == set(range(first, LINE_181_POST2_MATURITY_BUILD + 1))
+    assert octets == set(range(before + 1, last + 1))

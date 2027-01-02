@@ -14,7 +14,7 @@ vendor: Data Boar
 homepage: https://github.com/DataBoar/data-boar
 license: BSD-3-Clause
 depends:
-- data-boar (= 1.8.1.post2-1)
+- data-boar (= 1.8.1.post3-1)
 contents:
 - src: staging/usr/lib/data-boar/extras/mssql/
   dst: /usr/lib/data-boar/extras/mssql/
@@ -22,13 +22,13 @@ contents:
 overrides:
   deb:
     depends:
-    - data-boar (= 1.8.1.post2-1)
+    - data-boar (= 1.8.1.post3-1)
   rpm:
     depends:
-    - data-boar = 1.8.1.post2-1
+    - data-boar = 1.8.1.post3-1
   apk:
     depends:
-    - data-boar=1.8.1_p2-r1
+    - data-boar=1.8.1_p3-r1
   archlinux:
     depends:
-    - data-boar=1.8.1.post2-1
+    - data-boar=1.8.1.post3-1
