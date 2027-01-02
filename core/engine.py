@@ -482,6 +482,9 @@ class AuditEngine:
                     unread = (
                         self.db_manager.list_targets_with_pending_sql_tables()
                         | self.db_manager.failed_target_names(resume_session_id)
+                        | self.db_manager.targets_with_files_to_read_now(
+                            resume_session_id
+                        )
                     )
                     targets = [
                         t for t in targets if _checkpoint_target_name(t) in unread

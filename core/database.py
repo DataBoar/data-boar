@@ -39,6 +39,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from sqlalchemy.pool import NullPool
 
 from core.connector_origin import ConnectorOrigin
+from core.extras_manifest import _module_available as module_available
 
 
 class Base(DeclarativeBase):
@@ -690,6 +691,37 @@ def _changed_on_disk(rec: ScanFileCheckpoint) -> bool:
     except OSError:
         return True
     return (st.st_mtime_ns, st.st_size) != (rec.mtime_ns, rec.size)
+
+
+# Modules pandas needs for each spreadsheet; its failure does not name them.
+_SPREADSHEET_READERS = {
+    ".xlsx": "openpyxl",
+    ".xlsm": "openpyxl",
+    ".xls": "xlrd",
+    ".xlsb": "pyxlsb",
+}
+
+
+def _reader_installed(details: str) -> bool:
+    """True when the module that a "no reader installed" failure misses is here now."""
+    named = re.search(r"No module named '(\w+)", details)
+    ext = re.search(r"no reader installed for (\.\w+)", details)
+    module = named[1] if named else None
+    if module is None and ext:
+        module = _SPREADSHEET_READERS.get(ext[1].lower())
+    return module is not None and module_available(module)
+
+
+def _file_name_in(details: str) -> str:
+    """File name in "<name>: ..." or "<root>/<name>: ..."."""
+    return re.split(r"[\\/]", details.split(": ")[0])[-1]
+
+
+def _may_be_read_now(details: str, files: list[ScanFileCheckpoint]) -> bool:
+    """True when a file left without a reader changed, or its reader was installed."""
+    return bool(files) and (
+        _reader_installed(details) or any(map(_changed_on_disk, files))
+    )
 
 
 _FINDING_MODELS: tuple[Any, ...] = (
@@ -1933,6 +1965,38 @@ class LocalDBManager:
             failed.add(target_name)
         return failed
 
+    def targets_with_files_to_read_now(self, session_id: str) -> set[str]:
+        """Local targets with a file that had no reader and may be read now.
+
+        Such a file alone does not fail its target, so ``failed_target_names`` leaves
+        the target out.
+        """
+        from core.validation import sanitize_log_text
+
+        session = self._session_factory()
+        try:
+            missing: dict[str, list[str]] = {}
+            for target_name, details in session.query(
+                ScanFailure.target_name, ScanFailure.details
+            ).filter_by(session_id=session_id, reason="missing_optional_dependency"):
+                missing.setdefault(target_name or "", []).append(details or "")
+            found: set[str] = set()
+            for target_name, rows in missing.items():
+                by_name: dict[str, list[ScanFileCheckpoint]] = {}
+                for rec in session.query(ScanFileCheckpoint).filter_by(
+                    session_id=session_id, target_name=target_name
+                ):
+                    name = re.split(r"[\\/]", sanitize_log_text(rec.abs_path))[-1]
+                    by_name.setdefault(name, []).append(rec)
+                if any(
+                    _may_be_read_now(details, by_name.get(_file_name_in(details), []))
+                    for details in rows
+                ):
+                    found.add(target_name)
+            return found
+        finally:
+            session.close()
+
     @staticmethod
     def _failures_to_be_read_again(
         session: Any, sid: str, target_name: str, failures: list[ScanFailure]
@@ -1941,7 +2005,7 @@ class LocalDBManager:
         persist. The checkpoint of their file is voided here, so the run reads it
         again: a file that was denied (``chmod`` changes neither its mtime nor its
         size), a SQLite file not fully sampled, and a file without a reader that
-        changed since. Without a change, the reader is still missing.
+        changed since or whose reader was installed.
         """
         from core.validation import sanitize_log_text
 
@@ -1977,13 +2041,12 @@ class LocalDBManager:
                 for rec in denied:
                     rec.size = -1
             elif row.reason in _PER_ITEM_FAILURE_REASONS and files:
-                # Details are "<name>: ..." or "<root>/<name>: ...".
-                named = by_name.get(re.split(r"[\\/]", details.split(": ")[0])[-1], [])
-                if row.reason != "sampling_error" and not any(
-                    map(_changed_on_disk, named)
-                ):
-                    continue
+                named = by_name.get(_file_name_in(details), [])
                 if not named:
+                    continue
+                if row.reason != "sampling_error" and not _may_be_read_now(
+                    details, named
+                ):
                     continue
                 for rec in named:
                     rec.size = -1

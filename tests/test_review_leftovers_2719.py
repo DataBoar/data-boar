@@ -134,8 +134,13 @@ def test_sqlite_file_not_fully_sampled_is_read_again(
 
 @pytest.mark.parametrize("change", ["content", "deleted", None])
 def test_file_without_a_reader_is_read_again_only_if_it_changed(
-    db: LocalDBManager, tmp_path: Path, change: str | None
+    db: LocalDBManager,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str | None,
 ) -> None:
+    # Some environments do have the reader of this format.
+    monkeypatch.setattr("core.database._reader_installed", lambda _details: False)
     path = tmp_path / "sheet.xlsb"
     path.write_bytes(b"x")
     _checkpoint(db, path)
