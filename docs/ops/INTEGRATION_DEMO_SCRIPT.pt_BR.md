@@ -58,14 +58,14 @@ Exemplos de configuração: SIEM, S3 e sonda de vetores em [USAGE.pt_BR.md](../U
 
 ## Ensaio de 2027-01-01
 
-Uma rodada completa na estação Linux principal de desenvolvimento, com outros trabalhos na mesma máquina (a suíte de testes inteira). Total: **2 min 7 s**. Os passos `text`, `siem`, `pgvector` e `s3` rodaram no branch `epic/post3`, commit `86b263631` (`1.8.1.post3`, preparada). `redis` e `sample` rodaram na imagem publicada `1.8.1.post2`.
+Uma rodada completa na estação Linux principal de desenvolvimento, com outros trabalhos na mesma máquina (a suíte de testes inteira). Total: **2 min 7 s**. Os passos `text`, `siem`, `pgvector` e `s3` rodaram no branch `epic/post3`, commit `86b263631` (`1.8.1.post3`, preparada). O `s3` rodou de novo depois do conserto da #2731. `redis` e `sample` rodaram na imagem publicada `1.8.1.post2`.
 
 | Passo | Resultado | Observado | Tempo | Lido e não lido |
 | --- | --- | --- | ---: | --- |
 | `text` | OK | Linha de comando e API deram a mesma resposta: 1 `EMAIL`, 1 `LGPD_CPF`, nenhum valor. Texto limpo deu lista vazia. Sem a chave de API: 401 | 12,7 s | Texto inteiro |
 | `siem` | OK | 2 eventos com o token. Primeiro: 1 achado, sem comparação. Segundo: `new_findings_count: 1`, só o arquivo novo. Nenhum CPF ou e-mail nos dois | 8,4 s | 2 de 2 arquivos, 0 falhas |
 | `pgvector` | OK | 3 tabelas com texto e vetores. `atendimento.texto` tem CPF e e-mail; sonda: `derived_from_pii` verdadeiro, nota 0,41 | 8,3 s | 24 de 24 vetores; colunas de texto por amostra; 0 falhas |
-| `s3` | OK, com um defeito | CPF e e-mail em 2 objetos. ZIP quebrado registrado como `archive_read_error`. `http://` sem a opção explícita foi recusado | 11,7 s | 3 de 4 objetos lidos, 1 não lido. O contador do produto diz 4 de 4 |
+| `s3` | OK | CPF e e-mail em 2 objetos. ZIP quebrado registrado como `archive_read_error` e contado em `skipped` (`extract_failed=1`). `http://` sem a opção explícita foi recusado | 11,7 s | 3 de 4 objetos lidos, 1 não lido, e o contador do produto confere |
 | `redis` | OK | `nosql` ausente sem o pacote, `OK` vindo de `/extras` com ele. Achou as 6 chaves com dado pessoal (texto, hash, lista, conjunto, conjunto ordenado, stream), mais 1 falso positivo | 59,0 s | 9 chaves, abaixo do limite definido na demo; 0 falhas |
 | `upload` | **Não disponível** | A ferramenta recusa, com código de saída `2` | 0,3 s | Nada a ler |
 | `sample` | OK | 1 planilha com 12 achados, 6 deles só `ML_DETECTED` | 26,9 s | 3 arquivos, 3 tabelas e 4 objetos oferecidos; o ZIP quebrado não foi lido |
@@ -80,9 +80,9 @@ Relatório de amostra, em texto: [integration_demo_sample_report_2541_2027-01-01
 
 - **Upload do prospecto.** Não foi construído ([#2289](https://github.com/DataBoar/data-boar/issues/2289), [#2290](https://github.com/DataBoar/data-boar/issues/2290)). `prospect.py up <nome> --upload` recusa.
 - **Poucos falsos positivos.** Com o modelo padrão, um texto sem nenhuma palavra conhecida pode sair como `HIGH`, `ML_DETECTED`, confiança 99 ([#2706](https://github.com/DataBoar/data-boar/issues/2706)). Aponte as linhas `LGPD_CPF` e `EMAIL`, e diga isso antes que o parceiro pergunte.
-- **Leitura completa.** As colunas de banco são lidas por amostra. O Redis lê 5 chaves por padrão e não avisa que parou ali ([#2732](https://github.com/DataBoar/data-boar/issues/2732)). A demo usa `file_scan.sample_limit: 5000`.
+- **Leitura completa.** As colunas de banco são lidas por amostra. O Redis lê 5 chaves por padrão. A partir da `1.8.1.post3` ele grava `limit_reached` quando para ali; a imagem `1.8.1.post2` usada nesta demo não grava ([#2732](https://github.com/DataBoar/data-boar/issues/2732)). A demo usa `file_scan.sample_limit: 5000`.
 - **Redis sem ajuste.** A demo também declara os nomes das chaves como `non_sensitive` em `sensitivity_detection.ml_terms`. Sem isso, uma chave pode ser apontada só pelo nome, e o valor dela não é lido.
-- **A aba de cobertura sozinha.** Com o ZIP quebrado, "Target coverage" diz 4 de 4 objetos, completo ([#2731](https://github.com/DataBoar/data-boar/issues/2731)). A aba "Scan failures" está certa: um não foi lido. Mostre as duas.
+- **Só a aba de cobertura da imagem `1.8.1.post2`.** Com o ZIP quebrado, ela diz 4 de 4 objetos, completo. A `1.8.1.post3` diz 3 de 4 ([#2731](https://github.com/DataBoar/data-boar/issues/2731)). Mostre também a "Scan failures".
 - **A sonda de vetores como prova.** A demo usa `stub://3`, um substituto local, não um modelo real de embeddings. Nota alta não prova dado pessoal nos vetores, e nota baixa não os libera.
 - **Um SIEM específico.** O receptor é um substituto local para o formato Splunk HEC. Nenhum Splunk, Sentinel ou Elastic real foi usado aqui.
 - **Todo fornecedor de S3.** Este ensaio usou MinIO em HTTP local. O que foi testado e o que não foi: [evidência da #2519](evidence/object_storage_minio_garage_2519_2027-01-01.pt_BR.md).

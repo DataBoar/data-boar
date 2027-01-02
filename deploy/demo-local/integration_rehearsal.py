@@ -506,17 +506,20 @@ def step_s3(root: Path) -> tuple[str, str]:
     check(found == {"folha.csv", "contatos.csv"}, f"pattern hits: {sorted(found)}")
     cov = w.coverage()
     pair = (cov.get("objects_listed"), cov.get("objects_scanned"))
-    check(pair[0] == 4, f"coverage: {cov}")
-    broken = [f.split(":")[0] for f in w.failures()]
-    check(len(broken) == 1, f"broken ZIP not reported: {w.failures()}")
+    check(pair == (4, 3), f"coverage: {cov}")
+    kinds = sorted(f.split(":")[0] for f in w.failures())
+    check(
+        kinds == ["archive_read_error", "skipped"]
+        and any("extract_failed=1" in f for f in w.failures()),
+        f"broken ZIP not reported: {w.failures()}",
+    )
     why = [f.split(":")[0] for f in refused.failures()]
     check(why == ["config_error"], f"http without the flag: {refused.failures()}")
     return (
         f"CPF and e-mail in {len(found)} objects; ML-only hit in {sorted(ml)}; "
-        f"broken ZIP reported as {broken[0]}; "
+        f"broken ZIP reported as archive_read_error and counted as extract_failed; "
         "http without the opt-in flag refused (config_error)",
-        f"3 of 4 objects read, 1 not read; the product counter says {pair[1]} of "
-        f"{pair[0]} ({cov['coverage']})",
+        f"{pair[1]} of {pair[0]} objects read, 1 not read ({cov['coverage']})",
     )
 
 

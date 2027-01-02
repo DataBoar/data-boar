@@ -58,14 +58,14 @@ Config examples: SIEM in [USAGE.md §5.2](../USAGE.md#52-findings-push-to-a-siem
 
 ## Rehearsal of 2027-01-01
 
-One full run on the primary Linux dev workstation, with other work on the same machine (the full test suite). Total: **2 min 7 s**. The steps `text`, `siem`, `pgvector` and `s3` ran from the `epic/post3` branch, commit `86b263631` (`1.8.1.post3`, prepared). `redis` and `sample` ran on the published image `1.8.1.post2`.
+One full run on the primary Linux dev workstation, with other work on the same machine (the full test suite). Total: **2 min 7 s**. The steps `text`, `siem`, `pgvector` and `s3` ran from the `epic/post3` branch, commit `86b263631` (`1.8.1.post3`, prepared). `s3` ran again after #2731 was fixed. `redis` and `sample` ran on the published image `1.8.1.post2`.
 
 | Step | Result | Observed | Time | Read and not read |
 | --- | --- | --- | ---: | --- |
 | `text` | OK | Command line and API gave the same answer: 1 `EMAIL`, 1 `LGPD_CPF`, no value. Clean text gave an empty list. Without the API key: 401 | 12.7 s | Whole text |
 | `siem` | OK | 2 events with the token. First: 1 finding, no delta. Second: `new_findings_count: 1`, only the new file. No CPF or e-mail in either | 8.4 s | 2 of 2 files, 0 failures |
 | `pgvector` | OK | 3 tables with text and vectors. `atendimento.texto` has CPF and e-mail; probe: `derived_from_pii` true, score 0.41 | 8.3 s | 24 of 24 vectors; text columns by sample; 0 failures |
-| `s3` | OK, with a defect | CPF and e-mail in 2 objects. Broken ZIP reported as `archive_read_error`. `http://` without the opt-in flag refused | 11.7 s | 3 of 4 objects read, 1 not read. The product counter says 4 of 4 |
+| `s3` | OK | CPF and e-mail in 2 objects. Broken ZIP reported as `archive_read_error` and counted in `skipped` (`extract_failed=1`). `http://` without the opt-in flag refused | 11.7 s | 3 of 4 objects read, 1 not read, and the product counter agrees |
 | `redis` | OK | `nosql` missing without the pack, `OK` from `/extras` with it. All 6 keys with personal data found (text, hash, list, set, sorted set, stream), plus 1 false positive | 59.0 s | 9 keys, below the limit set for the demo; 0 failures |
 | `upload` | **Not available** | The tool refuses it with exit code `2` | 0.3 s | Nothing to read |
 | `sample` | OK | 1 workbook with 12 findings, 6 of them `ML_DETECTED` only | 26.9 s | 3 files, 3 tables and 4 objects offered; the broken ZIP was not read |
@@ -80,9 +80,9 @@ Sample report, as text: [integration_demo_sample_report_2541_2027-01-01.md](evid
 
 - **Prospect upload.** It is not built ([#2289](https://github.com/DataBoar/data-boar/issues/2289), [#2290](https://github.com/DataBoar/data-boar/issues/2290)). `prospect.py up <name> --upload` refuses it.
 - **Few false positives.** With the default model, text with no known word can come out as `HIGH`, `ML_DETECTED`, confidence 99 ([#2706](https://github.com/DataBoar/data-boar/issues/2706)). Point at the `LGPD_CPF` and `EMAIL` rows, and say this before the partner asks.
-- **Full reading.** Database columns are read by sample. Redis reads 5 keys by default and does not say that it stopped there ([#2732](https://github.com/DataBoar/data-boar/issues/2732)). The demo sets `file_scan.sample_limit: 5000`.
+- **Full reading.** Database columns are read by sample. Redis reads 5 keys by default. From `1.8.1.post3` on it records `limit_reached` when it stops there; the `1.8.1.post2` image used in this demo does not ([#2732](https://github.com/DataBoar/data-boar/issues/2732)). The demo sets `file_scan.sample_limit: 5000`.
 - **Redis with no tuning.** The demo also declares its key names as `non_sensitive` in `sensitivity_detection.ml_terms`. Without that, a key can be reported by its name, and its value is not read.
-- **The coverage sheet alone.** With the broken ZIP, "Target coverage" says 4 of 4 objects, complete ([#2731](https://github.com/DataBoar/data-boar/issues/2731)). The "Scan failures" sheet is right: one was not read. Show both.
+- **The coverage sheet of the `1.8.1.post2` image alone.** With the broken ZIP it says 4 of 4 objects, complete. `1.8.1.post3` says 3 of 4 ([#2731](https://github.com/DataBoar/data-boar/issues/2731)). Show "Scan failures" too.
 - **The vector probe as proof.** The demo uses `stub://3`, a local stand-in, not a real embedding model. A high score does not prove personal data in the vectors, and a low one does not clear them.
 - **A specific SIEM.** The receiver is a local stand-in for the Splunk HEC format. No real Splunk, Sentinel or Elastic was used here.
 - **Every S3 vendor.** This run used MinIO over local HTTP. What was tested and what was not: [evidence of #2519](evidence/object_storage_minio_garage_2519_2027-01-01.md).
