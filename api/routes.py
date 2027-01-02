@@ -33,6 +33,8 @@ Security: default middleware adds X-Content-Type-Options, X-Frame-Options, Conte
 Referrer-Policy, Permissions-Policy, and Strict-Transport-Security (only when served over HTTPS).
 """
 
+import asyncio
+import contextvars
 import hmac
 import io
 import os
@@ -42,10 +44,13 @@ import sys
 import time
 import threading
 from collections import deque
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from enum import Enum
+from functools import partial
 from pathlib import Path
 from typing import Any, TypeAlias
 
@@ -489,7 +494,7 @@ def _safe_report_path_for_heatmap(engine) -> tuple[Path, str] | None:
                 sid = sessions[0]["session_id"]
         if not sid:
             return None
-        path = _generate_report_serialized(engine, sid)
+        path = engine.generate_final_reports(sid)
         safe_report_path = _safe_report_output_path(path, engine) if path else None
     if not safe_report_path:
         return None
@@ -609,8 +614,9 @@ _config = None
 _audit_engine = None
 # True when the config changed while ``_audit_engine`` was scanning (see _get_engine).
 _audit_engine_stale = False
-# Report generation uses pyplot (not thread-safe) and fixed file names per session.
-_report_lock = threading.Lock()
+# Report generation uses pyplot (not thread-safe) and fixed file names per session, so it
+# has one thread. Waiting requests queue here, not in the threadpool that runs the scan.
+_report_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="report")
 
 
 def use_validated_config_path(path: str) -> None:
@@ -902,10 +908,10 @@ def _prepare_run_or_http_error(engine) -> None:
         ) from exc
 
 
-def _generate_report_serialized(engine, session_id: str, **kwargs: Any) -> str | None:
-    """Generate a report, one at a time. Blocking: call it from the threadpool."""
-    with _report_lock:
-        return engine.generate_final_reports(session_id, **kwargs)
+async def _in_report_thread(func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    """Run *func*, which generates a report, one at a time and off the event loop."""
+    call = partial(contextvars.copy_context().run, func, *args, **kwargs)
+    return await asyncio.get_running_loop().run_in_executor(_report_executor, call)
 
 
 def _raise_if_feature_blocked(feature: str) -> None:
@@ -1959,15 +1965,14 @@ async def download_report(format: str = Query("xlsx")):
     if not safe_path or Path(safe_path).suffix.lower() != f".{fmt}":
         sid = engine.db_manager.current_session_id
         if sid:
-            path = await run_in_threadpool(
-                _generate_report_serialized, engine, sid, config=cfg
+            path = await _in_report_thread(
+                engine.generate_final_reports, sid, config=cfg
             )
         else:
             sessions = engine.db_manager.list_sessions()
             if sessions:
-                path = await run_in_threadpool(
-                    _generate_report_serialized,
-                    engine,
+                path = await _in_report_thread(
+                    engine.generate_final_reports,
                     sessions[0]["session_id"],
                     config=cfg,
                 )
@@ -1996,7 +2001,11 @@ async def download_report(format: str = Query("xlsx")):
 async def download_heatmap():
     """Download last generated heatmap PNG (sensitivity/risk heatmap for the most recent session)."""
     engine = _get_engine()
-    resolved = await run_in_threadpool(_safe_report_path_for_heatmap, engine)
+    last = engine.get_last_report_path()
+    if last and _safe_report_output_path(last, engine):
+        resolved = _safe_report_path_for_heatmap(engine)
+    else:
+        resolved = await _in_report_thread(_safe_report_path_for_heatmap, engine)
     if not resolved:
         raise HTTPException(
             status_code=404, detail="Heatmap not available. Run a scan first."
@@ -2265,8 +2274,8 @@ async def download_report_by_session(session_id: str, format: str = Query("xlsx"
 
     engine = _get_engine()
     cfg = config_ensuring_spreadsheet_format(engine.config, fmt)
-    path = await run_in_threadpool(
-        _generate_report_serialized, engine, session_id, config=cfg
+    path = await _in_report_thread(
+        engine.generate_final_reports, session_id, config=cfg
     )
     if path:
         candidate = Path(path).with_suffix(f".{fmt}")
@@ -2297,7 +2306,7 @@ async def download_heatmap_by_session(session_id: str):
     """Regenerate report (if needed) and download heatmap PNG for the given session_id."""
     _validate_session_id(session_id)
     engine = _get_engine()
-    path = await run_in_threadpool(_generate_report_serialized, engine, session_id)
+    path = await _in_report_thread(engine.generate_final_reports, session_id)
     if not path or _safe_report_output_path(path, engine) is None:
         raise HTTPException(
             status_code=404,
