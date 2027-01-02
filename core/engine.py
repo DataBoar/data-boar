@@ -237,7 +237,9 @@ class AuditEngine:
         self._last_report_path: str | None = None
         scan_raw = config.get("scan")
         scan_cfg: dict[str, Any] = scan_raw if isinstance(scan_raw, dict) else {}
-        self._max_workers = int(scan_cfg.get("max_workers", 1))
+        self._requested_workers = int(scan_cfg.get("max_workers", 1))
+        # Effective value: ``prepare_run`` works it out again for each run.
+        self._max_workers = self._requested_workers
         self._adaptive_rate_limit = bool(scan_cfg.get("adaptive_rate_limit", False))
         try:
             self._target_latency_ms = float(scan_cfg.get("target_latency_ms", 200.0))
@@ -379,6 +381,7 @@ class AuditEngine:
                 "Licensing worker cap resolution failed (fail-soft, no cap): %s", e
             )
             cap = None
+        self._max_workers = self._requested_workers
         if cap is not None and self._max_workers > cap:
             from core.licensing.audit import audit_enforcement_event
 
