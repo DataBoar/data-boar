@@ -62,6 +62,7 @@ from connectors.object_storage_driver import (
 from core.about import get_http_user_agent
 from core.archives import (
     default_compressed_extensions,
+    SCAN_FAILURE_REASON_ARCHIVE_TYPE_MISMATCH,
     is_supported_archive,
     normalize_compressed_extensions,
 )
@@ -301,6 +302,21 @@ def _inflate(source: BinaryIO) -> Iterator[bytes]:
 def _key_ext(key: str) -> str:
     last = key.rsplit("/", 1)[-1]
     return Path(last).suffix.lower() if "." in last else ""
+
+
+class _FailureReasons:
+    """Results database that also notes the reason of each failure written to it."""
+
+    def __init__(self, db_manager: Any, reasons: set[str]) -> None:
+        self._db = db_manager
+        self._reasons = reasons
+
+    def save_failure(self, target_name: str, reason: str, details: str) -> None:
+        self._reasons.add(reason)
+        self._db.save_failure(target_name, reason, details)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._db, name)
 
 
 class ObjectStorageConnector:
@@ -1127,6 +1143,8 @@ class ObjectStorageConnector:
 
         display = self._display(key)
         file_name = _printable(key.rsplit("/", 1)[-1])
+        # Reasons only: details carry names, which need report_object_names (DEC-11).
+        reasons: set[str] = set()
         if (
             self.scan_compressed
             and ext in self.compressed_extensions
@@ -1138,7 +1156,7 @@ class ObjectStorageConnector:
                 target_name=self._name,
                 path_display=display,
                 scanner=self.scanner,
-                db_manager=self.db_manager,
+                db_manager=_FailureReasons(self.db_manager, reasons),
                 extensions=self.extensions,
                 max_inner_size=self.max_inner_size,
                 max_members=self.max_members,
@@ -1156,9 +1174,11 @@ class ObjectStorageConnector:
                     self.config, default="object storage"
                 ),
             )
+            self._raise_if_unread(reasons)
             return
-        # Reasons only: details carry names, which need report_object_names (DEC-11).
-        reasons: set[str] = set()
+        if ext in self.compressed_extensions and ext not in self.extensions:
+            # Named as an archive, but no archive reader recognises the content.
+            self._raise_if_unread({SCAN_FAILURE_REASON_ARCHIVE_TYPE_MISMATCH})
 
         def on_read_barrier(reason: str, _detail: str) -> None:
             reasons.add(reason)

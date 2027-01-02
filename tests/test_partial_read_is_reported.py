@@ -41,6 +41,7 @@ def _one_damaged_member() -> bytes:
         ("not-a-zip.zip", b"plain bytes, no archive here", 0),
         ("not-a-tar.tar", b"plain bytes, no archive here", 0),
     ],
+    ids=["cut", "damaged-member", "not-a-zip", "not-a-tar"],
 )
 def test_archive_not_fully_read_does_not_count_as_scanned(
     monkeypatch: pytest.MonkeyPatch, name: str, body: bytes, findings: int
