@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 
 from core.connector_registry import register
+from core.validation import clean_error
 from core.archives import (
     archive_temp_suffix,
     default_compressed_extensions,
@@ -402,7 +403,7 @@ class WebDAVConnector:
             except Exception as e:
                 # An error with a status code has the response body in str(e).
                 code = getattr(e, "code", None)
-                detail = str(e) if code is None else f"HTTP {code}"
+                detail = clean_error(e) if code is None else f"HTTP {code}"
                 self.db_manager.save_failure(
                     target_name, "permission_denied", f"{remote}: {detail}"
                 )
