@@ -6,6 +6,7 @@ Requires optional dependency: pip install webdavclient3 (or uv pip install -e ".
 
 import os
 import tempfile
+import warnings
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -35,11 +36,14 @@ from core.content_type import (
 )
 
 try:
-    from webdav3.client import Client as WebDAVClient
+    # webdav3 has invalid string escapes. Python warns when it compiles them, and with
+    # warnings as errors the library would count as missing until it has a cache.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        from webdav3.client import Client as WebDAVClient
 
     _WEBDAV_AVAILABLE = True
 except (ImportError, SyntaxError):
-    # SyntaxError: some webdav3 builds use invalid string escapes (e.g. Python 3.13+).
     _WEBDAV_AVAILABLE = False
     WebDAVClient: Any = None  # type: ignore[no-redef]
 
