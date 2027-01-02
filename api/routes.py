@@ -81,7 +81,7 @@ from core.dashboard_transport import (
 from core.enterprise_surface_posture import get_enterprise_surface_posture
 from core.forwarded_headers import forwarded_proto_posture
 from core.auth_audit import record_auth_failure
-from core.forwarded_headers import client_host_for_auth
+from core.forwarded_headers import client_host_for_auth, warn_undeclared_proxy
 from core.host_resolution import effective_api_key_configured, trusted_api_hosts
 from core.licensing.runtime_feature_tier import get_runtime_tier_for_features
 from core.licensing.tier_features import is_feature_available
@@ -1472,6 +1472,7 @@ async def optional_api_key_middleware(request: Request, call_next):
     """
     if request.url.path == "/health":
         return await call_next(request)
+    warn_undeclared_proxy(request, _get_config())
     if request.url.path.startswith("/auth/webauthn"):
         return await call_next(request)
     if is_locale_login_get(request.url.path, request.method):
