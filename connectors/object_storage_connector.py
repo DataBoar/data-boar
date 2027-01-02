@@ -40,7 +40,10 @@ import httpx
 
 from connectors import url_guard
 from connectors.filesystem_connector import (
+    MIN_MAX_TOTAL_UNCOMPRESSED,
     SUPPORTED_EXTENSIONS,
+    _clamp_max_expansion_ratio,
+    _clamp_max_total_uncompressed,
     _is_unread_encrypted_odf,
     _read_text_sample,
     _scan_sqlite_file_as_db,
@@ -1092,6 +1095,28 @@ class ObjectStorageConnector:
         if entry.size is not None and read != entry.size:
             raise _ObjectFailed("size_mismatch", _OBJECT_MESSAGES["size_mismatch"])
 
+    def _decode_ceiling(self, stored: int) -> tuple[int, str]:
+        """Most bytes a stored body may decode to, and the limit that sets it.
+
+        The archive budgets always apply, with their defaults and clamps, so there is
+        a ceiling even with ``max_object_bytes: unlimited``. Unlike for archives, the
+        ratio never refuses a body that decodes to ``MIN_MAX_TOTAL_UNCOMPRESSED``
+        bytes or less: small repetitive text can pass the ratio and is no bomb.
+        """
+        assert self._limits is not None
+        ratio = _clamp_max_expansion_ratio(self.max_expansion_ratio)
+        total = _clamp_max_total_uncompressed(self.max_total_uncompressed)
+        caps = [
+            (total, "max_total_uncompressed"),
+            (
+                max(MIN_MAX_TOTAL_UNCOMPRESSED, int(stored * ratio)),
+                "max_expansion_ratio",
+            ),
+        ]
+        if self._limits.max_object_bytes is not None:
+            caps.insert(0, (self._limits.max_object_bytes, "max_object_bytes"))
+        return min(caps, key=lambda cap: cap[0])
+
     def _decode_file(self, content_encoding: str, ext: str, local: str) -> None:
         """Undo the ``Content-Encoding`` the object was stored with, in place (#2519).
 
@@ -1105,8 +1130,7 @@ class ObjectStorageConnector:
             return  # some tools label an archive this way; the archive is the object
         if codings not in (["gzip"], ["x-gzip"], ["deflate"]):
             raise _ObjectFailed("extract_failed", "content encoding not supported")
-        assert self._limits is not None
-        ceiling = self._limits.max_object_bytes
+        ceiling, limit = self._decode_ceiling(os.path.getsize(local))
         decoded = f"{local}.decoded"
         size = 0
         try:
@@ -1118,9 +1142,11 @@ class ObjectStorageConnector:
                     chunks = iter(lambda: unzipped.read(_DECODE_CHUNK), b"")
                 for chunk in chunks:
                     size += len(chunk)
-                    if ceiling is not None and size > ceiling:
+                    if size > ceiling:
                         raise _ObjectFailed(
-                            "too_large", "decoded object larger than max_object_bytes"
+                            "too_large",
+                            f"decoded object larger than {limit} allows"
+                            f" ({ceiling} bytes)",
                         )
                     out.write(chunk)
             os.replace(decoded, local)
