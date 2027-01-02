@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import re
-from typing import Final, Iterable, Literal
+from typing import Any, Final, Iterable, Literal
 
 from core.rich_media_magic import infer_rich_media_suffix
 
@@ -166,7 +166,7 @@ def decode_base64_prefix(value: str, *, min_chars: int) -> bytes | None:
         return None
     try:
         if decoder is base64.b64decode:
-            return decoder(head, validate=True)
+            return base64.b64decode(head, validate=True)
         return decoder(head)
     except binascii.Error:
         return None
@@ -220,7 +220,7 @@ def _clamp_int(value: object, default: int, low: int, high: int) -> int:
     return max(low, min(high, n))
 
 
-def normalize_image_blob_config(raw: object) -> dict[str, object]:
+def normalize_image_blob_config(raw: object) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raw = {}
     low, high = _SAMPLING_ROWS_RANGE

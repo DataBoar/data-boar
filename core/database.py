@@ -380,6 +380,7 @@ _TARGET_FAILURE_REASONS = frozenset(
         "download_failed",
         "error",
         "extract_failed",
+        "image_probe_error",
         "missing_optional_dependency",
         "not_found",
         "permission_denied",
@@ -402,6 +403,8 @@ _PARTIAL_COVERAGE_REASONS = frozenset({"limit_reached"})
 _PER_ITEM_FAILURE_REASONS = frozenset(
     {"missing_optional_dependency", "permission_denied", "sampling_error"}
 )
+# Recorded per column of a SQL table; the table stays open until it is read in full.
+_COLUMN_FAILURE_REASONS = frozenset({"image_probe_error", "sampling_error"})
 # What may differ between two readings of the same place and pattern (#2719 S12).
 _COLUMNS_NOT_COMPARED = frozenset(
     {
@@ -671,6 +674,12 @@ class MaturityAssessmentAnswer(Base):
     question_id: Mapped[str] = mapped_column(String(128), nullable=False)
     answer_text: Mapped[str] = mapped_column(Text, nullable=False)
     row_hmac: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+
+
+def _names_a_table(row: ScanFailure, tables: tuple[str, ...]) -> bool:
+    """True when *row* is the failure of a column of one of *tables*."""
+    details = (row.details or "").removeprefix("image_probe ")
+    return row.reason in _COLUMN_FAILURE_REASONS and details.startswith(tables)
 
 
 def _changed_on_disk(rec: ScanFileCheckpoint) -> bool:
@@ -1977,7 +1986,7 @@ class LocalDBManager:
                     continue
                 for rec in named:
                     rec.size = -1
-            elif row.reason == "sampling_error" and details.startswith(tables_read):
+            elif _names_a_table(row, tables_read):
                 continue
             again.append(row)
         return again
@@ -2054,11 +2063,11 @@ class LocalDBManager:
                 # A table completed before the interruption will not be read again.
                 read_now = self._completed_table_prefixes(session, sid, target_name)
                 for row in session.query(ScanFailure).filter_by(
-                    session_id=sid, target_name=target_name, reason="sampling_error"
+                    session_id=sid, target_name=target_name
                 ):
-                    if row.id in before.stale_failures and (
-                        row.details or ""
-                    ).startswith(read_now):
+                    if row.id in before.stale_failures and _names_a_table(
+                        row, read_now
+                    ):
                         session.delete(row)
                 self._delete_new_copies(
                     session, ScanFailure, sid, target_name, before.failures
@@ -2079,7 +2088,7 @@ class LocalDBManager:
     def _completed_table_prefixes(
         session: Any, sid: str, target_name: str
     ) -> tuple[str, ...]:
-        """Start of the ``sampling_error`` details of each table read in full."""
+        """Start of the failure details of each table read in full."""
         return tuple(
             f"{t.schema_name}.{t.table_name}." if t.schema_name else f"{t.table_name}."
             for t in session.query(ScanTableCheckpoint).filter_by(

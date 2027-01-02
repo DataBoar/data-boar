@@ -791,7 +791,7 @@ class SQLConnector:
         self.sample_limit = sample_limit
         self.sampling_policy = sampling_policy
         self.detection_config = detection_config or {}
-        self.engine = None
+        self.engine: Any = None
         # Compatibility shim: legacy tests/helpers may still patch this attribute.
         self._connection = None
         self._dns_pin = None
@@ -818,7 +818,7 @@ class SQLConnector:
         self._high_lock = threading.Lock()
 
     def connect(self) -> None:
-        ensure_sql_driver_available(self.config.get("driver"))
+        ensure_sql_driver_available(str(self.config.get("driver") or ""))
         url = _build_url(self.config)
         pin_ips = _guard_sql_connection_url(url, self.config)
         connect_args = _connect_args_from_target(self.config)
@@ -951,7 +951,7 @@ class SQLConnector:
             return True
         sample_failed = False
         if self._image_blob.get("enabled"):
-            self._probe_image_column(
+            sample_failed = not self._probe_image_column(
                 target_name,
                 server_ip,
                 engine_name,
@@ -968,7 +968,7 @@ class SQLConnector:
             res["sensitivity_level"] == "LOW"
             and res.get("pattern_detected") != SUGGESTED_REVIEW_PATTERN
         ):
-            return False
+            return sample_failed
         norm_tag = res.get("norm_tag", "")
         if "DOB_POSSIBLE_MINOR" in (
             res.get("pattern_detected") or ""
@@ -1078,7 +1078,8 @@ class SQLConnector:
         sample: str,
         *,
         audit_log_name: str | None = None,
-    ) -> None:
+    ) -> bool:
+        """Record the images the column holds. False when it could not be checked."""
         cfg = self._image_blob
         family = column_type_family(ctype)
         kinds: set[str] = set()
@@ -1095,7 +1096,7 @@ class SQLConnector:
         elif family == "binary":
             dialect = self.engine.dialect.name if self.engine else ""
             if not supports_prefix_probe(dialect):
-                return
+                return True
             if self._inter_query_delay_s > 0:
                 time.sleep(self._inter_query_delay_s)
             try:
@@ -1133,15 +1134,15 @@ class SQLConnector:
                     dialect,
                     type(exc).__name__,
                 )
-                return
+                return False
             for blob in prefixes:
                 kind = sniff_image_kind(blob)
                 if kind is not None:
                     kinds.add(kind)
         else:
-            return
+            return True
         if not kinds:
-            return
+            return True
         base64 = family == "text"
         self._save_image_presence_finding(
             target_name=target_name,
@@ -1155,6 +1156,7 @@ class SQLConnector:
             base64=base64,
             audit_log_name=audit_log_name,
         )
+        return True
 
     def _sample_column_prefixes(
         self,
