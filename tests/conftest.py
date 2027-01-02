@@ -147,6 +147,15 @@ def _restore_license_verify_key_loader():
     restore_embedded_ed25519_loader()
 
 
+@pytest.fixture(autouse=True)
+def _reset_license_guard():
+    """Drop the process-wide licence evaluation, so its tier does not reach the next test."""
+    yield
+    from core.licensing import reset_license_guard_for_tests
+
+    reset_license_guard_for_tests()
+
+
 @pytest.fixture
 def hermetic_license_env(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
