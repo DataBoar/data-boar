@@ -399,6 +399,20 @@ _TARGET_FAILURE_REASONS = frozenset(
 _PER_ITEM_FAILURE_REASONS = frozenset(
     {"missing_optional_dependency", "permission_denied", "sampling_error"}
 )
+# What may differ between two readings of the same place and pattern (#2719 S12).
+_COLUMNS_NOT_COMPARED = frozenset(
+    {
+        "id",
+        "created_at",
+        "content_fingerprint",
+        "data_type",
+        "engine_details",
+        "ml_confidence",
+        "server_ip",
+        "source_mtime_ns",
+        "source_size",
+    }
+)
 # On a local tree a missing reader affects single files, not the target.
 _LOCAL_TREE_TYPES = frozenset({"filesystem", "nfs"})
 
@@ -2060,7 +2074,7 @@ class LocalDBManager:
         if not old:
             return
         columns = [
-            c for c in model.__table__.columns if c.name not in ("id", "created_at")
+            c for c in model.__table__.columns if c.name not in _COLUMNS_NOT_COMPARED
         ]
         rows = [
             (row[0], tuple(row[1:]))
