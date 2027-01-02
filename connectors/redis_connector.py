@@ -8,18 +8,18 @@ import json
 from typing import Any
 
 try:
-    import redis
-    from redis.connection import Connection as _RedisConnection
-    from redis.connection import ConnectionPool as _RedisConnectionPool
-    from redis.connection import SSLConnection as _RedisSSLConnection
-    from redis.exceptions import ConnectionError as RedisConnectionError
-    from redis.exceptions import ResponseError as RedisResponseError
-    from redis.exceptions import TimeoutError as RedisTimeoutError
+    import redis  # type: ignore[import-not-found]
+    from redis.connection import Connection as _RedisConnection  # type: ignore[import-not-found]
+    from redis.connection import ConnectionPool as _RedisConnectionPool  # type: ignore[import-not-found]
+    from redis.connection import SSLConnection as _RedisSSLConnection  # type: ignore[import-not-found]
+    from redis.exceptions import ConnectionError as RedisConnectionError  # type: ignore[import-not-found]
+    from redis.exceptions import ResponseError as RedisResponseError  # type: ignore[import-not-found]
+    from redis.exceptions import TimeoutError as RedisTimeoutError  # type: ignore[import-not-found]
 
     _REDIS_AVAILABLE = True
 except ImportError:
     _REDIS_AVAILABLE = False
-    redis = None
+    redis: Any = None  # type: ignore[no-redef]
     _RedisConnection = None  # type: ignore[misc, assignment]
     _RedisConnectionPool = None  # type: ignore[misc, assignment]
     _RedisSSLConnection = None  # type: ignore[misc, assignment]
@@ -63,8 +63,10 @@ class RedisConnector:
         self.sample_limit = sample_limit
         self.value_sample_limit = max(1, value_sample_limit)
         self.detection_config = detection_config or {}
-        self._client = None
+        self._client: Any = None
         self._tls_enabled = False
+        # The value being sampled has more items than were read.
+        self._items_cut = False
 
     def connect(self) -> None:
         if not _REDIS_AVAILABLE:
@@ -121,7 +123,7 @@ class RedisConnector:
             self._client = redis.Redis(**client_kwargs)
             return
 
-        base_cls: type = _RedisSSLConnection if tls_enabled else _RedisConnection
+        base_cls: Any = _RedisSSLConnection if tls_enabled else _RedisConnection
         # Hostname stays on the connection for TLS server_hostname; pin TCP peers
         # via connection_class (#1586). IP literals have no DNS rebinding window.
         if is_ip_literal(str(host)):
@@ -181,10 +183,19 @@ class RedisConnector:
             log_connection(audit_name, "redis", self.config.get("host", "localhost"))
             self._save_inventory_snapshot(target_name)
             self._save_crypto_controls_audit(target_name)
+            limits: list[str] = []
+            seen: set[Any] = set()  # SCAN may return a key more than once
             for k in self._client.scan_iter(count=self.sample_limit):
-                keys.append(k)
+                if k in seen:
+                    continue
                 if len(keys) >= self.sample_limit:
+                    limits.append(
+                        f"stopped at file_scan.sample_limit ({self.sample_limit}), "
+                        "other keys not read"
+                    )
                     break
+                seen.add(k)
+                keys.append(k)
             # Pass the sampled keyspace as shared context for name-based detection on
             # each key. Intentional: every key's name scan sees the same `combined`
             # string (all keys in this SCAN window), not an isolated key name — that
@@ -192,7 +203,7 @@ class RedisConnector:
             # (e.g. u:1001 next to customer:email:*) without changing per-key value sampling.
             combined = " ".join(keys)
             per_key_limit = min(self.sample_limit, len(keys))
-            values_sampled = 0
+            values_sampled = values_cut = values_skipped = 0
             value_not_sampled_by_type: dict[str, int] = {}
             for key in keys[:per_key_limit]:
                 res = self.scanner.scan_column(key, combined)
@@ -202,8 +213,11 @@ class RedisConnector:
                     and res.get("pattern_detected") != SUGGESTED_REVIEW_PATTERN
                 ):
                     # Bounded value sampling (audit v2): inspect key payloads when names are clean.
-                    if values_sampled < self.value_sample_limit:
+                    if values_sampled >= self.value_sample_limit:
+                        values_skipped += 1
+                    else:
                         raw_val = None
+                        self._items_cut = False
                         try:
                             key_type = str(self._client.type(key) or "unknown")
                             if key_type == "string":
@@ -240,7 +254,13 @@ class RedisConnector:
                             raw_val = None
                         if raw_val:
                             values_sampled += 1
-                            val_preview = str(raw_val)[:_VALUE_PREVIEW_CHARS]
+                            text = str(raw_val)
+                            val_preview = text[:_VALUE_PREVIEW_CHARS]
+                            values_cut += (
+                                self._items_cut
+                                or len(text) > _VALUE_PREVIEW_CHARS
+                                or len(text.encode()) >= _VALUE_PREVIEW_CHARS * 4
+                            )
                             vres = self.scanner.scan_column(f"{key}:value", val_preview)
                             vres = augment_low_id_like_for_persist(
                                 vres, val_preview, self.detection_config
@@ -283,6 +303,21 @@ class RedisConnector:
                 except Exception:
                     # Finding log is optional telemetry and must not fail the connector flow.
                     continue
+            if values_cut:
+                limits.append(
+                    f"{values_cut} keys with only part of their value read "
+                    f"(up to {_VALUE_PREVIEW_CHARS} characters and "
+                    f"{self.value_sample_limit} items)"
+                )
+            if values_skipped:
+                limits.append(
+                    f"{values_skipped} keys without their value read "
+                    f"(up to {self.value_sample_limit} values)"
+                )
+            if limits:
+                self.db_manager.save_failure(
+                    target_name, "limit_reached", "; ".join(limits)
+                )
             if value_not_sampled_by_type:
                 self.db_manager.save_failure(
                     target_name,
@@ -304,6 +339,11 @@ class RedisConnector:
             self._save_inferred_controls_summary(target_name, keys)
             self.close()
 
+    def _first_items(self, items: list[str]) -> str | None:
+        """Join up to the limit. Callers ask for one more, to know if any is left out."""
+        self._items_cut = len(items) > self.value_sample_limit
+        return " ".join(items[: self.value_sample_limit]) or None
+
     def _sample_hash_value(self, key: str) -> str | None:
         cursor = 0
         pairs: list[str] = []
@@ -313,18 +353,12 @@ class RedisConnector:
             )
             for field, value in batch.items():
                 pairs.append(f"{field}={value}")
-                if len(pairs) >= self.value_sample_limit:
-                    return " ".join(pairs[: self.value_sample_limit])
-            if cursor == 0:
-                break
-        return " ".join(pairs) if pairs else None
+            if cursor == 0 or len(pairs) > self.value_sample_limit:
+                return self._first_items(pairs)
 
     def _sample_list_value(self, key: str) -> str | None:
-        end = max(0, self.value_sample_limit - 1)
-        items = self._client.lrange(key, 0, end)
-        if not items:
-            return None
-        return " ".join(str(item) for item in items[: self.value_sample_limit])
+        items = self._client.lrange(key, 0, self.value_sample_limit)
+        return self._first_items([str(item) for item in items or ()])
 
     def _sample_set_value(self, key: str) -> str | None:
         cursor = 0
@@ -334,32 +368,23 @@ class RedisConnector:
                 key, cursor=cursor, count=self.value_sample_limit
             )
             members.extend(str(item) for item in batch)
-            if len(members) >= self.value_sample_limit:
-                return " ".join(members[: self.value_sample_limit])
-            if cursor == 0:
-                break
-        return " ".join(members) if members else None
+            if cursor == 0 or len(members) > self.value_sample_limit:
+                return self._first_items(members)
 
     def _sample_zset_value(self, key: str) -> str | None:
-        end = max(0, self.value_sample_limit - 1)
-        items = self._client.zrange(key, 0, end)
-        if not items:
-            return None
-        return " ".join(str(item) for item in items[: self.value_sample_limit])
+        items = self._client.zrange(key, 0, self.value_sample_limit)
+        return self._first_items([str(item) for item in items or ()])
 
     def _sample_stream_value(self, key: str) -> str | None:
-        entries = self._client.xrange(key, count=self.value_sample_limit)
-        if not entries:
-            return None
-        parts: list[str] = []
-        for _entry_id, fields in entries:
-            if not isinstance(fields, dict):
-                continue
-            for field, value in fields.items():
-                parts.append(f"{field}={value}")
-                if len(parts) >= self.value_sample_limit:
-                    return " ".join(parts[: self.value_sample_limit])
-        return " ".join(parts) if parts else None
+        entries = self._client.xrange(key, count=self.value_sample_limit + 1)
+        return self._first_items(
+            [
+                f"{field}={value}"
+                for _entry_id, fields in entries or ()
+                if isinstance(fields, dict)
+                for field, value in fields.items()
+            ]
+        )
 
     def _save_inferred_controls_summary(
         self, target_name: str, identifier_names: list[Any]

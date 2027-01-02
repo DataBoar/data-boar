@@ -337,7 +337,8 @@ _OBJECT_STORAGE_HINTS: dict[str, str] = {
         "the limit. Object storage: raise or disable max_objects, max_download_bytes or "
         "max_object_bytes. The built-in listing page ceiling cannot be disabled; split "
         "the target by prefix. Microsoft 365: raise messages.max_pages_per_mailbox "
-        "(Exchange Online) or max_depth (SharePoint Online). MongoDB, HubSpot and Datadog: "
+        "(Exchange Online) or max_depth (SharePoint Online). Redis: raise file_scan.sample_limit "
+        "for more keys; what is read of each value is fixed. MongoDB, HubSpot and Datadog: "
         "the limit is built in; narrow the target where possible and review the rest by "
         "other means. See USAGE.md."
     ),
