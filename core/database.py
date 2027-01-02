@@ -395,6 +395,9 @@ _TARGET_FAILURE_REASONS = frozenset(
         "unreachable",
     }
 )
+# Not an error, so the session does not fail and ``--resume`` has nothing to retry, but a
+# finding missing from such a target may only be beyond the limit (``diff_sessions``).
+_PARTIAL_COVERAGE_REASONS = frozenset({"limit_reached"})
 # Reasons also recorded per file or column, next to items that were read.
 _PER_ITEM_FAILURE_REASONS = frozenset(
     {"missing_optional_dependency", "permission_denied", "sampling_error"}
@@ -1885,7 +1888,12 @@ class LocalDBManager:
         finally:
             session.close()
 
-    def failed_target_names(self, session_id: str) -> set[str]:
+    def failed_target_names(
+        self,
+        session_id: str,
+        *,
+        reasons: frozenset[str] = _TARGET_FAILURE_REASONS,
+    ) -> set[str]:
         """Targets of the session that an error left unread, in full or in part."""
         session = self._session_factory()
         try:
@@ -1893,7 +1901,7 @@ class LocalDBManager:
                 session.query(ScanFailure.target_name, ScanFailure.reason)
                 .filter(
                     ScanFailure.session_id == session_id,
-                    ScanFailure.reason.in_(_TARGET_FAILURE_REASONS),
+                    ScanFailure.reason.in_(reasons),
                 )
                 .distinct()
                 .all()
@@ -2295,7 +2303,9 @@ class LocalDBManager:
         finally:
             session.close()
 
-        failed_targets = self.failed_target_names(b)
+        failed_targets = self.failed_target_names(
+            b, reasons=_TARGET_FAILURE_REASONS | _PARTIAL_COVERAGE_REASONS
+        )
 
         def _diff(dict_a: dict, dict_b: dict) -> tuple[dict, dict, dict, dict]:
             new = {k: dict_b[k] for k in dict_b if k not in dict_a}
