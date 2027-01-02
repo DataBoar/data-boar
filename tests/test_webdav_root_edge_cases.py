@@ -7,11 +7,14 @@ record no failure. The second must be read, or must record a failure.
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 import threading
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
-from unittest.mock import patch
 from urllib.parse import unquote
 
 import pytest
@@ -206,9 +209,23 @@ def serve() -> Iterator[Serve]:
 def _scan_url(url: str) -> FakeDB:
     db = FakeDB()
     config = {"name": "dav", "base_url": url, "allow_private_networks": True}
-    with patch("connectors.webdav_connector._WEBDAV_AVAILABLE", True):
-        WebDAVConnector(config, RegexScanner(), db, extensions=[".txt"]).run()
+    WebDAVConnector(config, RegexScanner(), db, extensions=[".txt"]).run()
     return db
+
+
+def test_library_is_available_when_warnings_are_errors(tmp_path: Path) -> None:
+    """The library has invalid escapes, which Python reports only when it compiles it."""
+    pytest.importorskip("webdav3.client")
+    code = "import connectors.webdav_connector as w; print(w._WEBDAV_AVAILABLE)"
+    done = subprocess.run(
+        [sys.executable, "-W", "error::SyntaxWarning", "-c", code],
+        env={**os.environ, "PYTHONPYCACHEPREFIX": str(tmp_path)},
+        cwd=Path(__file__).resolve().parent.parent,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.stdout.strip() == "True", done.stderr
 
 
 def test_real_library_empty_root_under_another_path(serve: Serve) -> None:
