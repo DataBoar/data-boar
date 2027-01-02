@@ -670,6 +670,15 @@ class MaturityAssessmentAnswer(Base):
     row_hmac: Mapped[str] = mapped_column(String(64), nullable=False, default="")
 
 
+def _changed_on_disk(rec: ScanFileCheckpoint) -> bool:
+    """True when the file is gone or is not the one the checkpoint was written for."""
+    try:
+        st = os.stat(rec.abs_path)
+    except OSError:
+        return True
+    return (st.st_mtime_ns, st.st_size) != (rec.mtime_ns, rec.size)
+
+
 _FINDING_MODELS: tuple[Any, ...] = (
     DatabaseFinding,
     FilesystemFinding,
@@ -1911,8 +1920,10 @@ class LocalDBManager:
         session: Any, sid: str, target_name: str, failures: list[ScanFailure]
     ) -> list[ScanFailure]:
         """Failures of a checkpointed target that its next run records again if they
-        persist. The checkpoint of a file that was denied is voided here: ``chmod``
-        changes neither its mtime nor its size, so the run would skip it.
+        persist. The checkpoint of their file is voided here, so the run reads it
+        again: a file that was denied (``chmod`` changes neither its mtime nor its
+        size), a SQLite file not fully sampled, and a file without a reader that
+        changed since. Without a change, the reader is still missing.
         """
         from core.validation import sanitize_log_text
 
@@ -1924,10 +1935,12 @@ class LocalDBManager:
             else []
         )
         by_label: dict[str, list[ScanFileCheckpoint]] = {}
+        by_name: dict[str, list[ScanFileCheckpoint]] = {}
         for rec in files:
             path = sanitize_log_text(rec.abs_path)
             name = re.split(r"[\\/]", path)[-1]
             by_label.setdefault(path, []).append(rec)
+            by_name.setdefault(name, []).append(rec)
             by_label.setdefault(f"{name}: permission denied while reading", []).append(
                 rec
             )
@@ -1946,7 +1959,16 @@ class LocalDBManager:
                 for rec in denied:
                     rec.size = -1
             elif row.reason in _PER_ITEM_FAILURE_REASONS and files:
-                continue
+                # Details are "<name>: ..." or "<root>/<name>: ...".
+                named = by_name.get(re.split(r"[\\/]", details.split(": ")[0])[-1], [])
+                if row.reason != "sampling_error" and not any(
+                    map(_changed_on_disk, named)
+                ):
+                    continue
+                if not named:
+                    continue
+                for rec in named:
+                    rec.size = -1
             elif row.reason == "sampling_error" and details.startswith(tables_read):
                 continue
             again.append(row)
